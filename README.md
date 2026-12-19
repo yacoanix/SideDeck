@@ -1,4 +1,10 @@
-# SideDeck
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-horizontal-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/logo-horizontal-light.svg" />
+    <img alt="SideDeck" src="assets/logo-horizontal-light.svg" width="480" />
+  </picture>
+</p>
 
 Turn an old Android phone or tablet into a companion for your Windows PC: a **sensor screen**
 (GPU, CPU, RAM, FPS) and **Stream-Deck-style pages of programmable buttons**.
