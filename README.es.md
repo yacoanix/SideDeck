@@ -1,4 +1,10 @@
-# SideDeck
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-horizontal-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/logo-horizontal-light.svg" />
+    <img alt="SideDeck" src="assets/logo-horizontal-light.svg" width="480" />
+  </picture>
+</p>
 
 Convierte un móvil o tablet Android antiguo en un accesorio para tu PC con Windows: una **pantalla
 de sensores** (GPU, CPU, RAM, FPS) y **páginas de botones programables** al estilo Stream Deck.
