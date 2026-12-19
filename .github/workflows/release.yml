@@ -1,0 +1,108 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  notes:
+    runs-on: ubuntu-22.04
+    outputs:
+      body: ${{ steps.cliff.outputs.content }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Check tag matches app version
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [ "v$VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json version $VERSION" >&2
+            exit 1
+          fi
+          node scripts/bump-version.mjs
+      - name: Generate release notes
+        id: cliff
+        uses: orhun/git-cliff-action@v4
+        with:
+          config: cliff.toml
+          args: --latest --strip header
+
+  build:
+    needs: notes
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: pnpm install --frozen-lockfile
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+          # NOTE: updater is disabled until a minisign key pair exists (see docs/architecture.md).
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: SideDeck ${{ github.ref_name }}
+          releaseBody: ${{ needs.notes.outputs.body }}
+          releaseDraft: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          # The release overlay will turn on signed updater artifacts once keys exist (updater disabled for now).
+          # MSI only accepts numeric versions, so pre-releases ship the NSIS installer only.
+          args: --config src-tauri/tauri.release.conf.json ${{ runner.os == 'Windows' && contains(github.ref_name, '-') && '--bundles nsis' || '' }}
+
+  # TODO(phase 5): build and sign the Android APK, then attach it to the release.
+  # android:
+  #   needs: notes
+  #   runs-on: ubuntu-22.04
+  #   steps:
+  #     - uses: actions/checkout@v7
+  #     - run: echo "build + sign APK with secrets.ANDROID_KEYSTORE_* and upload with gh release upload"
+
+  publish:
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Publish draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
+      # Disabled until the updater plugin and minisign keys are set up.
+      - name: Publish update feed
+        if: ${{ false }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # The app reads a fixed URL: GitHub's "latest" release skips pre-releases,
+          # so latest.json is mirrored to a rolling `updater` release.
+          mkdir feed
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir feed
+          # tauri-action writes API asset URLs (it uploads to a draft); point them at the
+          # public download URLs so the feed works without an Accept header.
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" \
+            --jq '[.assets[] | {key: .url, value: .browser_download_url}] | from_entries' > feed/urls.json
+          jq --slurpfile urls feed/urls.json \
+            '.platforms |= map_values(.url = ($urls[0][.url] // .url))' feed/latest.json > feed/latest.tmp
+          mv feed/latest.tmp feed/latest.json
+          if ! gh release view updater --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create updater --repo "$GITHUB_REPOSITORY" \
+              --title "Updater feed" \
+              --notes "Machine-read update feed (latest.json) used by the in-app updater. Do not download." \
+              --prerelease --latest=false --target "$GITHUB_SHA"
+          fi
+          gh release upload updater feed/latest.json --repo "$GITHUB_REPOSITORY" --clobber

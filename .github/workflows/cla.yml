@@ -1,0 +1,132 @@
+name: CLA
+
+# Checks that the author of every pull request signed the CLA (CLA.md).
+#
+# - `pull_request` (read-only token, also for forks): passes when the author is allowlisted or
+#   has signed; otherwise fails and explains how to sign in the job summary.
+# - `issue_comment` (runs from the default branch): when the PR author comments the sentence
+#   below, the signature is appended to signatures/cla.json on the `cla-signatures` branch and
+#   the failed check is re-run.
+#
+# `pull_request_target` is not used: GitHub restricts it on public repositories, and this way no
+# job with a write token ever runs for pull request code.
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cla-${{ github.event.pull_request.number || github.event.issue.number }}
+
+env:
+  PHRASE: I have read the CLA Document and I hereby sign the CLA
+  ALLOWLIST: yacoanix,dependabot[bot],renovate[bot],github-actions[bot]
+  BRANCH: cla-signatures
+  FILE: signatures/cla.json
+  DOC: https://github.com/yacoanix/SideDeck/blob/develop/CLA.md
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const { PHRASE, ALLOWLIST, BRANCH, FILE, DOC } = process.env;
+            const author = context.payload.pull_request.user.login;
+            const allowed = ALLOWLIST.split(",").includes(author);
+            let signatures = [];
+            try {
+              const { data } = await github.rest.repos.getContent({ ...context.repo, path: FILE, ref: BRANCH });
+              signatures = JSON.parse(Buffer.from(data.content, "base64").toString("utf8")).signatures ?? [];
+            } catch (e) {
+              if (e.status !== 404) throw e;
+            }
+            const signed = signatures.some((s) => s.login.toLowerCase() === author.toLowerCase());
+            if (allowed || signed) {
+              core.info(`CLA OK for ${author}`);
+              return;
+            }
+            await core.summary
+              .addHeading("Contributor License Agreement")
+              .addRaw(`Thanks for your contribution, @${author}! Before it can be merged, please read the `)
+              .addLink("Contributor License Agreement", DOC)
+              .addRaw(" and sign it by commenting on your pull request with exactly:")
+              .addQuote(PHRASE)
+              .addRaw("You only need to do this once; it covers all your future contributions.")
+              .write();
+            core.setFailed(`${author} has not signed the CLA yet. Comment on the pull request: "${PHRASE}"`);
+
+  sign:
+    if: github.event_name == 'issue_comment' && github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: write
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const { PHRASE, BRANCH, FILE } = process.env;
+            const comment = context.payload.comment;
+            if (comment.body.trim() !== PHRASE) return;
+            const { owner, repo } = context.repo;
+            const number = context.payload.issue.number;
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+            if (pr.state !== "open" || comment.user.login !== pr.user.login) return;
+            const author = pr.user.login;
+
+            let signatures = [];
+            let sha;
+            try {
+              const { data } = await github.rest.repos.getContent({ owner, repo, path: FILE, ref: BRANCH });
+              sha = data.sha;
+              signatures = JSON.parse(Buffer.from(data.content, "base64").toString("utf8")).signatures ?? [];
+            } catch (e) {
+              if (e.status !== 404) throw e;
+            }
+            if (!signatures.some((s) => s.login.toLowerCase() === author.toLowerCase())) {
+              signatures.push({
+                login: author,
+                id: comment.user.id,
+                signedAt: comment.created_at,
+                pullRequest: number,
+                comment: comment.html_url,
+              });
+              await github.rest.repos.createOrUpdateFileContents({
+                owner,
+                repo,
+                branch: BRANCH,
+                path: FILE,
+                sha,
+                message: `chore(ci): record cla signature of ${author}`,
+                content: Buffer.from(JSON.stringify({ signatures }, null, 2) + "\n").toString("base64"),
+              });
+            }
+
+            // Re-run the failed CLA check of the PR head so the pull request turns green.
+            const { data: runs } = await github.rest.actions.listWorkflowRuns({
+              owner,
+              repo,
+              workflow_id: "cla.yml",
+              event: "pull_request",
+              head_sha: pr.head.sha,
+              per_page: 5,
+            });
+            const failed = runs.workflow_runs.find((r) => r.conclusion === "failure");
+            if (failed) await github.rest.actions.reRunWorkflowFailedJobs({ owner, repo, run_id: failed.id });
+
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number: number,
+              body: `Thanks @${author}, your CLA signature has been recorded.`,
+            });
