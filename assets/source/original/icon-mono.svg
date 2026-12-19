@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect width="1024" height="1024" fill="#ffffff" />
+  <g transform="translate(512 512) scale(0.95) rotate(-14)">
+    
+    <rect x="-354" y="-234" width="708" height="468" rx="64" fill="none" stroke="#000000" stroke-width="52" />
+    
+    <path fill="#000000" d="
+      M -60,-178 h 120 a 26,26 0 0 1 26,26 v 108 a 26,26 0 0 1 -26,26 h -120 a 26,26 0 0 1 -26,-26 v -108 a 26,26 0 0 1 26,-26 Z
+      M 148,-178 h 120 a 26,26 0 0 1 26,26 v 108 a 26,26 0 0 1 -26,26 h -120 a 26,26 0 0 1 -26,-26 v -108 a 26,26 0 0 1 26,-26 Z
+      M -268,18 h 120 a 26,26 0 0 1 26,26 v 108 a 26,26 0 0 1 -26,26 h -120 a 26,26 0 0 1 -26,-26 v -108 a 26,26 0 0 1 26,-26 Z
+      M -60,18 h 120 a 26,26 0 0 1 26,26 v 108 a 26,26 0 0 1 -26,26 h -120 a 26,26 0 0 1 -26,-26 v -108 a 26,26 0 0 1 26,-26 Z
+      M 148,18 h 120 a 26,26 0 0 1 26,26 v 108 a 26,26 0 0 1 -26,26 h -120 a 26,26 0 0 1 -26,-26 v -108 a 26,26 0 0 1 26,-26 Z
+    " />
+    
+    <polyline points="-272,-46 -232,-112 -192,-82 -148,-148" fill="none" stroke="#000000" stroke-width="34" stroke-linecap="round" stroke-linejoin="round" />
+  </g>
+</svg>
