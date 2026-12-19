@@ -1,0 +1,10 @@
+node_modules
+build
+.svelte-kit
+src-tauri
+pnpm-lock.yaml
+CHANGELOG.md
+LICENSE
+.claude
+android
+panel/vendor
