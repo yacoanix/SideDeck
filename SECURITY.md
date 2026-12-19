@@ -1,0 +1,47 @@
+# Security policy
+
+## Supported versions
+
+Only the latest release receives security fixes. While SideDeck is below 1.0, betas count as releases. Older versions get no fixes; please update first.
+
+## Reporting a vulnerability
+
+Report privately through GitHub: open the [Security tab](https://github.com/yacoanix/SideDeck/security), choose **Advisories**, then **Report a vulnerability**.
+
+Do not open public issues, pull requests or discussions for security problems.
+
+Please include:
+
+- SideDeck version and operating system (PC and Android).
+- Steps to reproduce.
+- The impact you expect (what an attacker could do).
+
+## What to expect
+
+SideDeck is maintained on a best-effort basis. You will get an acknowledgement as soon as possible, and fixes ship in the next release. There is no bounty program. If you want credit, say so and you will be named in the advisory.
+
+## Threat model
+
+SideDeck lets a second device trigger actions on your PC, so the design assumes the device, the
+network and other local programs may be hostile.
+
+- **The device can only press predefined buttons.** It sends "press button `<id>`" and nothing else.
+  Commands, paths and arguments are defined only in the PC's local config and are never accepted
+  from the device.
+- **Localhost by default.** The server binds to `127.0.0.1`. USB uses `adb reverse`, so nothing is
+  exposed to the network. Wi-Fi is an explicit opt-in.
+- **A token is always required**, even over USB, so other local programs or web pages cannot talk
+  to the server.
+- **Wi-Fi uses TLS with certificate pinning** and a pairing code to establish trust; there is no
+  plain-text mode on the network.
+- **`Origin` and `Host` are checked** on every request and WebSocket upgrade (DNS rebinding and
+  cross-site WebSocket hijacking protection).
+- **No kernel drivers and no administrator rights.** Sensors are read from MSI Afterburner / RivaTuner
+  shared memory, read-only.
+- **Minimal Tauri surface:** strict CSP, core-only capabilities, no shell plugin.
+
+## Scope notes
+
+- Updates (when enabled) are verified with minisign signatures. The updater is disabled until a key pair exists.
+- Windows installers are not Authenticode-signed. SmartScreen warnings are known and are not a vulnerability by themselves.
+- Anyone with write access to your local SideDeck config can define buttons that run programs; protecting that file is the user's responsibility.
