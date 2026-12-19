@@ -42,8 +42,3 @@ pnpm-debug.log*
 *.swp
 .DS_Store
 Thumbs.db
-
-# Claude Code local files
-.claude/
-CLAUDE.md
-CLAUDE.local.md
