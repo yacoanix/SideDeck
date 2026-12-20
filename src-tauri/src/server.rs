@@ -48,6 +48,8 @@ const PRESS_GAP: Duration = Duration::from_millis(150);
 const CLOSE_POLICY: u16 = 1008;
 /// WebSocket close code "going away", used when the listener stops.
 const CLOSE_GOING_AWAY: u16 = 1001;
+/// Longest a Close frame may take to send before the socket is dropped anyway.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Whether the `Host` header names this server on the loopback interface.
 pub fn host_allowed(host: Option<&str>, port: u16) -> bool {
@@ -429,22 +431,25 @@ async fn read_mic(state: &Arc<AppState>) -> Option<bool> {
         .flatten()
 }
 
+/// Sends a Close frame, giving up after `CLOSE_TIMEOUT` so a peer that stopped reading cannot
+/// keep the socket alive; the caller drops the socket either way.
+async fn send_close(socket: &mut WebSocket, code: u16, reason: &'static str) {
+    let _ = tokio::time::timeout(
+        CLOSE_TIMEOUT,
+        socket.send(Message::Close(Some(CloseFrame {
+            code,
+            reason: reason.into(),
+        }))),
+    )
+    .await;
+}
+
 async fn close_revoked(socket: &mut WebSocket) {
-    let _ = socket
-        .send(Message::Close(Some(CloseFrame {
-            code: CLOSE_POLICY,
-            reason: "revoked".into(),
-        })))
-        .await;
+    send_close(socket, CLOSE_POLICY, "revoked").await;
 }
 
 async fn close_going_away(socket: &mut WebSocket) {
-    let _ = socket
-        .send(Message::Close(Some(CloseFrame {
-            code: CLOSE_GOING_AWAY,
-            reason: "stopped".into(),
-        })))
-        .await;
+    send_close(socket, CLOSE_GOING_AWAY, "stopped").await;
 }
 
 async fn client(
@@ -461,12 +466,7 @@ async fn client(
         }
     };
     let Some(device_id) = auth else {
-        let _ = socket
-            .send(Message::Close(Some(CloseFrame {
-                code: CLOSE_POLICY,
-                reason: "unauthorized".into(),
-            })))
-            .await;
+        send_close(&mut socket, CLOSE_POLICY, "unauthorized").await;
         return;
     };
 
