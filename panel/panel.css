@@ -486,6 +486,11 @@ h2 {
   letter-spacing: 0.06em;
   color: var(--label);
 }
+.bd.idle.on {
+  border-color: var(--label);
+  background: transparent;
+  color: var(--value);
+}
 .bd.on {
   border-color: var(--warn);
   background: var(--warn);

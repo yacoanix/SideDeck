@@ -474,7 +474,7 @@
     var badges = [];
     var state = [null, null, null, null];
     for (var i = 0; i < keys.length; i++) {
-      var badge = html("span", "bd", row);
+      var badge = html("span", i === 3 ? "bd idle" : "bd", row);
       textNode(badge, names[i]);
       badges.push(badge);
     }
