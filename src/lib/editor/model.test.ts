@@ -104,6 +104,8 @@ describe("editor model", () => {
     const config: Config = {
       port: 1,
       lanEnabled: false,
+      lanPort: 47132,
+      discovery: true,
       adbAutoReverse: true,
       adbAutoOpen: false,
       theme: "dark",

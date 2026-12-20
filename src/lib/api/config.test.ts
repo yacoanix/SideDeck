@@ -13,6 +13,7 @@ import {
   revokeDevice,
   saveConfig,
   setAutostart,
+  setLan,
   takePairingRequest,
   validateKeys,
   type Config,
@@ -21,6 +22,8 @@ import {
 const config: Config = {
   port: 47130,
   lanEnabled: false,
+  lanPort: 47132,
+  discovery: true,
   adbAutoReverse: true,
   adbAutoOpen: false,
   theme: "dark",
@@ -49,6 +52,8 @@ describe("config api", () => {
     expect(invoke).toHaveBeenLastCalledWith("get_autostart");
     await setAutostart(true);
     expect(invoke).toHaveBeenLastCalledWith("set_autostart", { enabled: true });
+    await setLan(true, false);
+    expect(invoke).toHaveBeenLastCalledWith("set_lan", { enabled: true, discovery: false });
     await takePairingRequest();
     expect(invoke).toHaveBeenLastCalledWith("take_pairing_request");
     await pickPath(true);

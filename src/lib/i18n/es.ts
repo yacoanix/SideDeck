@@ -128,6 +128,19 @@ export const es: Record<MessageKey, string> = {
   "settings.sensors.rtss": "RivaTuner (FPS)",
   "settings.sensors.hint":
     "Los cambios se aplican un momento después de guardar; no hace falta reiniciar.",
+  "settings.wifi": "Modo Wi-Fi",
+  "settings.wifi.enable": "Permitir conexiones por Wi-Fi (TLS)",
+  "settings.wifi.hint":
+    "Desactivado por defecto. Al activarlo, SideDeck también escucha con TLS en las direcciones de este PC de las redes que Windows llama Privadas (nunca en redes Públicas), y la tablet fija el certificado de este PC al emparejarse. El USB sigue funcionando igual. Los cambios se aplican al momento; no hace falta guardar.",
+  "settings.wifi.discovery": "Permitir que la tablet encuentre este PC en la red (descubrimiento)",
+  "settings.wifi.listening": "Escuchando en: {addresses}",
+  "settings.wifi.noPrivate":
+    "No hay ninguna red Privada conectada, así que no se sirve nada. Si confías en tu red Wi-Fi, ponla como Privada en la configuración de Windows (Red e Internet, Propiedades, Tipo de perfil de red).",
+  "settings.wifi.fingerprint":
+    "Huella del certificado (compárala con la que muestra la tablet al emparejar):",
+  "settings.wifi.firewall":
+    "Windows puede pedir permiso para SideDeck en el firewall la primera vez: permítelo solo en redes Privadas. SideDeck nunca cambia las reglas del firewall por sí mismo.",
+  "settings.wifi.port": "Puerto Wi-Fi: {port} (cambia lanPort en config.json y reinicia)",
   "error.port.invalid": "El puerto debe estar entre 1 y 65535.",
   "status.afterburner": "MSI Afterburner",
   "status.rtss": "RTSS",

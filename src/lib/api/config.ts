@@ -42,6 +42,8 @@ export interface SensorsConfig {
 export interface Config {
   port: number;
   lanEnabled: boolean;
+  lanPort: number;
+  discovery: boolean;
   adbAutoReverse: boolean;
   adbAutoOpen: boolean;
   theme: Theme;
@@ -69,6 +71,11 @@ export function getConfig(): Promise<Config> {
 /** Validates on the PC, stores atomically and pushes the layout to connected panels. */
 export function saveConfig(config: Config): Promise<Config> {
   return invoke<Config>("save_config", { config });
+}
+
+/** Turns the Wi-Fi mode (TLS on Private networks) and its discovery on or off. Takes effect at once. */
+export function setLan(enabled: boolean, discovery: boolean): Promise<Config> {
+  return invoke<Config>("set_lan", { enabled, discovery });
 }
 
 export function listDevices(): Promise<DeviceInfo[]> {
