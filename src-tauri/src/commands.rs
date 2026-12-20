@@ -3,6 +3,7 @@
 use crate::config::Config;
 use crate::editor::{self, DeviceInfo, KeyCheck};
 use crate::error::{AppError, Result};
+use crate::lan::LanStatus;
 use crate::sensors::Sources;
 use crate::state::{AdbDevice, AppState, lock};
 use crate::tray::{self, TrayState};
@@ -24,6 +25,10 @@ pub struct Status {
     pub paired_devices: usize,
     pub pairing_code_active: bool,
     pub sources: Sources,
+    /// Wi-Fi mode: switches, listening addresses and the certificate fingerprint.
+    pub lan: LanStatus,
+    pub lan_port: u16,
+    pub discovery: bool,
 }
 
 /// A freshly issued pairing code.
@@ -53,6 +58,9 @@ pub fn get_status(state: State<'_, Arc<AppState>>) -> Result<Status> {
         paired_devices: lock(&state.devices).list().len(),
         pairing_code_active: lock(&state.pairing).has_active_code(Instant::now()),
         sources,
+        lan: runtime.lan,
+        lan_port: state.config().lan_port,
+        discovery: state.config().discovery,
     })
 }
 
@@ -76,6 +84,12 @@ pub fn get_config(state: State<'_, Arc<AppState>>) -> Config {
 #[tauri::command]
 pub fn save_config(state: State<'_, Arc<AppState>>, config: Config) -> Result<Config> {
     editor::save_config(&state, config)
+}
+
+/// Turns the Wi-Fi mode (TLS on Private networks) and its discovery on or off.
+#[tauri::command]
+pub fn set_lan(state: State<'_, Arc<AppState>>, enabled: bool, discovery: bool) -> Result<Config> {
+    editor::set_lan(&state, enabled, discovery)
 }
 
 /// Paired devices (name and dates only).
