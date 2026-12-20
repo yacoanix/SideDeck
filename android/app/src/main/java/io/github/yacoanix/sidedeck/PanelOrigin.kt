@@ -10,6 +10,10 @@ object PanelOrigin {
     /** The one USB host: an IPv4 literal, so another app on [::1] can never answer instead of the PC. */
     const val USB_HOST = "127.0.0.1"
 
+    /** Whether a finished page load should reveal the WebView: only a real page of a paired target that did not fail. */
+    fun shouldShowPanel(hasTarget: Boolean, failed: Boolean, url: String?): Boolean =
+        hasTarget && !failed && url != null && url != "about:blank"
+
     fun isValidPort(port: Int): Boolean = port in MIN_PORT..MAX_PORT
 
     /** The URL the panel is loaded from in USB mode: TLS on loopback, the PC side runs `adb reverse`. */

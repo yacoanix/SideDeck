@@ -353,7 +353,8 @@ class MainActivity : Activity() {
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
-            if (failed) return
+            // The about:blank load of the unpaired state (or a stale one) must never reveal the blank WebView.
+            if (!PanelOrigin.shouldShowPanel(page.target != null, failed, url)) return
             retryDelay = RETRY_MIN_MS
             showPanel()
         }
