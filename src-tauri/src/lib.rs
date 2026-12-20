@@ -5,6 +5,7 @@ pub mod adb;
 pub mod assets;
 pub mod commands;
 pub mod config;
+pub mod editor;
 pub mod error;
 pub mod security;
 pub mod sensors;
@@ -29,6 +30,7 @@ pub fn run() {
             let devices = DeviceStore::open(dir.join("devices.json"))?;
             let sensors = sensors::spawn_sampler(config.sensors.clone());
             let state = AppState::new(
+                dir,
                 config,
                 devices,
                 sensors,

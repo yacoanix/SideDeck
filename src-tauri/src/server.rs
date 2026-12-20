@@ -74,7 +74,7 @@ fn csp(port: u16) -> String {
 
 /// Rejects requests with a foreign Host/Origin and adds the security headers to every response.
 async fn guard(State(state): State<Arc<AppState>>, req: Request, next: Next) -> Response {
-    let port = state.config.port;
+    let port = state.config().port;
     let headers = req.headers();
     let ok = host_allowed(header_str(headers, &header::HOST), port)
         && origin_allowed(header_str(headers, &header::ORIGIN), port);
@@ -121,7 +121,7 @@ pub async fn serve(listener: TcpListener, state: Arc<AppState>) -> Result<()> {
 
 /// Binds `127.0.0.1:<port>`, records the outcome in the runtime status and serves forever.
 pub async fn run(state: Arc<AppState>) {
-    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, state.config.port));
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, state.config().port));
     match TcpListener::bind(addr).await {
         Ok(listener) => {
             {
@@ -306,6 +306,15 @@ pub async fn press(config: &Config, executor: &Arc<dyn Executor>, id: &str) -> P
     }
 }
 
+/// The `layout` message: theme and pages as the device may see them.
+pub fn layout_message(config: &Config) -> serde_json::Value {
+    serde_json::json!({
+        "type": "layout",
+        "theme": config.theme,
+        "pages": config.panel_pages(),
+    })
+}
+
 fn power_message(locked: bool) -> serde_json::Value {
     serde_json::json!({ "type": "power", "screen": if locked { "off" } else { "on" } })
 }
@@ -338,12 +347,10 @@ async fn client(state: Arc<AppState>, mut socket: WebSocket, _permit: OwnedSemap
         return;
     };
 
-    let layout = serde_json::json!({
-        "type": "layout",
-        "theme": state.config.theme,
-        "pages": state.config.panel_pages(),
-    });
-    if !send_json(&mut socket, &layout).await {
+    let mut config_rx = state.config_tx.subscribe();
+    let mut devices_rev = state.devices_rev.subscribe();
+    let config = config_rx.borrow_and_update().clone();
+    if !send_json(&mut socket, &layout_message(&config)).await {
         return;
     }
     let mut power = state.locked.clone();
@@ -351,7 +358,7 @@ async fn client(state: Arc<AppState>, mut socket: WebSocket, _permit: OwnedSemap
     if !send_json(&mut socket, &power_message(locked)).await {
         return;
     }
-    let tracks_mic = state.config.uses_mic();
+    let mut tracks_mic = config.uses_mic();
     let mut last_mic = None;
     if tracks_mic && let Some(muted) = read_mic(&state).await {
         last_mic = Some(muted);
@@ -407,6 +414,33 @@ async fn client(state: Arc<AppState>, mut socket: WebSocket, _permit: OwnedSemap
                     return;
                 }
             }
+            changed = config_rx.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                // The editor saved: redraw the panel without a reload.
+                let config = config_rx.borrow_and_update().clone();
+                if !send_json(&mut socket, &layout_message(&config)).await {
+                    return;
+                }
+                tracks_mic = config.uses_mic();
+                if tracks_mic && let Some(muted) = read_mic(&state).await {
+                    last_mic = Some(muted);
+                    let message = serde_json::json!({ "type": "state", "micMuted": muted });
+                    if !send_json(&mut socket, &message).await {
+                        return;
+                    }
+                }
+            }
+            changed = devices_rev.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                if !lock(&state.devices).contains(&device_id) {
+                    close_revoked(&mut socket).await;
+                    return;
+                }
+            }
             changed = power.changed() => {
                 if changed.is_err() {
                     return;
@@ -426,7 +460,7 @@ async fn client(state: Arc<AppState>, mut socket: WebSocket, _permit: OwnedSemap
                         PressReply { ack: ack(&id, Some("busy")), mic_muted: None }
                     } else {
                         last_press = Some(now);
-                        press(&state.config, &state.executor, &id).await
+                        press(&state.config(), &state.executor, &id).await
                     };
                     if !send_json(&mut socket, &reply.ack).await {
                         return;
@@ -583,7 +617,7 @@ mod tests {
             ..Config::default()
         };
         let (_lock_tx, lock_rx) = watch::channel(false);
-        let state = AppState::new(config, devices, rx, Arc::new(Fake::default()), lock_rx);
+        let state = AppState::new(dir, config, devices, rx, Arc::new(Fake::default()), lock_rx);
         tokio::spawn(serve(listener, state.clone()));
         (port, state)
     }

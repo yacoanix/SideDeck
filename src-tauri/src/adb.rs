@@ -107,7 +107,7 @@ fn panel_url(port: u16) -> String {
 
 /// Polls `adb devices` every three seconds and keeps the shared status up to date.
 pub async fn run_monitor(state: Arc<AppState>) {
-    let port = state.config.port;
+    let port = state.config().port;
     let mapping = format!("tcp:{port}");
     let mut adb: Option<PathBuf> = None;
     let mut server_started = false;
@@ -141,10 +141,12 @@ pub async fn run_monitor(state: Arc<AppState>) {
                 .collect();
             handled.retain(|serial| online.contains(serial.as_str()));
 
+            // Read live so the editor's toggles apply without a restart.
+            let config = state.config();
             for (serial, device_state) in &listed {
                 let mut reversed = handled.contains(serial);
                 if device_state == "device" && !handled.contains(serial) {
-                    if state.config.adb_auto_reverse {
+                    if config.adb_auto_reverse {
                         reversed = run(
                             &path,
                             &["-s", serial, "reverse", &mapping, &mapping],
@@ -152,7 +154,7 @@ pub async fn run_monitor(state: Arc<AppState>) {
                         )
                         .await
                         .is_some();
-                        if reversed && state.config.adb_auto_open {
+                        if reversed && config.adb_auto_open {
                             let url = panel_url(port);
                             let _ = run(
                                 &path,
@@ -173,7 +175,7 @@ pub async fn run_monitor(state: Arc<AppState>) {
                         }
                     }
                     // Retry on the next poll only when reverse failed.
-                    if reversed || !state.config.adb_auto_reverse {
+                    if reversed || !config.adb_auto_reverse {
                         handled.insert(serial.clone());
                     }
                 }

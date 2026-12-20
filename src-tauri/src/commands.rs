@@ -41,7 +41,7 @@ pub fn get_status(state: State<'_, Arc<AppState>>) -> Result<Status> {
         .map(|s| s.sources.clone())
         .unwrap_or_default();
     Ok(Status {
-        port: state.config.port,
+        port: state.config().port,
         server_running: runtime.server_running,
         server_error: runtime.server_error,
         adb_available: runtime.adb_available,
