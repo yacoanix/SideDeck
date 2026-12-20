@@ -1,11 +1,19 @@
-/* SideDeck panel: pairing, authenticated WebSocket, sensor screen and deck pages.
+/* SideDeck panel: authenticated WebSocket, sensor screen and deck pages.
  * Plain JavaScript on purpose (no framework, no build step) and conservative syntax so it runs
  * on old Android WebViews. The panel only ever sends its own token and "press <button id>";
- * everything that runs lives in the PC's local config. */
+ * everything that runs lives in the PC's local config.
+ * The token never touches page storage: the SideDeck Android app keeps it natively (Keystore) and
+ * hands it over through the bridge, only while the page is the pinned origin. Pairing happens in
+ * a native screen of the app, never in this page. */
 (function () {
   "use strict";
 
-  var TOKEN_KEY = "sidedeck.token";
+  // Older versions kept the token in localStorage; remove any leftover (it is never read or written).
+  try {
+    localStorage.removeItem("sidedeck.token");
+  } catch (err) {
+    /* storage is disabled in the app's WebView */
+  }
   var CLOSE_POLICY = 1008;
   var BACKOFF_MIN = 1000;
   var BACKOFF_MAX = 30000;
@@ -16,13 +24,7 @@
     en: {
       connecting: "Connecting...",
       reconnecting: "Disconnected. Retrying...",
-      pairTitle: "Enter the pairing code shown on the PC",
-      code: "Pairing code",
-      deviceName: "Device name",
-      pair: "Pair",
-      invalid: "Wrong or expired code.",
-      locked: "Too many attempts. Try again in {n} s.",
-      failed: "Could not reach the PC.",
+      pairTitle: "This device is not paired. Open the SideDeck app and pair it with the PC.",
       sensors: "Sensors",
       gpu: "GPU",
       cpu: "CPU",
@@ -46,13 +48,8 @@
     es: {
       connecting: "Conectando...",
       reconnecting: "Desconectado. Reintentando...",
-      pairTitle: "Introduce el c\u00f3digo de emparejamiento que muestra el PC",
-      code: "C\u00f3digo de emparejamiento",
-      deviceName: "Nombre del dispositivo",
-      pair: "Emparejar",
-      invalid: "C\u00f3digo incorrecto o caducado.",
-      locked: "Demasiados intentos. Reint\u00e9ntalo en {n} s.",
-      failed: "No se pudo contactar con el PC.",
+      pairTitle:
+        "Este dispositivo no est\u00e1 emparejado. Abre la app SideDeck y empar\u00e9jalo con el PC.",
       sensors: "Sensores",
       gpu: "GPU",
       cpu: "CPU",
@@ -170,9 +167,6 @@
     hot.cpu = flag(document.querySelector('[data-k="cpuTemp"]'), "hot");
     hot.gpuLim = flag($("gpu").querySelector(".lim"), "idle");
     $("pair-title").textContent = S.pairTitle;
-    $("code-label").textContent = S.code;
-    $("name-label").textContent = S.deviceName;
-    $("pair-button").textContent = S.pair;
     $("back").textContent = S.back;
   })();
 
@@ -290,7 +284,7 @@
       "translate(" + SHIFTS[shiftIndex][0] + "px," + SHIFTS[shiftIndex][1] + "px)";
   }, 60000);
 
-  /* ---- modes: pairing form, black screen (disconnected), live ---------------------------- */
+  /* ---- modes: not-paired notice, black screen (disconnected), live ---------------------------- */
 
   function flashNote() {
     if (asleep) return;
@@ -312,8 +306,9 @@
     }
   }
 
-  // In Wi-Fi mode the Android app keeps the token it got while pairing natively and hands it over
-  // here; the bridge only answers on the pinned https origin (and returns "" over USB).
+  // The Android app keeps the token it got while pairing natively and hands it over here; the
+  // bridge only answers while the page is the pinned https origin. In a plain browser there is no
+  // bridge, so there is no token and the panel stays on the "not paired" message.
   function bridgeToken() {
     if (window.SideDeck && typeof window.SideDeck.getToken === "function") {
       try {
@@ -616,9 +611,8 @@
 
   /* ---- connection ---------------------------------------------------------------------------- */
 
-  function showPairing(errorText) {
+  function showPairing() {
     setMode("pair");
-    $("pair-error").textContent = errorText || "";
   }
 
   function scheduleReconnect() {
@@ -630,9 +624,9 @@
   }
 
   function connect() {
-    var token = localStorage.getItem(TOKEN_KEY) || bridgeToken();
+    var token = bridgeToken();
     if (!token) {
-      showPairing("");
+      showPairing();
       return;
     }
     setMode("off");
@@ -669,9 +663,9 @@
       if (socket !== ws) return;
       socket = null;
       if (event.code === CLOSE_POLICY) {
-        localStorage.removeItem(TOKEN_KEY);
+        // Revoked: the app forgets the token and shows its own pairing screen.
         tokenRejected();
-        showPairing("");
+        showPairing();
         return;
       }
       setMode("off");
@@ -679,37 +673,6 @@
     };
   }
 
-  /* ---- pairing ------------------------------------------------------------------------------- */
-
-  pairForm.addEventListener("submit", function (event) {
-    event.preventDefault();
-    var body = JSON.stringify({
-      code: $("code").value.replace(/\s+/g, ""),
-      deviceName: $("name").value || "Tablet",
-    });
-    var xhr = new XMLHttpRequest();
-    xhr.open("POST", "/api/pair");
-    xhr.setRequestHeader("Content-Type", "application/json");
-    xhr.onload = function () {
-      var res = parseJson(xhr.responseText) || {};
-      if (xhr.status === 200 && res.token) {
-        localStorage.setItem(TOKEN_KEY, res.token);
-        $("code").value = "";
-        backoff = BACKOFF_MIN;
-        connect();
-      } else if (xhr.status === 429) {
-        showPairing(S.locked.replace("{n}", String(res.retryAfterSecs || 30)));
-      } else {
-        showPairing(S.invalid);
-      }
-    };
-    xhr.onerror = function () {
-      showPairing(S.failed);
-    };
-    xhr.send(body);
-  });
-
-  $("name").value = "Tablet";
   addNav(S.sensors);
   go(0, false);
   connect();
