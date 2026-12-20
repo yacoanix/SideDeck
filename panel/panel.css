@@ -99,7 +99,6 @@ h2 {
 #track {
   display: flex;
   height: 100%;
-  will-change: transform;
 }
 .page {
   flex: 0 0 100%;
@@ -180,6 +179,7 @@ h2 {
   min-height: 0;
   min-width: 0;
   overflow: hidden;
+  contain: layout style;
   box-sizing: border-box;
   padding: 0.9rem 1rem;
   border: 1px solid var(--line);

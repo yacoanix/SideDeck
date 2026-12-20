@@ -264,7 +264,10 @@
     }
   }
   document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === "visible") requestWakeLock();
+    if (document.visibilityState === "visible") {
+      requestWakeLock();
+      if (index === 0 && latest) renderSensors(latest);
+    }
   });
 
   /* ---- pixel shift (burn-in protection): a few pixels every minute ---------------------- */
@@ -321,13 +324,23 @@
 
   function go(i, animate) {
     index = clamp(i, 0, pages.length - 1);
+    // The track is only promoted to its own layer while it moves (see settle below), so the
+    // idle sensor page does not keep a large composited layer that is re-rastered every tick.
     track.style.transition = animate ? "transform 200ms ease-out" : "none";
-    track.style.transform = "translate3d(" + -index * 100 + "%,0,0)";
+    track.style.willChange = animate ? "transform" : "";
+    track.style.transform = animate
+      ? "translate3d(" + -index * 100 + "%,0,0)"
+      : "translate(" + -index * 100 + "%,0)";
     for (var n = 0; n < navButtons.length; n++) {
       navButtons[n].className = n === index ? "on" : "";
     }
     if (index === 0 && latest) renderSensors(latest);
   }
+
+  track.addEventListener("transitionend", function () {
+    track.style.willChange = "";
+    track.style.transform = "translate(" + -index * 100 + "%,0)";
+  });
 
   function addNav(label) {
     var b = document.createElement("button");
@@ -370,6 +383,7 @@
         touch.state = Math.abs(mx) > Math.abs(my) ? 2 : 3;
         if (touch.state === 3) return;
         track.style.transition = "none";
+        track.style.willChange = "transform";
       }
       touch.dx = mx;
       var edge = (index === 0 && mx > 0) || (index === pages.length - 1 && mx < 0);
@@ -605,7 +619,7 @@
         }
       } else if (msg.type === "sensors") {
         latest = msg.data;
-        if (index === 0) renderSensors(latest);
+        if (index === 0 && !document.hidden) renderSensors(latest);
       } else if (msg.type === "ack") {
         ack(msg);
       } else if (msg.type === "power") {
