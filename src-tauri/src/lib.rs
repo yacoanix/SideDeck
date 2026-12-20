@@ -27,10 +27,11 @@ pub fn run() {
             let dir = config::data_dir();
             let config = config::load_or_create(&dir)?;
             let devices = DeviceStore::open(dir.join("devices.json"))?;
+            let sensors = sensors::spawn_sampler(config.sensors.clone());
             let state = AppState::new(
                 config,
                 devices,
-                sensors::spawn_sampler(),
+                sensors,
                 Arc::new(actions::win::WinExecutor::default()),
                 session::spawn_lock_monitor(),
             );
