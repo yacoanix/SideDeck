@@ -78,17 +78,26 @@ listener above (also TLS, same certificate); Wi-Fi adds a **second listener** (`
   `wss://<ip>:<port>` (the loopback listener's: `wss://localhost:<port>` and `wss://127.0.0.1:<port>`).
 - **Connection limits.** TLS handshake 5 s, request headers 10 s, 32 connections per listener (shared 8 WebSocket
   clients with USB).
-- **Pairing over TLS binds the certificate.** The `POST /api/pair` response over TLS additionally carries
-  `certProof = base64url(HMAC-SHA256(key = pairing code, msg = the 32 fingerprint bytes))`. The device accepts the
-  self-signed certificate only provisionally for that request, recomputes the proof with the code the user typed
-  and the SHA-256 of the certificate it actually saw, and aborts (storing nothing) on a mismatch. Only then does
-  it pin the fingerprint. Expiry, lockout and single use of the code are unchanged; the loopback (USB) listener returns the same proof.
-  Test vector (`security::tests::cert_proof_known_vector`, also run by the Android unit test): code `123456`,
-  fingerprint bytes `00 01 02 ... 1f` gives `wgxv5q-7DUR2Sz-CDTjMyAqnYFjmZRxzaYx8xMFntXo`.
-  _Limit:_ with a six-digit code the proof is not a PAKE. An attacker who sits in the middle **during the two
-  minutes of pairing** sees the code (it is sent in the request) and could fake the proof. That is why the
-  Android app fetches the fingerprint first and shows it before asking for the code: the user compares it with
-  the one in the editor, which defeats the attack. After pairing, pinning makes a man in the middle impossible.
+- **The pairing tag authenticates the PC before the code is sent.** The editor shows the code with a 4-character tag,
+  e.g. `123456-K7QF`. `tag = first 20 bits of HMAC-SHA256(key = code, msg = "sidedeck-pair-tag-v1" || the 32
+certificate fingerprint bytes)`, as four Crockford base32 characters (`security::pair_tag`, regenerated with every
+  code). The tablet connects first without sending anything, reads the certificate fingerprint, recomputes the tag
+  from the code and tag the user typed and compares them in constant time. On a mismatch it **does not send the
+  code** and warns the user; only on a match does it send the code, over a connection whose trust manager accepts
+  exactly that certificate (no second, unpinned connection), and then pins it. Test vectors
+  (`security::tests::pair_tag_known_vectors`, identical in the Android `PairTagTest`): fingerprint bytes
+  `00 01 02 ... 1f` with code `123456` gives `PWN5`, `123457` gives `KJEB`, `000000` gives `RCYG`; code
+  `123456` with 32 zero bytes gives `HY6C`. The Android field accepts the tag with or without the dash, in any
+  case and with spaces (Crockford aliases I/L = 1, O = 0).
+  _Strength, honestly:_ the tag is 20 bits. An impostor never learns the code (it is not sent to it), so it cannot
+  compute the tag for its own certificate and can only hope to present a certificate whose tag happens to equal
+  the typed one: about one chance in a million per attempt, and every attempt needs the user to type a fresh code
+  into the tablet. The code itself is single use, expires after 120 s and is locked out after 5 failures, so the
+  captured-code attack (a hostile tablet app on the loopback port, or an impostor on the LAN, harvesting the code to
+  redeem it on the real PC) no longer works. Over TLS the response also carries `certProof =
+base64url(HMAC-SHA256(key = code, msg = fingerprint))` (vector in `cert_proof_known_vector`), which the tablet
+  still verifies, but it proves nothing against an impostor by itself (an impostor that received the code could
+  compute it): the tag is the authentication. After pairing, pinning makes a man in the middle impossible.
 - **Discovery (UDP 47131, only with Wi-Fi mode and `discovery: true`).** The socket is bound to the interface
   address only, never to `0.0.0.0` (Windows delivers subnet and limited broadcasts to a socket bound to a unicast
   address too; binding to the directed-broadcast address is refused). A datagram of at most 128 bytes that is
@@ -106,9 +115,9 @@ listener above (also TLS, same certificate); Wi-Fi adds a **second listener** (`
 Settings > Connection: **USB** (default) or **Wi-Fi**, plus "fall back to Wi-Fi when USB is unreachable"
 (default on, needs a Wi-Fi pairing). Wi-Fi setup: _Search PC_ (UDP broadcast, results show name and the first
 groups of the fingerprint) or manual `IP:port`, then the native pairing screen: it connects once to read the
-server's fingerprint (provisional trust, nothing sent yet), shows it for comparison with the editor, and only
-then sends the code with a trust manager that accepts exactly that certificate. The `certProof` is verified
-before the pairing is stored in the app-private preferences (`MODE_PRIVATE`; `allowBackup` is off and the data
+server's fingerprint (provisional trust, nothing sent yet), shows it for comparison with the editor; the user types
+the code with its tag, the tablet checks the tag against that fingerprint and only then sends the code with a trust
+manager that accepts exactly that certificate. The `certProof` is verified as an extra check before the pairing is stored in the app-private preferences (`MODE_PRIVATE`; `allowBackup` is off and the data
 extraction rules exclude it) with the token sealed by an Android Keystore key (AES-GCM, platform API, no AndroidX).
 USB pairing is the same screen aimed at `127.0.0.1:<port>` (through `adb reverse`) and stores only
 `{fingerprint, token}`. The WebView proceeds past its certificate error (`onReceivedSslError`) only when the
