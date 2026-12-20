@@ -73,15 +73,15 @@ jobs:
           manifest-path: src-tauri/Cargo.toml
           command: check
 
-  # TODO(phase 5): build and lint the Android app once the Gradle project exists.
-  # android:
-  #   runs-on: ubuntu-22.04
-  #   steps:
-  #     - uses: actions/checkout@v7
-  #     - uses: actions/setup-java@v5
-  #       with:
-  #         distribution: temurin
-  #         java-version: 17
-  #     - uses: gradle/actions/setup-gradle@v4
-  #     - working-directory: android
-  #       run: ./gradlew lintDebug assembleDebug
+  android:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build, unit tests and lint
+        working-directory: android
+        run: ./gradlew assembleDebug testDebugUnitTest lint
