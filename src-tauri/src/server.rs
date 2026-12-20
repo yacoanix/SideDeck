@@ -1,0 +1,473 @@
+//! Local HTTP and WebSocket server (axum). Binds to 127.0.0.1 only.
+//!
+//! * `GET /` and the other panel files: the embedded `panel/` with security headers.
+//! * `POST /api/pair`: exchanges a pairing code for a device token.
+//! * `GET /ws`: authenticated sensor stream. The first message must be
+//!   `{"type":"hello","token":"..."}` within five seconds; the token never travels in the URL.
+//!
+//! Every request must carry a `Host` of `localhost:<port>` or `127.0.0.1:<port>` and, when it
+//! has an `Origin` (browsers always send one on WebSocket upgrades and cross-site POSTs), an
+//! origin on one of those hosts. Requests without `Origin` come from non-browser clients and
+//! still need a valid token or pairing code.
+
+use crate::assets;
+use crate::error::{AppError, Result};
+use crate::security::devices::clean_name;
+use crate::security::pairing::PairError;
+use crate::state::{AppState, lock, unix_now};
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::http::header::{self, HeaderName, HeaderValue};
+use axum::http::{HeaderMap, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::net::TcpListener;
+use tokio::sync::OwnedSemaphorePermit;
+
+/// Largest accepted request body or WebSocket message.
+const MAX_BODY: usize = 4096;
+/// Time a new WebSocket has to authenticate.
+const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
+/// WebSocket close code "policy violation", used for authentication failures.
+const CLOSE_POLICY: u16 = 1008;
+
+/// Whether the `Host` header names this server on the loopback interface.
+pub fn host_allowed(host: Option<&str>, port: u16) -> bool {
+    host.is_some_and(|h| {
+        let h = h.to_ascii_lowercase();
+        h == format!("localhost:{port}") || h == format!("127.0.0.1:{port}")
+    })
+}
+
+/// Whether the `Origin` header, when present, is a page served by this server.
+pub fn origin_allowed(origin: Option<&str>, port: u16) -> bool {
+    origin.is_none_or(|o| {
+        let o = o.to_ascii_lowercase();
+        o == format!("http://localhost:{port}") || o == format!("http://127.0.0.1:{port}")
+    })
+}
+
+fn header_str<'a>(headers: &'a HeaderMap, name: &HeaderName) -> Option<&'a str> {
+    headers.get(name).and_then(|v| v.to_str().ok())
+}
+
+/// Content-Security-Policy of the panel.
+fn csp(port: u16) -> String {
+    format!(
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
+         manifest-src 'self'; connect-src 'self' ws://localhost:{port} ws://127.0.0.1:{port}; \
+         base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    )
+}
+
+/// Rejects requests with a foreign Host/Origin and adds the security headers to every response.
+async fn guard(State(state): State<Arc<AppState>>, req: Request, next: Next) -> Response {
+    let port = state.config.port;
+    let headers = req.headers();
+    let ok = host_allowed(header_str(headers, &header::HOST), port)
+        && origin_allowed(header_str(headers, &header::ORIGIN), port);
+    let mut res = if ok {
+        next.run(req).await
+    } else {
+        (StatusCode::FORBIDDEN, "forbidden").into_response()
+    };
+    let h = res.headers_mut();
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    if let Ok(value) = HeaderValue::from_str(&csp(port)) {
+        h.insert(header::CONTENT_SECURITY_POLICY, value);
+    }
+    res
+}
+
+/// Builds the router with all routes and the Host/Origin guard.
+pub fn router(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route(
+            "/api/pair",
+            post(pair).layer(DefaultBodyLimit::max(MAX_BODY)),
+        )
+        .route("/ws", get(ws_upgrade))
+        .fallback(get(static_file))
+        .layer(middleware::from_fn_with_state(state.clone(), guard))
+        .with_state(state)
+}
+
+/// Serves on an already bound listener until the task is dropped.
+pub async fn serve(listener: TcpListener, state: Arc<AppState>) -> Result<()> {
+    axum::serve(listener, router(state))
+        .await
+        .map_err(AppError::from)
+}
+
+/// Binds `127.0.0.1:<port>`, records the outcome in the runtime status and serves forever.
+pub async fn run(state: Arc<AppState>) {
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, state.config.port));
+    match TcpListener::bind(addr).await {
+        Ok(listener) => {
+            {
+                let mut rt = lock(&state.runtime);
+                rt.server_running = true;
+                rt.server_error = None;
+            }
+            let result = serve(listener, state.clone()).await;
+            let mut rt = lock(&state.runtime);
+            rt.server_running = false;
+            if let Err(e) = result {
+                rt.server_error = Some(e.to_string());
+            }
+        }
+        Err(e) => {
+            lock(&state.runtime).server_error = Some(format!("cannot listen on {addr}: {e}"));
+        }
+    }
+}
+
+async fn static_file(req: Request) -> Response {
+    match assets::find(req.uri().path()) {
+        Some(asset) => (
+            [
+                (header::CONTENT_TYPE, asset.mime),
+                (header::CACHE_CONTROL, "no-cache"),
+            ],
+            asset.bytes,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PairRequest {
+    code: String,
+    device_name: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PairResponse {
+    token: String,
+    device_id: String,
+}
+
+fn error_response(status: StatusCode, error: &str) -> Response {
+    (status, Json(serde_json::json!({ "error": error }))).into_response()
+}
+
+async fn pair(State(state): State<Arc<AppState>>, Json(req): Json<PairRequest>) -> Response {
+    // Validate the name first so a malformed request does not consume the code.
+    let Some(device_name) = clean_name(&req.device_name) else {
+        return error_response(StatusCode::BAD_REQUEST, "invalid_name");
+    };
+    let verdict = lock(&state.pairing).verify(&req.code, Instant::now());
+    match verdict {
+        Err(PairError::Locked { retry_after_secs }) => (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, retry_after_secs.to_string())],
+            Json(serde_json::json!({ "error": "locked", "retryAfterSecs": retry_after_secs })),
+        )
+            .into_response(),
+        Err(PairError::Invalid) => error_response(StatusCode::UNAUTHORIZED, "invalid_code"),
+        Ok(()) => match lock(&state.devices).add(&device_name, unix_now()) {
+            Ok((device_id, token)) => (
+                [(header::CACHE_CONTROL, "no-store")],
+                Json(PairResponse { token, device_id }),
+            )
+                .into_response(),
+            Err(_) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+        },
+    }
+}
+
+async fn ws_upgrade(State(state): State<Arc<AppState>>, ws: WebSocketUpgrade) -> Response {
+    let Ok(permit) = state.ws_slots.clone().try_acquire_owned() else {
+        return error_response(StatusCode::SERVICE_UNAVAILABLE, "too_many_clients");
+    };
+    ws.max_message_size(MAX_BODY)
+        .max_frame_size(MAX_BODY)
+        .on_upgrade(move |socket| client(state, socket, permit))
+}
+
+#[derive(Deserialize)]
+struct Hello {
+    #[serde(rename = "type")]
+    kind: String,
+    token: String,
+}
+
+/// Waits for the hello message and returns the id of the authenticated device.
+async fn authenticate(state: &AppState, socket: &mut WebSocket) -> Option<String> {
+    let first = tokio::time::timeout(HELLO_TIMEOUT, async {
+        loop {
+            match socket.recv().await {
+                Some(Ok(Message::Text(text))) => return Some(text),
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                _ => return None,
+            }
+        }
+    })
+    .await
+    .ok()??;
+    let hello: Hello = serde_json::from_str(first.as_str()).ok()?;
+    if hello.kind != "hello" {
+        return None;
+    }
+    lock(&state.devices).authenticate(&hello.token, unix_now())
+}
+
+async fn send_json(socket: &mut WebSocket, value: &serde_json::Value) -> bool {
+    match serde_json::to_string(value) {
+        Ok(text) => socket.send(Message::Text(text.into())).await.is_ok(),
+        Err(_) => false,
+    }
+}
+
+async fn client(state: Arc<AppState>, mut socket: WebSocket, _permit: OwnedSemaphorePermit) {
+    let Some(device_id) = authenticate(&state, &mut socket).await else {
+        let _ = socket
+            .send(Message::Close(Some(CloseFrame {
+                code: CLOSE_POLICY,
+                reason: "unauthorized".into(),
+            })))
+            .await;
+        return;
+    };
+
+    if !send_json(
+        &mut socket,
+        &serde_json::json!({ "type": "layout", "pages": [] }),
+    )
+    .await
+    {
+        return;
+    }
+    let mut sensors = state.sensors.clone();
+    loop {
+        // Wait for the sampler's first reading instead of sending an empty placeholder.
+        let current = sensors.borrow_and_update().clone();
+        let Some(snapshot) = current else {
+            if sensors.changed().await.is_err() {
+                return;
+            }
+            continue;
+        };
+        let message = serde_json::json!({ "type": "sensors", "data": &*snapshot });
+        if !send_json(&mut socket, &message).await {
+            return;
+        }
+        loop {
+            tokio::select! {
+                changed = sensors.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                    break;
+                }
+                incoming = socket.recv() => match incoming {
+                    // Only "press button <id>" will ever be accepted; nothing yet.
+                    Some(Ok(Message::Close(_)) | Err(_)) | None => return,
+                    Some(Ok(_)) => {}
+                },
+            }
+        }
+        // A revoked device is disconnected at the next sensor tick.
+        if !lock(&state.devices).contains(&device_id) {
+            let _ = socket
+                .send(Message::Close(Some(CloseFrame {
+                    code: CLOSE_POLICY,
+                    reason: "revoked".into(),
+                })))
+                .await;
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+    use crate::security::devices::DeviceStore;
+    use crate::sensors::Snapshot;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpStream;
+    use tokio::sync::watch;
+
+    #[test]
+    fn host_must_be_loopback_with_the_configured_port() {
+        assert!(host_allowed(Some("localhost:47130"), 47130));
+        assert!(host_allowed(Some("127.0.0.1:47130"), 47130));
+        assert!(host_allowed(Some("LocalHost:47130"), 47130));
+        assert!(!host_allowed(Some("localhost:47131"), 47130));
+        assert!(!host_allowed(Some("localhost"), 47130));
+        assert!(!host_allowed(Some("evil.com:47130"), 47130));
+        assert!(!host_allowed(Some("127.0.0.1.evil.com:47130"), 47130));
+        assert!(!host_allowed(Some("192.168.1.2:47130"), 47130));
+        assert!(!host_allowed(None, 47130));
+    }
+
+    #[test]
+    fn origin_is_optional_but_must_be_ours() {
+        assert!(origin_allowed(None, 47130));
+        assert!(origin_allowed(Some("http://localhost:47130"), 47130));
+        assert!(origin_allowed(Some("http://127.0.0.1:47130"), 47130));
+        assert!(!origin_allowed(Some("http://evil.com"), 47130));
+        assert!(!origin_allowed(Some("http://localhost:1234"), 47130));
+        assert!(!origin_allowed(Some("https://localhost:47130"), 47130));
+        assert!(!origin_allowed(Some("null"), 47130));
+    }
+
+    async fn start() -> (u16, Arc<AppState>) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let dir = std::env::temp_dir().join(format!("sidedeck-test-server-{port}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let devices = DeviceStore::open(dir.join("devices.json")).unwrap();
+        let (_tx, rx) = watch::channel(Some(Arc::new(Snapshot::default())));
+        let config = Config {
+            port,
+            ..Config::default()
+        };
+        let state = AppState::new(config, devices, rx);
+        tokio::spawn(serve(listener, state.clone()));
+        (port, state)
+    }
+
+    /// Sends a raw HTTP/1.1 request and returns the whole response as text.
+    async fn http(port: u16, request: &str) -> String {
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+            .await
+            .unwrap();
+        stream.write_all(request.as_bytes()).await.unwrap();
+        // Upgrade requests keep the connection open, so stop after a short silence.
+        let mut out = Vec::new();
+        let mut chunk = [0u8; 2048];
+        while let Ok(Ok(n)) =
+            tokio::time::timeout(Duration::from_millis(500), stream.read(&mut chunk)).await
+        {
+            if n == 0 {
+                break;
+            }
+            out.extend_from_slice(&chunk[..n]);
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    fn post_pair(port: u16, host: &str, origin: Option<&str>, body: &str) -> String {
+        let origin = origin.map_or(String::new(), |o| format!("Origin: {o}\r\n"));
+        format!(
+            "POST /api/pair HTTP/1.1\r\nHost: {host}\r\n{origin}Content-Type: application/json\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .replace("{port}", &port.to_string())
+    }
+
+    #[tokio::test]
+    async fn serves_panel_with_security_headers() {
+        let (port, _state) = start().await;
+        let res = http(
+            port,
+            &format!("GET / HTTP/1.1\r\nHost: localhost:{port}\r\nConnection: close\r\n\r\n"),
+        )
+        .await;
+        let lower = res.to_ascii_lowercase();
+        assert!(res.starts_with("HTTP/1.1 200"), "{res}");
+        assert!(lower.contains("content-security-policy: default-src 'none'"));
+        assert!(lower.contains("x-content-type-options: nosniff"));
+        assert!(lower.contains("referrer-policy: no-referrer"));
+        assert!(lower.contains("x-frame-options: deny"));
+        assert!(res.contains("SideDeck"));
+    }
+
+    #[tokio::test]
+    async fn rejects_fake_host_and_origin() {
+        let (port, state) = start().await;
+        let (code, _) = lock(&state.pairing).new_code(Instant::now());
+        let body = format!(r#"{{"code":"{code}","deviceName":"x"}}"#);
+
+        let fake_host = http(port, &post_pair(port, "evil.com", None, &body)).await;
+        assert!(fake_host.starts_with("HTTP/1.1 403"), "{fake_host}");
+
+        let host = format!("localhost:{port}");
+        let fake_origin = http(
+            port,
+            &post_pair(port, &host, Some("http://evil.com"), &body),
+        )
+        .await;
+        assert!(fake_origin.starts_with("HTTP/1.1 403"), "{fake_origin}");
+
+        // Neither attempt consumed the code.
+        let ok = http(port, &post_pair(port, &host, None, &body)).await;
+        assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
+        assert!(ok.contains("\"token\""));
+
+        let ws = http(
+            port,
+            &format!(
+                "GET /ws HTTP/1.1\r\nHost: {host}\r\nOrigin: http://evil.com\r\nUpgrade: websocket\r\n\
+                 Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
+                 Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+            ),
+        )
+        .await;
+        assert!(ws.starts_with("HTTP/1.1 403"), "{ws}");
+    }
+
+    #[tokio::test]
+    async fn pairing_locks_after_five_wrong_codes_and_stores_only_the_hash() {
+        let (port, state) = start().await;
+        let host = format!("localhost:{port}");
+        let (code, _) = lock(&state.pairing).new_code(Instant::now());
+        let wrong = if code == "000000" { "000001" } else { "000000" };
+        let bad = format!(r#"{{"code":"{wrong}","deviceName":"x"}}"#);
+        for _ in 0..5 {
+            let res = http(port, &post_pair(port, &host, None, &bad)).await;
+            assert!(res.starts_with("HTTP/1.1 401"), "{res}");
+        }
+        let good = format!(r#"{{"code":"{code}","deviceName":"x"}}"#);
+        let res = http(port, &post_pair(port, &host, None, &good)).await;
+        assert!(res.starts_with("HTTP/1.1 429"), "{res}");
+        assert!(res.to_ascii_lowercase().contains("retry-after"));
+        assert_eq!(lock(&state.devices).list().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn empty_or_control_only_device_name_is_rejected_without_consuming_the_code() {
+        let (port, state) = start().await;
+        let host = format!("localhost:{port}");
+        let (code, _) = lock(&state.pairing).new_code(Instant::now());
+        let bad = format!(r#"{{"code":"{code}","deviceName":" \u0007\n "}}"#);
+        let res = http(port, &post_pair(port, &host, None, &bad)).await;
+        assert!(res.starts_with("HTTP/1.1 400"), "{res}");
+        assert!(res.contains("invalid_name"));
+        let long = "n".repeat(200);
+        let good = format!(r#"{{"code":"{code}","deviceName":"  {long}\u0007 "}}"#);
+        let res = http(port, &post_pair(port, &host, None, &good)).await;
+        assert!(res.starts_with("HTTP/1.1 200"), "{res}");
+        assert_eq!(lock(&state.devices).list()[0].name.chars().count(), 64);
+    }
+
+    #[tokio::test]
+    async fn rejects_oversized_pair_body() {
+        let (port, _state) = start().await;
+        let host = format!("localhost:{port}");
+        let body = format!(r#"{{"code":"{}","deviceName":"x"}}"#, "1".repeat(5000));
+        let res = http(port, &post_pair(port, &host, None, &body)).await;
+        assert!(res.starts_with("HTTP/1.1 413"), "{res}");
+    }
+}
