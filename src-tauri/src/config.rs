@@ -457,6 +457,13 @@ impl Sanitizer {
 
     /// Checks one indicator on its own; its place in the grid is checked by [`Self::layout`].
     fn indicator(&mut self, mut indicator: Indicator) -> Option<Indicator> {
+        if indicator.unreadable {
+            self.issues.push(format!(
+                "indicator \"{}\": unreadable entry (unknown style or sensor, or a missing field)",
+                indicator.id
+            ));
+            return None;
+        }
         if indicator.id.is_empty() || indicator.id.len() > 64 {
             self.issues
                 .push("an indicator has an empty or too long id".into());
@@ -470,10 +477,14 @@ impl Sanitizer {
         indicator.sanitize(&mut self.issues).then_some(indicator)
     }
 
-    /// Caps the element count and drops every button or indicator that falls outside the grid
+    /// Caps the element count (laid-out pages only) and drops every button or indicator that falls outside the grid
     /// or overlaps an earlier one. Pages that never used the editable layout (no indicators, no
     /// button placement) keep the plain index-based button grid untouched.
     fn layout(&mut self, page: &mut Page) {
+        let placed = page.buttons.iter().any(|b| b.placement().is_some());
+        if !placed && page.indicators.is_empty() {
+            return;
+        }
         let mut over =
             (page.buttons.len() + page.indicators.len()).saturating_sub(MAX_ELEMENTS_PER_PAGE);
         if over > 0 {
@@ -486,10 +497,6 @@ impl Sanitizer {
                 .truncate(page.indicators.len() - from_indicators);
             over -= from_indicators;
             page.buttons.truncate(page.buttons.len() - over);
-        }
-        let placed = page.buttons.iter().any(|b| b.placement().is_some());
-        if !placed && page.indicators.is_empty() {
-            return;
         }
         let (columns, rows) = (page.columns, page.rows);
         let mut taken: Vec<Rect> = Vec::new();
@@ -1414,6 +1421,38 @@ mod tests {
         let text = view.to_string();
         for forbidden in ["\"action\":{\"kind\":\"launch\"", "target", "combo", "args"] {
             assert!(!text.contains(forbidden), "{forbidden} leaked");
+        }
+    }
+
+    #[test]
+    fn the_element_cap_never_touches_legacy_pages() {
+        let buttons = (0..70)
+            .map(|n| format!(r#"{{"id":"b{n}","label":"b"}}"#))
+            .collect::<Vec<_>>()
+            .join(",");
+        let json = format!(
+            r#"{{"schemaVersion":1,"pages":[{{"id":"p","name":"P","columns":12,"rows":12,"buttons":[{buttons}]}}]}}"#
+        );
+        let loaded = load_json("config-legacy-70", &json);
+        assert_eq!(loaded.pages[0].buttons.len(), 70);
+        // Once the page uses the layout the cap applies.
+        let mut laid_out: Config = serde_json::from_str(&json).unwrap();
+        laid_out.pages[0].indicators = vec![serde_json::from_str(&ind("i", 11, 11, 1, 1)).unwrap()];
+        assert!(strict_error(laid_out).contains("too many elements"));
+    }
+
+    #[test]
+    fn a_broken_indicators_value_does_not_reset_the_config() {
+        for bad in ["null", "5", r#""x""#, "{}"] {
+            let json = format!(
+                r#"{{"schemaVersion":1,"theme":"terminal","pages":[{{"id":"p","name":"P","columns":3,"rows":2,
+                   "buttons":[{{"id":"keep","label":"K"}}],"indicators":{bad}}}]}}"#
+            );
+            let config: Config = serde_json::from_str(&json).unwrap();
+            assert!(strict_error(config).contains("unreadable"), "{bad}");
+            let loaded = load_json("config-bad-list", &json);
+            assert_eq!(loaded.theme, Theme::Terminal, "{bad}");
+            assert!(loaded.has_button("keep"), "{bad}");
         }
     }
 }

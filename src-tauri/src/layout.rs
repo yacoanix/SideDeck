@@ -83,6 +83,7 @@ pub enum LoadMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Load {
     pub mode: LoadMode,
     pub sensor: SensorId,
@@ -297,11 +298,17 @@ impl Rect {
 }
 
 /// Reads a list of indicators, keeping an unreadable entry as a placeholder the sanitizer
-/// reports and drops, so one bad entry never resets the whole config.
+/// reports and drops, so one bad entry never resets the whole config. A `null` or a value that
+/// is not a list becomes one such placeholder too (never a parse failure that would reset the
+/// config and let the next save overwrite the user's buttons).
 pub fn lenient_indicators<'de, D: Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Vec<Indicator>, D::Error> {
-    let values = Vec::<serde_json::Value>::deserialize(d)?;
+    let value = serde_json::Value::deserialize(d)?;
+    let serde_json::Value::Array(values) = value else {
+        eprintln!("sidedeck: \"indicators\" is not a list and was ignored");
+        return Ok(vec![Indicator::placeholder(String::new())]);
+    };
     Ok(values
         .into_iter()
         .map(|v| {
@@ -310,7 +317,14 @@ pub fn lenient_indicators<'de, D: Deserializer<'de>>(
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default()
                 .to_owned();
-            serde_json::from_value::<Indicator>(v).unwrap_or_else(|_| Indicator::placeholder(id))
+            serde_json::from_value::<Indicator>(v).unwrap_or_else(|e| {
+                // Only the error category: the message may quote values from the file.
+                eprintln!(
+                    "sidedeck: indicator \"{id}\" is unreadable ({:?})",
+                    e.classify()
+                );
+                Indicator::placeholder(id)
+            })
         })
         .collect())
 }
@@ -440,6 +454,35 @@ mod tests {
         let (ok, issues) = check(&mut i);
         assert!(ok && issues.len() == 2, "{issues:?}");
         assert!(i.secondary.is_none() && i.subtitle.is_none());
+    }
+
+    #[test]
+    fn a_null_or_non_list_is_one_unreadable_entry_not_a_parse_failure() {
+        #[derive(Deserialize)]
+        struct Holder {
+            #[serde(default, deserialize_with = "lenient_indicators")]
+            list: Vec<Indicator>,
+        }
+        for bad in [
+            r#"{"list":null}"#,
+            r#"{"list":"x"}"#,
+            r#"{"list":{"a":1}}"#,
+            r#"{"list":7}"#,
+        ] {
+            let holder: Holder = serde_json::from_str(bad).unwrap();
+            assert_eq!(holder.list.len(), 1, "{bad}");
+            assert!(holder.list[0].unreadable);
+            assert!(!check(&mut holder.list[0].clone()).0);
+        }
+        let none: Holder = serde_json::from_str("{}").unwrap();
+        assert!(none.list.is_empty());
+    }
+
+    #[test]
+    fn load_rejects_unknown_fields() {
+        let mut json = serde_json::to_value(gauge()).unwrap();
+        json["load"]["command"] = "calc.exe".into();
+        assert!(serde_json::from_value::<Indicator>(json).is_err());
     }
 
     #[test]
