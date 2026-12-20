@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">SideDeck</string>
+
+    <string name="waiting_title">Waiting for the PC…</string>
+    <string name="waiting_hint">Connect the USB cable, enable USB debugging and keep SideDeck running on the PC.</string>
+    <string name="open_settings">Settings</string>
+
+    <string name="settings_title">SideDeck settings</string>
+    <string name="settings_tip">Tip: press Back or hold three fingers on the screen for two seconds to open these settings.</string>
+    <string name="port_label">Panel port</string>
+    <string name="port_hint">Must match the port in the PC app (default 47130).</string>
+    <string name="port_save">Save</string>
+    <string name="port_saved">Port saved</string>
+    <string name="port_invalid">Enter a port between 1024 and 65535.</string>
+
+    <string name="oled_title">Screen type</string>
+    <string name="oled_question">Is your screen OLED or AMOLED?</string>
+    <string name="oled_yes">Yes</string>
+    <string name="oled_no">No</string>
+    <string name="oled_unsure">Not sure</string>
+    <string name="oled_warning_title">Burn-in warning</string>
+    <string name="oled_warning">OLED and AMOLED screens can suffer burn-in from static images. SideDeck shifts the pixels every minute and keeps the screen black when the PC is off, locked or disconnected. For extra protection keep the brightness low and use a short screen timeout.</string>
+    <string name="ok">OK</string>
+
+    <string name="home_title">Home app</string>
+    <string name="home_switch">Use SideDeck as the home app</string>
+    <string name="home_hint">After enabling this, press the Home button and choose SideDeck as the default home app.</string>
+    <string name="home_choose">Choose home app</string>
+
+    <string name="battery_hint">Battery tip: if your device can limit charging (for example to 80%), enable it, since the tablet stays plugged in.</string>
+    <string name="close">Done</string>
+    <string name="version_format">Version %1$s</string>
+</resources>

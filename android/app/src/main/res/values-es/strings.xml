@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="waiting_title">Esperando al PC…</string>
+    <string name="waiting_hint">Conecta el cable USB, activa la depuración USB y deja SideDeck abierto en el PC.</string>
+    <string name="open_settings">Ajustes</string>
+
+    <string name="settings_title">Ajustes de SideDeck</string>
+    <string name="settings_tip">Consejo: pulsa Atrás o mantén tres dedos en la pantalla durante dos segundos para abrir estos ajustes.</string>
+    <string name="port_label">Puerto del panel</string>
+    <string name="port_hint">Debe coincidir con el puerto de la aplicación del PC (por defecto 47130).</string>
+    <string name="port_save">Guardar</string>
+    <string name="port_saved">Puerto guardado</string>
+    <string name="port_invalid">Introduce un puerto entre 1024 y 65535.</string>
+
+    <string name="oled_title">Tipo de pantalla</string>
+    <string name="oled_question">¿Tu pantalla es OLED o AMOLED?</string>
+    <string name="oled_yes">Sí</string>
+    <string name="oled_no">No</string>
+    <string name="oled_unsure">No lo sé</string>
+    <string name="oled_warning_title">Aviso de quemado</string>
+    <string name="oled_warning">Las pantallas OLED y AMOLED pueden quemarse con imágenes estáticas. SideDeck desplaza los píxeles cada minuto y mantiene la pantalla en negro cuando el PC está apagado, bloqueado o desconectado. Para mayor protección mantén el brillo bajo y usa un tiempo de apagado de pantalla corto.</string>
+    <string name="ok">Aceptar</string>
+
+    <string name="home_title">Aplicación de inicio</string>
+    <string name="home_switch">Usar SideDeck como aplicación de inicio</string>
+    <string name="home_hint">Tras activarlo, pulsa el botón Inicio y elige SideDeck como aplicación de inicio predeterminada.</string>
+    <string name="home_choose">Elegir aplicación de inicio</string>
+
+    <string name="battery_hint">Consejo de batería: si tu dispositivo puede limitar la carga (por ejemplo al 80 %), actívalo, ya que la tablet queda siempre enchufada.</string>
+    <string name="close">Hecho</string>
+    <string name="version_format">Versión %1$s</string>
+</resources>
