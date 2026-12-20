@@ -13,6 +13,8 @@ import {
   revokeDevice,
   saveConfig,
   setAutostart,
+  resetDefaultPage,
+  sensorCatalog,
   setLan,
   takePairingRequest,
   validateKeys,
@@ -29,6 +31,7 @@ const config: Config = {
   theme: "dark",
   sensors: { lhmEnabled: true, lhmPort: 8085, afterburnerEnabled: true, rtssEnabled: true },
   pages: [],
+  schemaVersion: 1,
 };
 
 describe("config api", () => {
@@ -58,6 +61,10 @@ describe("config api", () => {
     expect(invoke).toHaveBeenLastCalledWith("take_pairing_request");
     await pickPath(true);
     expect(invoke).toHaveBeenLastCalledWith("pick_path", { folder: true });
+    await sensorCatalog();
+    expect(invoke).toHaveBeenLastCalledWith("sensor_catalog");
+    await resetDefaultPage();
+    expect(invoke).toHaveBeenLastCalledWith("reset_default_page");
   });
 
   it("returns what the backend answers", async () => {

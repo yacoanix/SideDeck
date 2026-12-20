@@ -509,7 +509,16 @@
     grid.style.gridTemplateColumns = "repeat(" + clamp(page.columns | 0, 1, 12) + ",1fr)";
     grid.style.gridTemplateRows = "repeat(" + clamp(page.rows | 0, 1, 12) + ",1fr)";
     var buttons = Array.isArray(page.buttons) ? page.buttons : [];
-    for (var k = 0; k < buttons.length; k++) grid.appendChild(buildKey(buttons[k]));
+    for (var k = 0; k < buttons.length; k++) {
+      var key = buildKey(buttons[k]);
+      var b = buttons[k];
+      // Placed buttons (editable layout) take their cells; the others flow by index as before.
+      if (typeof b.x === "number" && typeof b.w === "number") {
+        key.style.gridColumn = b.x + 1 + " / span " + b.w;
+        key.style.gridRow = b.y + 1 + " / span " + b.h;
+      }
+      grid.appendChild(key);
+    }
   }
 
   /* Folders are built on demand and thrown away on close, so they cost nothing while closed. */
@@ -588,6 +597,10 @@
     addNav(S.sensors);
     for (var p = 0; p < list.length; p++) {
       var page = list[p];
+      // A page of indicators only (the default sensors page) is drawn by the indicator renderer,
+      // not as a button grid.
+      if (Array.isArray(page.indicators) && page.indicators.length && !(page.buttons || []).length)
+        continue;
       var grid = document.createElement("section");
       grid.className = "page deck";
       buildGrid(page, grid);

@@ -16,12 +16,100 @@ export type Action =
 
 export type ActionKind = Action["kind"];
 
+/** Every sensor an indicator may show. Mirrors `src-tauri/src/sensors/catalog.rs` (a Rust test
+ * checks both lists are identical); the catalogue command adds unit, range and availability. */
+export type SensorId =
+  | "gpu.temp"
+  | "gpu.load"
+  | "gpu.clock"
+  | "gpu.memclock"
+  | "gpu.power"
+  | "gpu.fan"
+  | "gpu.fanrpm"
+  | "gpu.vram"
+  | "gpu.limits"
+  | "gpu.name"
+  | "gpu.hot"
+  | "gpu.memtemp"
+  | "cpu.temp"
+  | "cpu.load"
+  | "cpu.clock"
+  | "cpu.power"
+  | "cpu.cores"
+  | "cpu.cores.temp"
+  | "cpu.cores.clock"
+  | "cpu.name"
+  | "cpu.pkg"
+  | "cpu.ccdp"
+  | "ram"
+  | "fps"
+  | "fps.app"
+  | "fps.low"
+  | "fps.low01"
+  | "fps.ft"
+  | "sys.dr"
+  | "sys.dw"
+  | "sys.free"
+  | "sys.disks"
+  | "sys.nd"
+  | "sys.nu"
+  | "sys.up"
+  | "sys.clock";
+
+export type SensorKind = "num" | "multi" | "flags" | "text";
+export type SensorGroup = "gpu" | "cpu" | "memory" | "fps" | "system";
+
+/** One entry of the sensor catalogue. */
+export interface SensorInfo {
+  id: SensorId;
+  group: SensorGroup;
+  kind: SensorKind;
+  unit: string;
+  min: number;
+  max: number;
+  decimals: number;
+  /** `false` for sensors announced but not delivered yet (grey them out). */
+  available: boolean;
+}
+
+export type IndicatorStyle =
+  "needle" | "ring" | "leds" | "number" | "text" | "bar" | "graph" | "cores" | "limits";
+export type Orientation = "horizontal" | "vertical";
+export type LoadMode = "bar" | "arc" | "mini";
+
+/** A read-only sensor display. It has no action: pressing it does nothing. */
+export interface Indicator {
+  id: string;
+  style: IndicatorStyle;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  sensor: SensorId;
+  label: string;
+  unit: string;
+  min: number;
+  max: number;
+  warnFrom?: number | null;
+  redFrom?: number | null;
+  color?: string | null;
+  orientation?: Orientation | null;
+  load?: { mode: LoadMode; sensor: SensorId } | null;
+  secondary?: SensorId | null;
+  subtitle?: SensorId | null;
+}
+
 export interface Button {
   id: string;
   label: string;
   icon?: string | null;
   color?: string | null;
   action?: Action | null;
+  /** Grid cell and size; all four or none (then the button sits in the next cell by index). */
+  x?: number | null;
+  y?: number | null;
+  w?: number | null;
+  h?: number | null;
 }
 
 export interface Page {
@@ -30,6 +118,7 @@ export interface Page {
   columns: number;
   rows: number;
   buttons: Button[];
+  indicators: Indicator[];
 }
 
 export interface SensorsConfig {
@@ -49,6 +138,7 @@ export interface Config {
   theme: Theme;
   sensors: SensorsConfig;
   pages: Page[];
+  schemaVersion: number;
 }
 
 export interface DeviceInfo {
@@ -123,4 +213,14 @@ export async function onPairingRequested(handler: () => void): Promise<() => voi
 /** Runs `handler` when the autostart setting changes from the tray menu. */
 export async function onAutostartChanged(handler: (enabled: boolean) => void): Promise<() => void> {
   return listen<boolean>("autostart-changed", (event) => handler(event.payload));
+}
+
+/** The sensors an indicator may use, with unit, range and availability. */
+export function sensorCatalog(): Promise<SensorInfo[]> {
+  return invoke<SensorInfo[]>("sensor_catalog");
+}
+
+/** A fresh default "Sensors" page. Nothing is saved: put it in the draft and save as usual. */
+export function resetDefaultPage(): Promise<Page> {
+  return invoke<Page>("reset_default_page");
 }

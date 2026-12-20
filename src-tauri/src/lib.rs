@@ -10,6 +10,7 @@ mod devpair;
 pub mod editor;
 pub mod error;
 pub mod lan;
+pub mod layout;
 pub mod security;
 pub mod sensors;
 pub mod server;
@@ -79,6 +80,8 @@ pub fn run() {
             commands::revoke_device,
             commands::key_names,
             commands::validate_keys,
+            commands::sensor_catalog,
+            commands::reset_default_page,
             commands::get_autostart,
             commands::set_autostart,
             commands::take_pairing_request,

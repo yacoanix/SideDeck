@@ -46,6 +46,7 @@ pub fn save_config(state: &AppState, mut incoming: Config) -> Result<Config> {
     incoming.lan_enabled = current.lan_enabled;
     incoming.lan_port = current.lan_port;
     incoming.discovery = current.discovery;
+    incoming.schema_version = config::SCHEMA_VERSION;
     let config = incoming.validated()?;
     config::save(&state.data_dir, &config)?;
     state.sensors_cfg_tx.send_replace(config.sensors.clone());
@@ -158,6 +159,7 @@ mod tests {
                 columns: 3,
                 rows: 3,
                 buttons,
+                indicators: Vec::new(),
             }],
             ..Config::default()
         }
@@ -250,6 +252,47 @@ mod tests {
         // The regular save cannot undo it.
         let again = save_config(&state, Config::default()).unwrap();
         assert!(again.lan_enabled && !again.discovery);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn indicators_are_validated_strictly_and_saved() {
+        let (state, dir) = state("editor-indicators");
+        let mut config = Config::default();
+        let saved = save_config(&state, config.clone()).unwrap();
+        assert_eq!(saved.pages[0].indicators.len(), 13);
+
+        // An overlapping indicator is refused and nothing changes.
+        let first = config.pages[0].indicators[0].clone();
+        let mut clash = first.clone();
+        clash.id = "clash".into();
+        config.pages[0].indicators.push(clash);
+        let err = save_config(&state, config).unwrap_err().to_string();
+        assert!(err.contains("clash") && err.contains("overlaps"), "{err}");
+        assert_eq!(get_config(&state), saved);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_editor_cannot_roll_the_schema_version_back() {
+        let (state, dir) = state("editor-schema");
+        let config = Config {
+            schema_version: 0,
+            ..Config::default()
+        };
+        let saved = save_config(&state, config).unwrap();
+        assert_eq!(saved.schema_version, config::SCHEMA_VERSION);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reset_page_is_valid_and_can_be_swapped_in() {
+        let (state, dir) = state("editor-reset");
+        let mut config = get_config(&state);
+        config.pages[0].indicators.clear();
+        config.pages[0] = crate::commands::reset_default_page();
+        let saved = save_config(&state, config).unwrap();
+        assert_eq!(saved.pages[0], config::sensors_page());
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -25,7 +25,13 @@ describe("editor model", () => {
   it("creates unique ids and blank defaults", () => {
     expect(newId("b")).toMatch(/^b-[0-9a-f]{8}$/);
     expect(newId("b")).not.toBe(newId("b"));
-    expect(newPage("x")).toMatchObject({ name: "x", columns: 4, rows: 3, buttons: [] });
+    expect(newPage("x")).toMatchObject({
+      name: "x",
+      columns: 4,
+      rows: 3,
+      buttons: [],
+      indicators: [],
+    });
     expect(newButton().action).toBeNull();
   });
 
@@ -86,12 +92,20 @@ describe("editor model", () => {
   });
 
   it("lists pages with their folder path and finds dangling links", () => {
-    const inner: Page = { id: "in", name: "Inner", columns: 1, rows: 1, buttons: [] };
+    const inner: Page = {
+      id: "in",
+      name: "Inner",
+      columns: 1,
+      rows: 1,
+      buttons: [],
+      indicators: [],
+    };
     const top: Page = {
       id: "top",
       name: "Top",
       columns: 2,
       rows: 2,
+      indicators: [],
       buttons: [
         { id: "f", label: "Tools", action: { kind: "folder", pages: [inner] } },
         { id: "l", label: "l", action: { kind: "openPage", pageId: "ghost" } },
@@ -111,6 +125,7 @@ describe("editor model", () => {
       theme: "dark",
       sensors: { lhmEnabled: true, lhmPort: 8085, afterburnerEnabled: true, rtssEnabled: true },
       pages: [top],
+      schemaVersion: 1,
     };
     expect(danglingLinks(config)).toEqual(["l"]);
   });

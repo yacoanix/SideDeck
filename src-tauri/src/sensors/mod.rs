@@ -3,6 +3,7 @@
 //! FPS, sampled once per second.
 
 pub mod afterburner;
+pub mod catalog;
 mod cpu;
 pub mod lhm;
 mod nvml;
