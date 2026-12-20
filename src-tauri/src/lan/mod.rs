@@ -31,6 +31,7 @@ use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio_rustls::TlsAcceptor;
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 /// How often the set of Private-network addresses is re-evaluated.
 const RESCAN: Duration = Duration::from_secs(10);
@@ -68,6 +69,9 @@ impl Drop for Task {
 
 /// What serves one address.
 struct Listener {
+    /// Cancels the token handed to the router when the listener is dropped, which closes the
+    /// WebSockets that axum moved out of the connection set.
+    _cancel: DropGuard,
     _tcp: Task,
     _udp: Option<Task>,
 }
@@ -126,12 +130,15 @@ async fn start_listener(
 ) -> std::io::Result<Listener> {
     let ip = settings.interface.ip;
     let tcp = TcpListener::bind(SocketAddr::from((ip, settings.port))).await?;
+    // A fresh token per listener: a restarted listener never inherits a cancelled one.
+    let cancel = CancellationToken::new();
     let app = server::router_for(
         state.clone(),
         Scope::Lan(LanScope {
             ip,
             port: settings.port,
             fingerprint: identity.fingerprint,
+            cancel: cancel.clone(),
         }),
     );
     let acceptor = TlsAcceptor::from(identity.config.clone());
@@ -151,6 +158,7 @@ async fn start_listener(
         None
     };
     Ok(Listener {
+        _cancel: cancel.drop_guard(),
         _tcp: task,
         _udp: udp,
     })
@@ -401,6 +409,7 @@ mod tests {
                 ip: Ipv4Addr::LOCALHOST,
                 port,
                 fingerprint: identity.fingerprint,
+                cancel: CancellationToken::new(),
             }),
         );
         tokio::spawn(accept_loop(
