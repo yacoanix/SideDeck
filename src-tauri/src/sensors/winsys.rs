@@ -3,14 +3,14 @@
 
 #![allow(unsafe_code)]
 
-use super::system::{Disk, counts_for_network, drive_letters, gb};
+use super::system::{Disk, Octets, counts_for_network, drive_letters, gb};
 use windows::Win32::NetworkManagement::IpHelper::{
     FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2,
 };
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives};
 use windows::Win32::System::Performance::{
-    PDH_FMT_COUNTERVALUE, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PdhAddEnglishCounterW,
+    PDH_FMT, PDH_FMT_COUNTERVALUE, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PdhAddEnglishCounterW,
     PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterValue, PdhOpenQueryW,
 };
 use windows::Win32::System::SystemInformation::GetTickCount64;
@@ -18,10 +18,10 @@ use windows::Win32::System::WindowsProgramming::DRIVE_FIXED;
 use windows::core::PCWSTR;
 
 const PDH_OK: u32 = 0;
+/// `PDH_FMT_NOCAP100`: do not clamp a counter at 100.
+const FORMAT: PDH_FMT = PDH_FMT(PDH_FMT_DOUBLE.0 | 0x0000_8000);
 /// `PDH_CSTATUS_VALID_DATA` and `PDH_CSTATUS_NEW_DATA`.
 const PDH_VALID: [u32; 2] = [0, 1];
-/// Bit of `InterfaceAndOperStatusFlags` that marks a hardware (not virtual) interface.
-const HARDWARE_INTERFACE: u8 = 0b0000_0001;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -33,9 +33,9 @@ pub fn uptime_millis() -> u64 {
     unsafe { GetTickCount64() }
 }
 
-/// Total `(received, sent)` octets of the active physical adapters, or `None` when the table
-/// cannot be read.
-pub fn network_octets() -> Option<(u64, u64)> {
+/// Cumulative `(LUID, received, sent)` octets of every counted adapter, or `None` when the
+/// table cannot be read. See [`counts_for_network`] for what counts.
+pub fn network_octets() -> Option<Vec<Octets>> {
     let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
     // SAFETY: `table` is a valid out pointer; on success the OS allocates the table.
     if unsafe { GetIfTable2(&mut table) }.is_err() || table.is_null() {
@@ -50,17 +50,24 @@ pub fn network_octets() -> Option<(u64, u64)> {
             (*table).NumEntries as usize,
         )
     };
-    let (mut received, mut sent) = (0u64, 0u64);
-    for row in rows {
-        let hardware = row.InterfaceAndOperStatusFlags._bitfield & HARDWARE_INTERFACE != 0;
-        if counts_for_network(row.Type, hardware, row.OperStatus == IfOperStatusUp) {
-            received = received.saturating_add(row.InOctets);
-            sent = sent.saturating_add(row.OutOctets);
-        }
-    }
+    let adapters = rows
+        .iter()
+        .filter(|row| {
+            let flags = row.InterfaceAndOperStatusFlags._bitfield;
+            counts_for_network(row.Type, flags, row.OperStatus == IfOperStatusUp)
+        })
+        // SAFETY: every member of the LUID union is a plain integer view of the same 64 bits.
+        .map(|row| {
+            (
+                unsafe { row.InterfaceLuid.Value },
+                row.InOctets,
+                row.OutOctets,
+            )
+        })
+        .collect();
     // SAFETY: `table` came from GetIfTable2 and is not used afterwards.
     unsafe { FreeMibTable(table.cast()) };
-    Some((received, sent))
+    Some(adapters)
 }
 
 /// The fixed drives with their free and total space, the Windows drive first.
@@ -156,7 +163,7 @@ impl DiskQuery {
 fn value(counter: PDH_HCOUNTER) -> Option<f64> {
     let mut out = PDH_FMT_COUNTERVALUE::default();
     // SAFETY: `counter` belongs to an open query; `out` is a valid out buffer.
-    let status = unsafe { PdhGetFormattedCounterValue(counter, PDH_FMT_DOUBLE, None, &mut out) };
+    let status = unsafe { PdhGetFormattedCounterValue(counter, FORMAT, None, &mut out) };
     if status != PDH_OK || !PDH_VALID.contains(&out.CStatus) {
         return None;
     }
