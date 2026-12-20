@@ -35,7 +35,7 @@ JSON messages over the WebSocket:
 | Direction | Message                                                                             |
 | --------- | ----------------------------------------------------------------------------------- |
 | dev -> PC | `{"type":"hello","token":"<token>"}` first message, authenticates                   |
-| PC -> dev | `{"type":"layout","theme":"dark","pages":[...]}` theme and deck pages, after hello  |
+| PC -> dev | `{"type":"layout","theme":"dark","pages":[...]}` after hello and on every save      |
 | PC -> dev | `{"type":"sensors","data":{...}}` snapshot, once per second                         |
 | dev -> PC | `{"type":"press","id":"<button-id>"}` the only action request                       |
 | PC -> dev | `{"type":"ack","id":"<button-id>","ok":true}`; on failure `"ok":false,"code":"..."` |
@@ -115,6 +115,55 @@ only, never targets or arguments). Duplicate button or page ids are dropped as w
 `Config::find_button`) and a press on a folder/`openPage` button executes nothing.
 
 The OS layer sits behind the `Executor` trait (`actions/mod.rs`), so press handling is tested with a fake.
+
+## Tray and editor window
+
+SideDeck lives in the system tray (`tray.rs`). The icon is `tray-dark.ico` on a light taskbar and
+`tray-light.ico` on a dark one (read from `SystemUsesLightTheme` at startup). Menu: **Open editor**, **New
+pairing code**, **Start with Windows** (checkbox) and **Quit**; labels follow the Windows locale (en/es). A left
+click on the icon opens the editor. Only one instance runs (`tauri-plugin-single-instance`): a second launch
+shows the editor of the running one.
+
+The editor window is created on demand (`tray::open_editor`) and **destroyed** when closed: the Rust process
+(server, sensors, adb monitor, tray) keeps running without any WebView2 process, which keeps the idle footprint
+to a few MB. `RunEvent::ExitRequested` without an exit code is cancelled; only the tray's Quit exits. The
+autostart entry (`tauri-plugin-autostart`, `HKCU\...\Run`, no admin) starts the app with `--minimized`, which
+skips opening the window.
+
+Capabilities stay at `core:default` for the `main` window. The dialog and autostart plugins are used from Rust
+only (no plugin permissions are granted to the webview), and there is no fs or shell plugin.
+
+## Editor and IPC commands
+
+The editor (`src/`) edits a copy of the config and talks to Rust through typed wrappers in `src/lib/api/`.
+Every command validates its input in Rust (`editor.rs` holds the testable logic, `commands.rs` the thin Tauri
+wrappers):
+
+| Command                              | What it does                                                                         |
+| ------------------------------------ | ------------------------------------------------------------------------------------ |
+| `get_config`                         | The config in force.                                                                 |
+| `save_config(config)`                | Strict validation, atomic write, live push to the panels. Returns the stored config. |
+| `list_devices` / `revoke_device(id)` | Paired devices (id, name, dates; never the hash) / revoke and disconnect one.        |
+| `key_names` / `validate_keys(combo)` | Key names of the executor's table / `{valid, invalid[]}` for a combo.                |
+| `get_autostart` / `set_autostart`    | Read or toggle the `HKCU\...\Run` entry (the tray checkbox follows).                 |
+| `pick_path(folder)`                  | Native file or folder dialog; returns only the chosen path text.                     |
+| `get_status`, `new_pairing_code`     | Server/adb/sensor status and a fresh pairing code.                                   |
+| `take_pairing_request`               | The tray asked for a code while the window was closed (read once).                   |
+
+`save_config` differs from loading: the loader silently drops what cannot work so the app always starts, while a
+save **refuses** the whole config and returns an `AppError` that lists every problem (button ids and reasons,
+never targets or arguments). The port and `lanEnabled` are not editable from the editor and keep their current
+values. The file is written to `config.json.tmp` and renamed over `config.json`.
+
+### Live layout push
+
+The live config is a `tokio::sync::watch` channel (`AppState::config_tx`). Each WebSocket client subscribes; when
+`save_config` publishes a new config, every connected panel receives a fresh `layout` message (theme and pages)
+and the panel redraws without reloading. `adbAutoReverse`/`adbAutoOpen` are read live too. Revoking a device
+bumps `devices_rev`, so its open connections close immediately with code 1008 (`revoked`).
+
+In the editor a page is a grid; a button's position is its index in the page's `buttons` (row by row), so the
+editor appends to the first free cell and reorders with the arrows. Folders nest up to three levels.
 
 ## Lock detection
 
