@@ -1,0 +1,205 @@
+//! Windows implementation of [`Executor`]: `ShellExecuteExW`, `SendInput` and Core Audio.
+//! All `unsafe` of the action code lives here. No shell, no admin rights, no drivers.
+
+#![allow(unsafe_code)]
+
+use super::keys::KeyEvent;
+use super::launch::join_args;
+use super::{ActionError, Executor, MicMode};
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+use windows::Win32::Media::Audio::{
+    IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture, eCommunications, eConsole,
+};
+use windows::Win32::System::Com::{
+    CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, COINIT_MULTITHREADED,
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
+    KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput, VIRTUAL_KEY,
+};
+use windows::Win32::UI::Shell::{
+    SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
+};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::core::{PCWSTR, w};
+
+/// How long a mic request may wait for the audio thread.
+const MIC_TIMEOUT: Duration = Duration::from_secs(3);
+
+struct MicRequest {
+    /// `None` only reads the state.
+    mode: Option<MicMode>,
+    reply: Sender<Option<bool>>,
+}
+
+/// The real executor.
+#[derive(Default)]
+pub struct WinExecutor {
+    mic: OnceLock<Mutex<Sender<MicRequest>>>,
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+impl Executor for WinExecutor {
+    fn launch(&self, target: &str, args: &[String], cwd: Option<&str>) -> Result<(), ActionError> {
+        let file = wide(target);
+        let params = (!args.is_empty()).then(|| wide(&join_args(args)));
+        let dir = cwd.map(wide);
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+            lpVerb: w!("open"),
+            lpFile: PCWSTR(file.as_ptr()),
+            lpParameters: params
+                .as_ref()
+                .map_or(PCWSTR::null(), |p| PCWSTR(p.as_ptr())),
+            lpDirectory: dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        // SAFETY: `info` and the wide strings it points to outlive the call. The shell wants an
+        // apartment-threaded COM thread; initialization is balanced below.
+        unsafe {
+            let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+            let result = ShellExecuteExW(&mut info);
+            if com.is_ok() {
+                CoUninitialize();
+            }
+            result.map_err(|_| ActionError::Failed)
+        }
+    }
+
+    fn send_keys(&self, events: &[KeyEvent]) -> Result<(), ActionError> {
+        let inputs: Vec<INPUT> = events
+            .iter()
+            .map(|e| {
+                let mut flags = KEYBD_EVENT_FLAGS(0);
+                if e.extended {
+                    flags |= KEYEVENTF_EXTENDEDKEY;
+                }
+                if e.up {
+                    flags |= KEYEVENTF_KEYUP;
+                }
+                INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: VIRTUAL_KEY(e.vk),
+                            // SAFETY: plain table lookup.
+                            wScan: unsafe { MapVirtualKeyW(u32::from(e.vk), MAPVK_VK_TO_VSC) }
+                                as u16,
+                            dwFlags: flags,
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
+                }
+            })
+            .collect();
+        // SAFETY: `inputs` is a valid slice of fully initialized INPUT structs.
+        let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+        if sent as usize == inputs.len() {
+            Ok(())
+        } else {
+            Err(ActionError::Failed)
+        }
+    }
+
+    fn mic(&self, mode: MicMode) -> Result<bool, ActionError> {
+        self.mic_request(Some(mode)).ok_or(ActionError::Failed)
+    }
+
+    fn mic_muted(&self) -> Option<bool> {
+        self.mic_request(None)
+    }
+}
+
+impl WinExecutor {
+    fn mic_request(&self, mode: Option<MicMode>) -> Option<bool> {
+        let sender = self.mic.get_or_init(|| {
+            let (tx, rx) = channel::<MicRequest>();
+            // Core Audio runs on its own thread with COM initialized once.
+            std::thread::spawn(move || {
+                // SAFETY: balanced by the thread ending with the process.
+                let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+                for request in rx {
+                    let result = if com.is_ok() {
+                        mic_apply(request.mode)
+                    } else {
+                        None
+                    };
+                    let _ = request.reply.send(result);
+                }
+            });
+            Mutex::new(tx)
+        });
+        let (reply, answer) = channel();
+        sender
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .send(MicRequest { mode, reply })
+            .ok()?;
+        answer.recv_timeout(MIC_TIMEOUT).ok().flatten()
+    }
+}
+
+fn device_id(device: &IMMDevice) -> Option<String> {
+    // SAFETY: GetId returns a CoTaskMem string that is freed right after copying it.
+    unsafe {
+        let id = device.GetId().ok()?;
+        let text = id.to_string().ok();
+        CoTaskMemFree(Some(id.as_ptr().cast()));
+        text
+    }
+}
+
+/// Default capture endpoints (communications first, then console), deduplicated by id.
+fn default_capture_volumes() -> Option<Vec<IAudioEndpointVolume>> {
+    // SAFETY: COM calls on a thread where COM is initialized; all interfaces are released on drop.
+    unsafe {
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        let mut ids = Vec::new();
+        let mut volumes = Vec::new();
+        for role in [eCommunications, eConsole] {
+            let Ok(device) = enumerator.GetDefaultAudioEndpoint(eCapture, role) else {
+                continue;
+            };
+            let Some(id) = device_id(&device) else {
+                continue;
+            };
+            if ids.contains(&id) {
+                continue;
+            }
+            if let Ok(volume) = device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
+                ids.push(id);
+                volumes.push(volume);
+            }
+        }
+        (!volumes.is_empty()).then_some(volumes)
+    }
+}
+
+/// Reads the mute state of the primary endpoint and, when a mode is given, applies it to all.
+fn mic_apply(mode: Option<MicMode>) -> Option<bool> {
+    let volumes = default_capture_volumes()?;
+    // SAFETY: valid interface pointers obtained above.
+    unsafe {
+        let current = volumes[0].GetMute().ok()?.as_bool();
+        let Some(mode) = mode else {
+            return Some(current);
+        };
+        let wanted = mode.target(current);
+        let mut all_ok = true;
+        for volume in &volumes {
+            all_ok &= volume.SetMute(wanted, std::ptr::null()).is_ok();
+        }
+        all_ok.then_some(wanted)
+    }
+}

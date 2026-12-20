@@ -1,5 +1,6 @@
 //! State shared by the Tauri commands, the HTTP/WebSocket server and the background tasks.
 
+use crate::actions::Executor;
 use crate::config::Config;
 use crate::security::devices::DeviceStore;
 use crate::security::pairing::Pairing;
@@ -41,6 +42,10 @@ pub struct AppState {
     pub sensors: watch::Receiver<Option<Arc<Snapshot>>>,
     pub runtime: Mutex<RuntimeStatus>,
     pub ws_slots: Arc<Semaphore>,
+    /// Runs button actions (a fake in tests).
+    pub executor: Arc<dyn Executor>,
+    /// `true` while the Windows session is locked (the panel screen goes off).
+    pub locked: watch::Receiver<bool>,
 }
 
 impl AppState {
@@ -49,6 +54,8 @@ impl AppState {
         config: Config,
         devices: DeviceStore,
         sensors: watch::Receiver<Option<Arc<Snapshot>>>,
+        executor: Arc<dyn Executor>,
+        locked: watch::Receiver<bool>,
     ) -> Arc<Self> {
         Arc::new(Self {
             config,
@@ -57,6 +64,8 @@ impl AppState {
             sensors,
             runtime: Mutex::new(RuntimeStatus::default()),
             ws_slots: Arc::new(Semaphore::new(MAX_WS_CLIENTS)),
+            executor,
+            locked,
         })
     }
 }

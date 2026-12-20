@@ -332,3 +332,48 @@ h2 {
   white-space: nowrap;
   font-size: 1.2rem;
 }
+
+/* Folders: a full-screen page with an automatic back button */
+#folder {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+#folder header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.6rem 0.8rem 0;
+}
+#back {
+  padding: 0.5rem 1.2rem;
+  border: 2px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--accent);
+  font: inherit;
+  font-size: 1.1rem;
+}
+#ftitle {
+  color: var(--label);
+  font-size: 1.1rem;
+}
+#fgrid {
+  flex: 1;
+  min-height: 0;
+  padding: 0.8rem;
+}
+/* Microphone button state */
+.key.muted {
+  border-color: var(--warn);
+}
+.key.muted .ic {
+  color: var(--warn);
+}

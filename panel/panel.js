@@ -41,6 +41,7 @@
       limTemp: "TEMP",
       limVolt: "VOLT",
       limIdle: "IDLE",
+      back: "\u2039 Back",
     },
     es: {
       connecting: "Conectando...",
@@ -70,6 +71,7 @@
       limTemp: "TEMP",
       limVolt: "VOLT",
       limIdle: "REPOSO",
+      back: "\u2039 Atr\u00e1s",
     },
   };
   var lang = (navigator.language || "en").slice(0, 2) === "es" ? "es" : "en";
@@ -101,6 +103,8 @@
   var retryTimer = 0;
   var wakeLock = null;
   var mode = "off";
+  var want = "off"; // requested mode; the screen stays black while asleep (PC locked)
+  var asleep = false;
   var noteKey = "connecting";
   var noteTimer = 0;
 
@@ -169,6 +173,7 @@
     $("code-label").textContent = S.code;
     $("name-label").textContent = S.deviceName;
     $("pair-button").textContent = S.pair;
+    $("back").textContent = S.back;
   })();
 
   function setCores(cores) {
@@ -285,6 +290,7 @@
   /* ---- modes: pairing form, black screen (disconnected), live ---------------------------- */
 
   function flashNote() {
+    if (asleep) return;
     $("note").textContent = S[noteKey];
     clearTimeout(noteTimer);
     noteTimer = setTimeout(function () {
@@ -293,7 +299,9 @@
   }
 
   function setMode(next) {
-    mode = next;
+    want = next;
+    mode = next === "live" && asleep ? "off" : next;
+    next = mode;
     pairForm.hidden = next !== "pair";
     app.hidden = next !== "live";
     off.hidden = next !== "off";
@@ -396,6 +404,18 @@
   var keyEls = {};
   var flashTimers = {};
   var layoutSig = "";
+  var micEls = [];
+  var micMuted = false;
+  var folders = []; // open folder pages, innermost last
+  var topPages = [];
+
+  function setMic(muted) {
+    micMuted = muted;
+    for (var i = 0; i < micEls.length; i++) {
+      if (muted) micEls[i].classList.add("muted");
+      else micEls[i].classList.remove("muted");
+    }
+  }
 
   function press(id) {
     if (Date.now() - lastDrag < 300) return;
@@ -422,11 +442,89 @@
     if (typeof b.color === "string" && COLOR_RE.test(b.color)) {
       el.style.setProperty("--k", b.color);
     }
+    var act = b.action && typeof b.action === "object" ? b.action : null;
     el.addEventListener("click", function () {
-      press(b.id);
+      if (Date.now() - lastDrag < 300) return;
+      if (act && act.kind === "folder" && Array.isArray(act.pages) && act.pages.length) {
+        openFolder(act.pages[0]);
+      } else if (act && act.kind === "openPage") {
+        openPage(String(act.pageId));
+      } else {
+        press(b.id);
+      }
     });
+    if (act && act.kind === "micMute") {
+      micEls.push(el);
+      if (micMuted) el.classList.add("muted");
+    }
     keyEls[b.id] = el;
     return el;
+  }
+
+  function buildGrid(page, grid) {
+    grid.style.display = "grid";
+    grid.style.gridTemplateColumns = "repeat(" + clamp(page.columns | 0, 1, 12) + ",1fr)";
+    grid.style.gridTemplateRows = "repeat(" + clamp(page.rows | 0, 1, 12) + ",1fr)";
+    var buttons = Array.isArray(page.buttons) ? page.buttons : [];
+    for (var k = 0; k < buttons.length; k++) grid.appendChild(buildKey(buttons[k]));
+  }
+
+  /* Folders are built on demand and thrown away on close, so they cost nothing while closed. */
+  function showFolder() {
+    var box = $("folder");
+    var grid = $("fgrid");
+    // Forget the keys of the page being replaced.
+    var gone = grid.querySelectorAll(".key");
+    for (var i = 0; i < gone.length; i++) {
+      var at = micEls.indexOf(gone[i]);
+      if (at >= 0) micEls.splice(at, 1);
+    }
+    grid.textContent = "";
+    if (!folders.length) {
+      box.hidden = true;
+      return;
+    }
+    var page = folders[folders.length - 1];
+    $("ftitle").textContent = String(page.name || page.id);
+    buildGrid(page, grid);
+    box.hidden = false;
+  }
+  function openFolder(page) {
+    folders.push(page);
+    showFolder();
+  }
+  $("back").addEventListener("click", function () {
+    folders.pop();
+    showFolder();
+  });
+
+  function findPage(list, id) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === id) return list[i];
+      var buttons = Array.isArray(list[i].buttons) ? list[i].buttons : [];
+      for (var k = 0; k < buttons.length; k++) {
+        var a = buttons[k].action;
+        if (a && a.kind === "folder" && Array.isArray(a.pages)) {
+          var hit = findPage(a.pages, id);
+          if (hit) return hit;
+        }
+      }
+    }
+    return null;
+  }
+
+  function openPage(id) {
+    var top = -1;
+    for (var i = 0; i < topPages.length; i++) if (topPages[i].id === id) top = i;
+    folders = [];
+    if (top >= 0) {
+      showFolder();
+      go(top + 1, true);
+      return;
+    }
+    var page = findPage(topPages, id);
+    if (page) folders = [page];
+    showFolder();
   }
 
   function applyLayout(layout, raw) {
@@ -437,6 +535,10 @@
     if (raw === layoutSig) return;
     layoutSig = raw;
     var list = Array.isArray(layout.pages) ? layout.pages : [];
+    topPages = list;
+    folders = [];
+    micEls = [];
+    showFolder();
     while (pages.length > 1) track.removeChild(pages.pop());
     while (navButtons.length) nav.removeChild(navButtons.pop());
     keyEls = {};
@@ -445,11 +547,7 @@
       var page = list[p];
       var grid = document.createElement("section");
       grid.className = "page deck";
-      grid.style.display = "grid";
-      grid.style.gridTemplateColumns = "repeat(" + clamp(page.columns | 0, 1, 12) + ",1fr)";
-      grid.style.gridTemplateRows = "repeat(" + clamp(page.rows | 0, 1, 12) + ",1fr)";
-      var buttons = Array.isArray(page.buttons) ? page.buttons : [];
-      for (var k = 0; k < buttons.length; k++) grid.appendChild(buildKey(buttons[k]));
+      buildGrid(page, grid);
       track.appendChild(grid);
       pages.push(grid);
       addNav(String(page.name || page.id));
@@ -500,7 +598,7 @@
       if (!msg) return;
       if (msg.type === "layout") {
         applyLayout(msg, JSON.stringify(msg.pages));
-        if (mode !== "live") {
+        if (want !== "live") {
           setMode("live");
           backoff = BACKOFF_MIN;
           go(index, false);
@@ -510,6 +608,12 @@
         if (index === 0) renderSensors(latest);
       } else if (msg.type === "ack") {
         ack(msg);
+      } else if (msg.type === "power") {
+        asleep = msg.screen === "off";
+        $("note").textContent = "";
+        setMode(want);
+      } else if (msg.type === "state") {
+        setMic(msg.micMuted === true);
       }
     };
     ws.onclose = function (event) {
