@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- USB mode reaches the PC through `adb reverse`, i.e. loopback. Cleartext is allowed only there. -->
+<!-- USB mode reaches the PC through `adb reverse`, i.e. loopback: cleartext is allowed only there.
+     Wi-Fi mode is TLS only and never relies on this config: the WebView proceeds past the self-signed
+     certificate error only for the pinned fingerprint, and pairing uses its own pinned trust manager. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">

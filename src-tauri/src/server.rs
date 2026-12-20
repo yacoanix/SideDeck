@@ -1,4 +1,5 @@
-//! Local HTTP and WebSocket server (axum). Binds to 127.0.0.1 only.
+//! Local HTTP and WebSocket server (axum). The loopback listener binds to 127.0.0.1 only; the Wi-Fi
+//! listener (see `lan`) serves the same router over TLS with its own Host/Origin rules ([`Scope`]).
 //!
 //! * `GET /` and the other panel files: the embedded `panel/` with security headers.
 //! * `POST /api/pair`: exchanges a pairing code for a device token.
@@ -14,9 +15,11 @@ use crate::actions::{self, Executor};
 use crate::assets;
 use crate::config::Config;
 use crate::error::{AppError, Result};
+use crate::security::cert_proof;
 use crate::security::devices::clean_name;
 use crate::security::pairing::PairError;
 use crate::state::{AppState, lock, unix_now};
+use axum::Extension;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::header::{self, HeaderName, HeaderValue};
@@ -31,6 +34,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio::sync::OwnedSemaphorePermit;
+use tokio_util::sync::CancellationToken;
 
 /// Largest accepted request body or WebSocket message.
 const MAX_BODY: usize = 4096;
@@ -42,6 +46,10 @@ const ACTION_TIMEOUT: Duration = Duration::from_secs(5);
 const PRESS_GAP: Duration = Duration::from_millis(150);
 /// WebSocket close code "policy violation", used for authentication failures.
 const CLOSE_POLICY: u16 = 1008;
+/// WebSocket close code "going away", used when the listener stops.
+const CLOSE_GOING_AWAY: u16 = 1001;
+/// Longest a Close frame may take to send before the socket is dropped anyway.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Whether the `Host` header names this server on the loopback interface.
 pub fn host_allowed(host: Option<&str>, port: u16) -> bool {
@@ -59,25 +67,83 @@ pub fn origin_allowed(origin: Option<&str>, port: u16) -> bool {
     })
 }
 
+/// Which listener a request came in on; decides the Host/Origin rules and the pairing reply.
+#[derive(Clone)]
+pub enum Scope {
+    /// Plain HTTP on 127.0.0.1 (USB through `adb reverse`).
+    Loopback,
+    /// TLS on one Private-network address (Wi-Fi mode).
+    Lan(LanScope),
+}
+
+/// The Wi-Fi listener a request arrived on.
+#[derive(Clone)]
+pub struct LanScope {
+    /// Address the listener is bound to; the only IP a `Host` may name.
+    pub ip: Ipv4Addr,
+    pub port: u16,
+    /// SHA-256 of the certificate, bound to the pairing code in `certProof`.
+    pub fingerprint: [u8; 32],
+    /// Cancelled when this listener stops; open WebSockets of the listener close at once.
+    pub cancel: CancellationToken,
+}
+
+/// Name devices may use instead of the IP (the certificate names it; no DNS is provided).
+const LAN_HOST_NAME: &str = "sidedeck.local";
+
+/// Whether the `Host` header names this Wi-Fi listener.
+pub fn lan_host_allowed(host: Option<&str>, ip: Ipv4Addr, port: u16) -> bool {
+    host.is_some_and(|h| {
+        let h = h.to_ascii_lowercase();
+        h == format!("{ip}:{port}") || h == format!("{LAN_HOST_NAME}:{port}")
+    })
+}
+
+/// Whether the `Origin` header, when present, is this listener served over HTTPS.
+pub fn lan_origin_allowed(origin: Option<&str>, ip: Ipv4Addr, port: u16) -> bool {
+    origin.is_none_or(|o| {
+        let o = o.to_ascii_lowercase();
+        o == format!("https://{ip}:{port}") || o == format!("https://{LAN_HOST_NAME}:{port}")
+    })
+}
+
 fn header_str<'a>(headers: &'a HeaderMap, name: &HeaderName) -> Option<&'a str> {
     headers.get(name).and_then(|v| v.to_str().ok())
 }
 
-/// Content-Security-Policy of the panel.
-fn csp(port: u16) -> String {
+/// Content-Security-Policy of the panel. `socket_origins` are the WebSocket origins of this server.
+fn csp(socket_origins: &str) -> String {
     format!(
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
-         manifest-src 'self'; connect-src 'self' ws://localhost:{port} ws://127.0.0.1:{port}; \
+         manifest-src 'self'; connect-src 'self' {socket_origins}; \
          base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     )
 }
 
 /// Rejects requests with a foreign Host/Origin and adds the security headers to every response.
 async fn guard(State(state): State<Arc<AppState>>, req: Request, next: Next) -> Response {
-    let port = state.config().port;
+    let scope = req
+        .extensions()
+        .get::<Scope>()
+        .cloned()
+        .unwrap_or(Scope::Loopback);
     let headers = req.headers();
-    let ok = host_allowed(header_str(headers, &header::HOST), port)
-        && origin_allowed(header_str(headers, &header::ORIGIN), port);
+    let host = header_str(headers, &header::HOST);
+    let origin = header_str(headers, &header::ORIGIN);
+    let (ok, policy) = match &scope {
+        Scope::Loopback => {
+            let port = state.config().port;
+            (
+                host_allowed(host, port) && origin_allowed(origin, port),
+                csp(&format!("ws://localhost:{port} ws://127.0.0.1:{port}")),
+            )
+        }
+        Scope::Lan(lan) => (
+            lan_host_allowed(host, lan.ip, lan.port)
+                && lan_origin_allowed(origin, lan.ip, lan.port),
+            csp(&format!("wss://{}:{}", lan.ip, lan.port)),
+        ),
+    };
     let mut res = if ok {
         next.run(req).await
     } else {
@@ -93,14 +159,14 @@ async fn guard(State(state): State<Arc<AppState>>, req: Request, next: Next) -> 
         HeaderValue::from_static("no-referrer"),
     );
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    if let Ok(value) = HeaderValue::from_str(&csp(port)) {
+    if let Ok(value) = HeaderValue::from_str(&policy) {
         h.insert(header::CONTENT_SECURITY_POLICY, value);
     }
     res
 }
 
-/// Builds the router with all routes and the Host/Origin guard.
-pub fn router(state: Arc<AppState>) -> Router {
+/// Builds the router for one listener, with the Host/Origin guard.
+pub fn router_for(state: Arc<AppState>, scope: Scope) -> Router {
     Router::new()
         .route(
             "/api/pair",
@@ -109,7 +175,14 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/ws", get(ws_upgrade))
         .fallback(get(static_file))
         .layer(middleware::from_fn_with_state(state.clone(), guard))
+        // Outermost, so the guard and the handlers can read it.
+        .layer(Extension(scope))
         .with_state(state)
+}
+
+/// Builds the router of the loopback listener.
+pub fn router(state: Arc<AppState>) -> Router {
+    router_for(state, Scope::Loopback)
 }
 
 /// Serves on an already bound listener until the task is dropped.
@@ -168,13 +241,21 @@ struct PairRequest {
 struct PairResponse {
     token: String,
     device_id: String,
+    /// Only over TLS: `base64url(HMAC-SHA256(code, certificate fingerprint))`. The device checks
+    /// it with the code the user typed before it pins the certificate.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cert_proof: Option<String>,
 }
 
 fn error_response(status: StatusCode, error: &str) -> Response {
     (status, Json(serde_json::json!({ "error": error }))).into_response()
 }
 
-async fn pair(State(state): State<Arc<AppState>>, Json(req): Json<PairRequest>) -> Response {
+async fn pair(
+    State(state): State<Arc<AppState>>,
+    Extension(scope): Extension<Scope>,
+    Json(req): Json<PairRequest>,
+) -> Response {
     // Validate the name first so a malformed request does not consume the code.
     let Some(device_name) = clean_name(&req.device_name) else {
         return error_response(StatusCode::BAD_REQUEST, "invalid_name");
@@ -189,23 +270,46 @@ async fn pair(State(state): State<Arc<AppState>>, Json(req): Json<PairRequest>) 
             .into_response(),
         Err(PairError::Invalid) => error_response(StatusCode::UNAUTHORIZED, "invalid_code"),
         Ok(()) => match lock(&state.devices).add(&device_name, unix_now()) {
-            Ok((device_id, token)) => (
-                [(header::CACHE_CONTROL, "no-store")],
-                Json(PairResponse { token, device_id }),
-            )
-                .into_response(),
+            Ok((device_id, token)) => {
+                let cert_proof = match &scope {
+                    Scope::Lan(lan) => Some(cert_proof(&req.code, &lan.fingerprint)),
+                    Scope::Loopback => None,
+                };
+                (
+                    [(header::CACHE_CONTROL, "no-store")],
+                    Json(PairResponse {
+                        token,
+                        device_id,
+                        cert_proof,
+                    }),
+                )
+                    .into_response()
+            }
             Err(_) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         },
     }
 }
 
-async fn ws_upgrade(State(state): State<Arc<AppState>>, ws: WebSocketUpgrade) -> Response {
+async fn ws_upgrade(
+    State(state): State<Arc<AppState>>,
+    Extension(scope): Extension<Scope>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    // The upgraded socket lives in its own task, outside the listener's connection set, so it
+    // has to watch the listener's token itself. The loopback listener never stops.
+    let cancel = match scope {
+        Scope::Lan(lan) => lan.cancel,
+        Scope::Loopback => CancellationToken::new(),
+    };
+    if cancel.is_cancelled() {
+        return error_response(StatusCode::SERVICE_UNAVAILABLE, "stopped");
+    }
     let Ok(permit) = state.ws_slots.clone().try_acquire_owned() else {
         return error_response(StatusCode::SERVICE_UNAVAILABLE, "too_many_clients");
     };
     ws.max_message_size(MAX_BODY)
         .max_frame_size(MAX_BODY)
-        .on_upgrade(move |socket| client(state, socket, permit))
+        .on_upgrade(move |socket| client(state, socket, permit, cancel))
 }
 
 #[derive(Deserialize)]
@@ -327,23 +431,42 @@ async fn read_mic(state: &Arc<AppState>) -> Option<bool> {
         .flatten()
 }
 
-async fn close_revoked(socket: &mut WebSocket) {
-    let _ = socket
-        .send(Message::Close(Some(CloseFrame {
-            code: CLOSE_POLICY,
-            reason: "revoked".into(),
-        })))
-        .await;
+/// Sends a Close frame, giving up after `CLOSE_TIMEOUT` so a peer that stopped reading cannot
+/// keep the socket alive; the caller drops the socket either way.
+async fn send_close(socket: &mut WebSocket, code: u16, reason: &'static str) {
+    let _ = tokio::time::timeout(
+        CLOSE_TIMEOUT,
+        socket.send(Message::Close(Some(CloseFrame {
+            code,
+            reason: reason.into(),
+        }))),
+    )
+    .await;
 }
 
-async fn client(state: Arc<AppState>, mut socket: WebSocket, _permit: OwnedSemaphorePermit) {
-    let Some(device_id) = authenticate(&state, &mut socket).await else {
-        let _ = socket
-            .send(Message::Close(Some(CloseFrame {
-                code: CLOSE_POLICY,
-                reason: "unauthorized".into(),
-            })))
-            .await;
+async fn close_revoked(socket: &mut WebSocket) {
+    send_close(socket, CLOSE_POLICY, "revoked").await;
+}
+
+async fn close_going_away(socket: &mut WebSocket) {
+    send_close(socket, CLOSE_GOING_AWAY, "stopped").await;
+}
+
+async fn client(
+    state: Arc<AppState>,
+    mut socket: WebSocket,
+    _permit: OwnedSemaphorePermit,
+    cancel: CancellationToken,
+) {
+    let auth = tokio::select! {
+        auth = authenticate(&state, &mut socket) => auth,
+        () = cancel.cancelled() => {
+            close_going_away(&mut socket).await;
+            return;
+        }
+    };
+    let Some(device_id) = auth else {
+        send_close(&mut socket, CLOSE_POLICY, "unauthorized").await;
         return;
     };
 
@@ -386,6 +509,10 @@ async fn client(state: Arc<AppState>, mut socket: WebSocket, _permit: OwnedSemap
     let mut last_press: Option<Instant> = None;
     loop {
         tokio::select! {
+            () = cancel.cancelled() => {
+                close_going_away(&mut socket).await;
+                return;
+            }
             changed = sensors.changed() => {
                 if changed.is_err() {
                     return;
@@ -605,18 +732,71 @@ mod tests {
         assert!(!origin_allowed(Some("null"), 47130));
     }
 
+    #[test]
+    fn lan_host_is_the_bound_address_or_the_local_name() {
+        let ip = Ipv4Addr::new(192, 168, 1, 20);
+        assert!(lan_host_allowed(Some("192.168.1.20:47132"), ip, 47132));
+        assert!(lan_host_allowed(Some("SideDeck.local:47132"), ip, 47132));
+        assert!(!lan_host_allowed(Some("192.168.1.20"), ip, 47132));
+        assert!(!lan_host_allowed(Some("192.168.1.20:47130"), ip, 47132));
+        assert!(!lan_host_allowed(Some("192.168.1.21:47132"), ip, 47132));
+        assert!(!lan_host_allowed(Some("localhost:47132"), ip, 47132));
+        assert!(!lan_host_allowed(Some("127.0.0.1:47132"), ip, 47132));
+        assert!(!lan_host_allowed(
+            Some("192.168.1.20.evil.com:47132"),
+            ip,
+            47132
+        ));
+        assert!(!lan_host_allowed(None, ip, 47132));
+    }
+
+    #[test]
+    fn lan_origin_is_optional_but_must_be_https_on_the_same_listener() {
+        let ip = Ipv4Addr::new(192, 168, 1, 20);
+        assert!(lan_origin_allowed(None, ip, 47132));
+        assert!(lan_origin_allowed(
+            Some("https://192.168.1.20:47132"),
+            ip,
+            47132
+        ));
+        assert!(lan_origin_allowed(
+            Some("https://sidedeck.local:47132"),
+            ip,
+            47132
+        ));
+        assert!(!lan_origin_allowed(
+            Some("http://192.168.1.20:47132"),
+            ip,
+            47132
+        ));
+        assert!(!lan_origin_allowed(
+            Some("https://192.168.1.21:47132"),
+            ip,
+            47132
+        ));
+        assert!(!lan_origin_allowed(Some("https://192.168.1.20"), ip, 47132));
+        assert!(!lan_origin_allowed(
+            Some("https://localhost:47132"),
+            ip,
+            47132
+        ));
+        assert!(!lan_origin_allowed(Some("null"), ip, 47132));
+    }
+
     async fn start() -> (u16, Arc<AppState>) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let dir = std::env::temp_dir().join(format!("sidedeck-test-server-{port}"));
         let _ = std::fs::remove_dir_all(&dir);
         let devices = DeviceStore::open(dir.join("devices.json")).unwrap();
-        let (_tx, rx) = watch::channel(Some(Arc::new(Snapshot::default())));
+        let (tx, rx) = watch::channel(Some(Arc::new(Snapshot::default())));
         let config = Config {
             port,
             ..Config::default()
         };
-        let (_lock_tx, lock_rx) = watch::channel(false);
+        let (lock_tx, lock_rx) = watch::channel(false);
+        // The server ends a client when a channel closes; keep the senders alive for the test.
+        std::mem::forget((tx, lock_tx));
         let state = AppState::new(
             dir,
             config,
@@ -752,5 +932,97 @@ mod tests {
         let body = format!(r#"{{"code":"{}","deviceName":"x"}}"#, "1".repeat(5000));
         let res = http(port, &post_pair(port, &host, None, &body)).await;
         assert!(res.starts_with("HTTP/1.1 413"), "{res}");
+    }
+
+    /// Opens a WebSocket by hand, authenticates and waits for the server's first messages.
+    async fn ws_connect(port: u16, token: &str) -> TcpStream {
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+            .await
+            .unwrap();
+        let request = format!(
+            "GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\n\
+             Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let payload = format!(r#"{{"type":"hello","token":"{token}"}}"#);
+        assert!(payload.len() < 126);
+        // Client frames are masked; an all-zero key leaves the payload as is.
+        let mut frame = vec![0x81, 0x80 | payload.len() as u8, 0, 0, 0, 0];
+        frame.extend_from_slice(payload.as_bytes());
+        stream.write_all(&frame).await.unwrap();
+        let mut chunk = [0u8; 4096];
+        let n = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut chunk))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&chunk[..n]).starts_with("HTTP/1.1 101"));
+        // Let the server authenticate and send its first messages.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        stream
+    }
+
+    #[tokio::test]
+    async fn cancelling_the_listener_token_closes_only_its_websockets() {
+        let (usb_port, state) = start().await;
+        let (_id, token) = lock(&state.devices).add("Tablet", 0).unwrap();
+        let cancel = CancellationToken::new();
+        let lan = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let lan_port = lan.local_addr().unwrap().port();
+        let app = router_for(
+            state.clone(),
+            Scope::Lan(LanScope {
+                ip: Ipv4Addr::LOCALHOST,
+                port: lan_port,
+                fingerprint: [0; 32],
+                cancel: cancel.clone(),
+            }),
+        );
+        tokio::spawn(async move { axum::serve(lan, app).await });
+
+        let mut lan_ws = ws_connect(lan_port, &token).await;
+        let mut usb_ws = ws_connect(usb_port, &token).await;
+
+        cancel.cancel();
+
+        // The Wi-Fi socket ends (close frame, then EOF) well within the timeout.
+        let mut out = Vec::new();
+        tokio::time::timeout(Duration::from_secs(2), lan_ws.read_to_end(&mut out))
+            .await
+            .expect("the Wi-Fi socket was not closed")
+            .ok();
+        // 0x88 is the close opcode; code 1001 follows the length byte.
+        assert!(
+            out.windows(4).any(|w| w == [0x88, 0x09, 0x03, 0xE9]),
+            "no close frame: {out:?}"
+        );
+
+        // The USB socket is untouched: it does not end.
+        let mut chunk = [0u8; 1024];
+        let usb = tokio::time::timeout(Duration::from_millis(500), async {
+            loop {
+                match usb_ws.read(&mut chunk).await {
+                    Ok(0) | Err(_) => return,
+                    Ok(_) => {}
+                }
+            }
+        })
+        .await;
+        assert!(
+            usb.is_err(),
+            "cancelling the Wi-Fi token closed a USB client"
+        );
+
+        // A new upgrade on the stopped listener is refused.
+        let res = http(
+            lan_port,
+            &format!(
+                "GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{lan_port}\r\nUpgrade: websocket\r\n\
+                 Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
+                 Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+            ),
+        )
+        .await;
+        assert!(res.starts_with("HTTP/1.1 503"), "{res}");
     }
 }

@@ -45,6 +45,22 @@ pub(crate) fn hash_token(token: &str) -> String {
     out
 }
 
+/// HMAC-SHA256 (RFC 2104).
+pub(crate) fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+    use hmac::{Hmac, KeyInit, Mac};
+    // HMAC accepts keys of any length, so construction cannot fail.
+    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("HMAC takes any key size");
+    mac.update(msg);
+    mac.finalize().into_bytes().into()
+}
+
+/// Proof that the server holding the pairing code also owns the certificate with this
+/// fingerprint: `base64url(HMAC-SHA256(key = pairing code, msg = SHA-256 of the certificate DER))`.
+/// The device recomputes it with the code the user typed and aborts on a mismatch.
+pub fn cert_proof(code: &str, fingerprint: &[u8; 32]) -> String {
+    URL_SAFE_NO_PAD.encode(hmac_sha256(code.as_bytes(), fingerprint))
+}
+
 /// Constant-time equality of two byte strings (a length mismatch is not secret).
 pub(crate) fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && bool::from(a.ct_eq(b))
@@ -86,5 +102,29 @@ mod tests {
         assert!(ct_eq(b"123456", b"123456"));
         assert!(!ct_eq(b"123456", b"123457"));
         assert!(!ct_eq(b"123456", b"12345"));
+    }
+
+    #[test]
+    fn hmac_matches_rfc_4231_case_2() {
+        let mac = hmac_sha256(b"Jefe", b"what do ya want for nothing?");
+        let hex: String = mac.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(
+            hex,
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+    }
+
+    /// Shared with the Android unit test (`CertProofTest`): same code, same fingerprint bytes.
+    #[test]
+    fn cert_proof_known_vector() {
+        let mut fp = [0u8; 32];
+        for (i, b) in fp.iter_mut().enumerate() {
+            *b = i as u8;
+        }
+        assert_eq!(
+            cert_proof("123456", &fp),
+            "wgxv5q-7DUR2Sz-CDTjMyAqnYFjmZRxzaYx8xMFntXo"
+        );
+        assert_ne!(cert_proof("123457", &fp), cert_proof("123456", &fp));
     }
 }

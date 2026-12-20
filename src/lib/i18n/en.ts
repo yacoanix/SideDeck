@@ -124,6 +124,19 @@ export const en = {
   "settings.sensors.afterburner": "MSI Afterburner",
   "settings.sensors.rtss": "RivaTuner (FPS)",
   "settings.sensors.hint": "Changes apply a moment after you save; no restart needed.",
+  "settings.wifi": "Wi-Fi mode",
+  "settings.wifi.enable": "Allow connections over Wi-Fi (TLS)",
+  "settings.wifi.hint":
+    "Off by default. When on, SideDeck also listens with TLS on this PC's addresses of networks Windows calls Private (never on Public networks), and the tablet pins this PC's certificate when you pair it. USB keeps working either way. Changes apply at once; no Save needed.",
+  "settings.wifi.discovery": "Let the tablet find this PC on the network (discovery)",
+  "settings.wifi.listening": "Listening on: {addresses}",
+  "settings.wifi.noPrivate":
+    "No Private network is connected, so nothing is being served. Set your Wi-Fi network to Private in Windows settings (Network and internet, Properties, Network profile type) if you trust it.",
+  "settings.wifi.fingerprint":
+    "Certificate fingerprint (compare it with the one the tablet shows when pairing):",
+  "settings.wifi.firewall":
+    "Windows may ask to allow SideDeck through the firewall the first time: allow it for Private networks only. SideDeck never changes firewall rules itself.",
+  "settings.wifi.port": "Wi-Fi port: {port} (change lanPort in config.json and restart)",
   "error.port.invalid": "The port must be between 1 and 65535.",
   "status.afterburner": "MSI Afterburner",
   "status.rtss": "RTSS",

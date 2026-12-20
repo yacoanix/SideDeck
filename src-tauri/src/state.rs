@@ -2,6 +2,7 @@
 
 use crate::actions::Executor;
 use crate::config::{Config, SensorsConfig};
+use crate::lan::LanStatus;
 use crate::security::devices::DeviceStore;
 use crate::security::pairing::Pairing;
 use crate::sensors::Snapshot;
@@ -33,6 +34,7 @@ pub struct RuntimeStatus {
     pub server_error: Option<String>,
     pub adb_available: bool,
     pub adb_devices: Vec<AdbDevice>,
+    pub lan: LanStatus,
 }
 
 /// Everything the server and commands need, shared behind an `Arc`.

@@ -13,6 +13,18 @@ export interface Sources {
   rtss: boolean;
 }
 
+/** Wi-Fi mode as the PC reports it. */
+export interface LanStatus {
+  enabled: boolean;
+  /** Addresses serving right now, as `ip:port`. */
+  listening: string[];
+  /** Enabled, but no Windows network is classified Private, so nothing is served. */
+  noPrivateNetwork: boolean;
+  /** Certificate fingerprint in groups of four hex digits; empty until it exists. */
+  fingerprint: string;
+  error: string | null;
+}
+
 export interface Status {
   port: number;
   serverRunning: boolean;
@@ -22,6 +34,9 @@ export interface Status {
   pairedDevices: number;
   pairingCodeActive: boolean;
   sources: Sources;
+  lan: LanStatus;
+  lanPort: number;
+  discovery: boolean;
 }
 
 export interface PairingCode {

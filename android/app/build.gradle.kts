@@ -44,4 +44,6 @@ kotlin {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    // The Android runtime provides org.json; plain JVM unit tests need the same API (test only).
+    testImplementation("org.json:json:20240303")
 }

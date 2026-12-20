@@ -8,13 +8,13 @@
 - **Panel** (`panel/`, plain HTML/CSS/JS): the screen shown on the tablet; served by the PC app.
   Must stay light (target: 2021 Cortex-A53 tablet, 3 GB RAM).
 - **Android app** (`android/`, Kotlin, no dependencies): thin fullscreen WebView locked to
-  `http://localhost:<port>/` (USB via `adb reverse`); see `android/README.md`. The panel calls
+  `http://localhost:<port>/` (USB via `adb reverse`) or to the pinned `https://<pc>:<lanPort>/` (Wi-Fi); see `android/README.md`. The panel calls
   `window.SideDeck.setScreenOn(bool)` (when present) so the device may sleep while the panel is black.
 
 ## Connection
 
 - **USB:** `adb reverse` maps a device port to the PC server, which stays bound to localhost.
-- **Wi-Fi:** pairing code, then TLS with certificate pinning.
+- **Wi-Fi:** pairing code, then TLS with certificate pinning (see _Wi-Fi mode_ below).
 - A token is required in both cases. `Origin` and `Host` are validated.
 
 ## HTTP and WebSocket protocol
@@ -55,6 +55,67 @@ arguments or key combos, only `action` entries of kind `folder` (with its pages)
 device never receives OS error text.
 
 The device never sends commands, paths or arguments; unknown ids are rejected.
+
+## Wi-Fi mode (TLS, certificate pinning, discovery)
+
+Off by default (`lanEnabled: false`, editor: Settings > Wi-Fi mode; applied at once, no restart). USB keeps the plain
+loopback listener above; Wi-Fi adds a **second listener with TLS** (`src-tauri/src/lan/`).
+
+- **Where it listens.** On the IPv4 address of every adapter that is up, whose Windows network category is
+  **Private** (`INetworkListManager`, joined with `GetAdaptersAddresses` by adapter GUID) and whose address is in
+  an RFC 1918 range, on `lanPort` (default 47132). Never `0.0.0.0`, never Public or domain networks, never
+  loopback/link-local. The set is re-evaluated every 10 s and on config changes: a network that turns Public
+  stops being served and its open connections are dropped. If Windows cannot say, nothing is served.
+- **Certificate.** Generated once with rcgen (ECDSA P-256, valid 2024-2074, name `sidedeck.local`) and stored in
+  `%APPDATA%\SideDeck\tls\cert.pem` and `key.pem` (never logged, never committed). Devices pin the **fingerprint =
+  SHA-256 of the DER certificate**; the editor shows it in groups of four hex digits. An unreadable or mismatched
+  pair is replaced (devices then have to pair again). rustls with the `ring` provider; TLS 1.2 and 1.3.
+- **Host/Origin.** `Host` must be exactly `<the address the listener is bound to>:<lanPort>` (or
+  `sidedeck.local:<lanPort>`); an `Origin`, when present, must be `https://` plus one of those. Anything else is
+  `403`, loopback names included. Same token, same `hello` and press-only protocol as USB. The panel's CSP allows
+  `wss://<ip>:<port>` instead of `ws://localhost`.
+- **Connection limits.** TLS handshake 5 s, request headers 10 s, 32 connections per listener (shared 8 WebSocket
+  clients with USB).
+- **Pairing over TLS binds the certificate.** The `POST /api/pair` response over TLS additionally carries
+  `certProof = base64url(HMAC-SHA256(key = pairing code, msg = the 32 fingerprint bytes))`. The device accepts the
+  self-signed certificate only provisionally for that request, recomputes the proof with the code the user typed
+  and the SHA-256 of the certificate it actually saw, and aborts (storing nothing) on a mismatch. Only then does
+  it pin the fingerprint. Expiry, lockout and single use of the code are unchanged; loopback pairing has no proof.
+  Test vector (`security::tests::cert_proof_known_vector`, also run by the Android unit test): code `123456`,
+  fingerprint bytes `00 01 02 ... 1f` gives `wgxv5q-7DUR2Sz-CDTjMyAqnYFjmZRxzaYx8xMFntXo`.
+  _Limit:_ with a six-digit code the proof is not a PAKE. An attacker who sits in the middle **during the two
+  minutes of pairing** sees the code (it is sent in the request) and could fake the proof. That is why the
+  Android app fetches the fingerprint first and shows it before asking for the code: the user compares it with
+  the one in the editor, which defeats the attack. After pairing, pinning makes a man in the middle impossible.
+- **Discovery (UDP 47131, only with Wi-Fi mode and `discovery: true`).** The socket is bound to the interface
+  address only, never to `0.0.0.0` (Windows delivers subnet and limited broadcasts to a socket bound to a unicast
+  address too; binding to the directed-broadcast address is refused). A datagram of at most 128 bytes that is
+  exactly `{"type":"discover","v":1}` from a peer on the same subnet gets a unicast reply
+  `{"type":"sidedeck","name":"<PC name>","port":<lanPort>,"fp":"<64 hex>"}`. Everything else is ignored silently;
+  replies are limited to 20 per second per socket and never contain a token or a code.
+- **Firewall.** SideDeck creates no firewall rules (no admin rights; the installer of phase 6 will). Windows may
+  ask on the first listen: allow it for Private networks only. If it is blocked, the listener works but the
+  tablet cannot reach it; the editor shows what is listening and the hint.
+- **Config.** `lanEnabled` (false), `lanPort` (47132, not equal to `port` or 47131), `discovery` (true). The
+  editor changes the first and the last through `set_lan(enabled, discovery)`; `save_config` keeps them.
+
+### Android side
+
+Settings > Connection: **USB** (default) or **Wi-Fi**, plus "fall back to Wi-Fi when USB is unreachable"
+(default on, needs a Wi-Fi pairing). Wi-Fi setup: _Search PC_ (UDP broadcast, results show name and the first
+groups of the fingerprint) or manual `IP:port`, then the native pairing screen: it connects once to read the
+server's fingerprint (provisional trust, nothing sent yet), shows it for comparison with the editor, and only
+then sends the code with a trust manager that accepts exactly that certificate. The `certProof` is verified
+before `{host, port, fingerprint, token}` are stored in the app-private preferences (`MODE_PRIVATE`;
+EncryptedSharedPreferences needs AndroidX, which the app avoids; `allowBackup` is off and data extraction rules
+exclude it). `network_security_config` still allows cleartext only for loopback; the Wi-Fi traffic is TLS
+handled by the WebView, which proceeds past its certificate error (`onReceivedSslError`) only when the
+certificate's SHA-256 equals the pinned fingerprint and the host is the paired one. Navigation, subresources and
+the JavaScript bridge are locked to `https://<paired host>:<port>`. The token reaches the panel through the
+bridge getter `SideDeck.getToken()`, which answers only on that origin (checked on every call) and returns an
+empty string over USB; compared with injecting it into `localStorage` this keeps a single copy of the token, lets
+a re-pairing replace it without touching WebView storage, and exposes it to no other origin. When the PC revokes
+the device the panel calls `SideDeck.tokenRejected()` and the app forgets the token.
 
 ### Sensor snapshot
 
@@ -147,14 +208,15 @@ wrappers):
 | `save_config(config)`                | Strict validation, atomic write, live push to the panels. Returns the stored config. |
 | `list_devices` / `revoke_device(id)` | Paired devices (id, name, dates; never the hash) / revoke and disconnect one.        |
 | `key_names` / `validate_keys(combo)` | Key names of the executor's table / `{valid, invalid[]}` for a combo.                |
+| `set_lan(enabled, discovery)`        | Wi-Fi mode and discovery switches; applied at once, kept by `save_config`.           |
 | `get_autostart` / `set_autostart`    | Read or toggle the `HKCU\...\Run` entry (the tray checkbox follows).                 |
 | `pick_path(folder)`                  | Native file or folder dialog; returns only the chosen path text.                     |
-| `get_status`, `new_pairing_code`     | Server/adb/sensor status and a fresh pairing code.                                   |
+| `get_status`, `new_pairing_code`     | Server/adb/sensor/Wi-Fi status and a fresh pairing code.                             |
 | `take_pairing_request`               | The tray asked for a code while the window was closed (read once).                   |
 
 `save_config` differs from loading: the loader silently drops what cannot work so the app always starts, while a
 save **refuses** the whole config and returns an `AppError` that lists every problem (button ids and reasons,
-never targets or arguments). The port and `lanEnabled` are not editable from the editor and keep their current
+never targets or arguments). The ports, `lanEnabled` and `discovery` are not editable through it (the last two have `set_lan`) and keep their current
 values. The file is written to `config.json.tmp` and renamed over `config.json`.
 
 ### Live layout push

@@ -8,6 +8,10 @@ use std::path::{Path, PathBuf};
 
 /// Default TCP port of the local panel server.
 pub const DEFAULT_PORT: u16 = 47130;
+/// Default TCP port of the Wi-Fi (TLS) listener.
+pub const DEFAULT_LAN_PORT: u16 = 47132;
+/// Fixed UDP port of the Wi-Fi discovery (the Android app broadcasts to it).
+pub const DISCOVERY_PORT: u16 = 47131;
 
 /// Persistent settings. Unknown fields in the file are ignored; missing ones get defaults.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,8 +19,12 @@ pub const DEFAULT_PORT: u16 = 47130;
 pub struct Config {
     /// Port of the local server (127.0.0.1).
     pub port: u16,
-    /// Reserved for the Wi-Fi mode; the server stays on localhost until TLS pinning lands.
+    /// Wi-Fi mode: also serve over TLS on the IPv4 addresses of Private networks.
     pub lan_enabled: bool,
+    /// TCP port of the TLS listener used in Wi-Fi mode.
+    pub lan_port: u16,
+    /// Answer UDP discovery requests while Wi-Fi mode is on.
+    pub discovery: bool,
     /// Run `adb reverse` automatically for new devices.
     pub adb_auto_reverse: bool,
     /// Open the panel on the device automatically after `adb reverse`.
@@ -125,6 +133,8 @@ impl Default for Config {
         Self {
             port: DEFAULT_PORT,
             lan_enabled: false,
+            lan_port: DEFAULT_LAN_PORT,
+            discovery: true,
             adb_auto_reverse: true,
             adb_auto_open: false,
             sensors: SensorsConfig::default(),
@@ -368,6 +378,10 @@ impl Config {
             issues.push("the port must be 1024 or higher".to_owned());
             self.port = DEFAULT_PORT;
         }
+        if self.lan_port < 1024 || self.lan_port == self.port || self.lan_port == DISCOVERY_PORT {
+            issues.push("the Wi-Fi port must be 1024 or higher and unused by SideDeck".to_owned());
+            self.lan_port = DEFAULT_LAN_PORT;
+        }
         if self.sensors.lhm_port == 0 {
             issues.push("the LibreHardwareMonitor port must be between 1 and 65535".to_owned());
             self.sensors.lhm_port = DEFAULT_LHM_PORT;
@@ -579,6 +593,30 @@ mod tests {
         assert_eq!(config.pages[0].buttons[0].color, None);
         assert_eq!(config.pages[0].buttons[1].color.as_deref(), Some("#abc"));
         assert!(config.pages[1].buttons.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn wifi_defaults_are_off_and_ports_are_checked() {
+        let defaults = Config::default();
+        assert!(!defaults.lan_enabled && defaults.discovery);
+        assert_eq!(defaults.lan_port, DEFAULT_LAN_PORT);
+        let dir = temp_dir("config-lan-port");
+        std::fs::create_dir_all(&dir).unwrap();
+        for bad in [
+            r#"{"lanPort": 80}"#,
+            r#"{"lanPort": 47130}"#,
+            r#"{"lanPort": 47131}"#,
+        ] {
+            std::fs::write(dir.join("config.json"), bad).unwrap();
+            assert_eq!(
+                load_or_create(&dir).unwrap().lan_port,
+                DEFAULT_LAN_PORT,
+                "{bad}"
+            );
+        }
+        std::fs::write(dir.join("config.json"), r#"{"lanPort": 50001}"#).unwrap();
+        assert_eq!(load_or_create(&dir).unwrap().lan_port, 50001);
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -37,15 +37,32 @@ pub fn get_config(state: &AppState) -> Config {
 /// Validates strictly, writes `config.json` atomically and pushes the result to every
 /// connected panel. Returns the config as stored.
 ///
-/// The port and the LAN switch are not editable from here: they keep their current values.
+/// The ports and the Wi-Fi settings are not editable from here (see [`set_lan`]): they keep their
+/// current values.
 pub fn save_config(state: &AppState, mut incoming: Config) -> Result<Config> {
     let _guard = lock(&state.save_lock);
     let current = state.config();
     incoming.port = current.port;
     incoming.lan_enabled = current.lan_enabled;
+    incoming.lan_port = current.lan_port;
+    incoming.discovery = current.discovery;
     let config = incoming.validated()?;
     config::save(&state.data_dir, &config)?;
     state.sensors_cfg_tx.send_replace(config.sensors.clone());
+    state
+        .config_tx
+        .send_replace(std::sync::Arc::new(config.clone()));
+    Ok(config)
+}
+
+/// Turns the Wi-Fi mode and its UDP discovery on or off. Only these two switches change; the
+/// Wi-Fi supervisor picks the new config up at once and starts or stops the TLS listener.
+pub fn set_lan(state: &AppState, enabled: bool, discovery: bool) -> Result<Config> {
+    let _guard = lock(&state.save_lock);
+    let mut config = (*state.config()).clone();
+    config.lan_enabled = enabled;
+    config.discovery = discovery;
+    config::save(&state.data_dir, &config)?;
     state
         .config_tx
         .send_replace(std::sync::Arc::new(config.clone()));
@@ -214,6 +231,25 @@ mod tests {
         let saved = save_config(&state, config).unwrap();
         assert_eq!(saved.port, crate::config::DEFAULT_PORT);
         assert!(!saved.lan_enabled);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn set_lan_flips_only_the_wifi_switches_and_persists() {
+        let (state, dir) = state("editor-lan");
+        let before = state.config();
+        assert!(!before.lan_enabled && before.discovery);
+        let saved = set_lan(&state, true, false).unwrap();
+        assert!(saved.lan_enabled && !saved.discovery);
+        assert_eq!(saved.pages, before.pages);
+        assert_eq!(saved.port, before.port);
+        assert_eq!(saved.lan_port, before.lan_port);
+        assert!(state.config().lan_enabled);
+        let on_disk = config::load_or_create(&dir).unwrap();
+        assert!(on_disk.lan_enabled && !on_disk.discovery);
+        // The regular save cannot undo it.
+        let again = save_config(&state, Config::default()).unwrap();
+        assert!(again.lan_enabled && !again.discovery);
         let _ = std::fs::remove_dir_all(dir);
     }
 

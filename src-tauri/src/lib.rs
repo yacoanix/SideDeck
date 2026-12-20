@@ -7,6 +7,7 @@ pub mod commands;
 pub mod config;
 pub mod editor;
 pub mod error;
+pub mod lan;
 pub mod security;
 pub mod sensors;
 pub mod server;
@@ -52,6 +53,7 @@ pub fn run() {
                 session::spawn_lock_monitor(),
             );
             tauri::async_runtime::spawn(server::run(state.clone()));
+            tauri::async_runtime::spawn(lan::run(state.clone()));
             tauri::async_runtime::spawn(adb::run_monitor(state.clone()));
             app.manage(state);
             tray::setup(app.handle())?;
@@ -65,6 +67,7 @@ pub fn run() {
             commands::new_pairing_code,
             commands::get_config,
             commands::save_config,
+            commands::set_lan,
             commands::list_devices,
             commands::revoke_device,
             commands::key_names,
