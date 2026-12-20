@@ -71,13 +71,23 @@ pub fn get_status(state: State<'_, Arc<AppState>>) -> Result<Status> {
 /// Issues a new six-digit pairing code that expires in two minutes.
 #[tauri::command]
 pub fn new_pairing_code(state: State<'_, Arc<AppState>>) -> Result<PairingCode> {
+    let issued = issue_pairing_code(&state)?;
+    #[cfg(debug_assertions)]
+    crate::devpair::announce("editor", &issued);
+    Ok(issued.0)
+}
+
+/// Generates a pairing code through the one real code path (expiry and lockout included).
+/// Also returns the certificate fingerprint it was tagged with.
+pub(crate) fn issue_pairing_code(state: &AppState) -> Result<(PairingCode, [u8; 32])> {
     let fingerprint = state.tls_identity()?.fingerprint;
     let (code, ttl) = lock(&state.pairing).new_code(Instant::now());
-    Ok(PairingCode {
+    let issued = PairingCode {
         tag: pair_tag(&code, &fingerprint),
         code,
         expires_in_secs: ttl.as_secs(),
-    })
+    };
+    Ok((issued, fingerprint))
 }
 
 /// The config currently in force.

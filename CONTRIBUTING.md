@@ -47,6 +47,8 @@ cd src-tauri && cargo fmt --check && cargo clippy -- -D warnings && cargo test
 pnpm lint && pnpm check && pnpm test && pnpm version:check
 ```
 
+Device tests on a tablet: see [docs/device-testing.md](docs/device-testing.md).
+
 ## Releasing (maintainers)
 
 1. `git switch develop && git pull`, then `git switch -c release/X.Y.Z`.
