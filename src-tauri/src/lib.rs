@@ -12,6 +12,7 @@ pub mod sensors;
 pub mod server;
 pub mod session;
 pub mod state;
+pub mod tray;
 
 use security::devices::DeviceStore;
 use state::AppState;
@@ -23,7 +24,17 @@ use tauri::Manager;
 /// # Panics
 /// Panics if the Tauri runtime fails to start.
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
+        // Must be the first plugin: a second launch focuses the running instance.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            let app = app.clone();
+            tauri::async_runtime::spawn_blocking(move || tray::open_editor(&app, false));
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![tray::MINIMIZED_ARG]),
+        ))
         .setup(|app| {
             let dir = config::data_dir();
             let config = config::load_or_create(&dir)?;
@@ -40,12 +51,36 @@ pub fn run() {
             tauri::async_runtime::spawn(server::run(state.clone()));
             tauri::async_runtime::spawn(adb::run_monitor(state.clone()));
             app.manage(state);
+            tray::setup(app.handle())?;
+            if !tray::started_minimized() {
+                tray::open_editor(app.handle(), false);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_status,
-            commands::new_pairing_code
+            commands::new_pairing_code,
+            commands::get_config,
+            commands::save_config,
+            commands::list_devices,
+            commands::revoke_device,
+            commands::key_names,
+            commands::validate_keys,
+            commands::get_autostart,
+            commands::set_autostart,
+            commands::take_pairing_request,
+            commands::pick_path,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running SideDeck");
+        .build(tauri::generate_context!())
+        .expect("error while building SideDeck");
+    app.run(|_app, event| {
+        // Closing the editor destroys its window; the tray keeps the app alive. Only an
+        // explicit `app.exit()` (the tray's Quit) carries an exit code.
+        if let tauri::RunEvent::ExitRequested {
+            code: None, api, ..
+        } = event
+        {
+            api.prevent_exit();
+        }
+    });
 }
