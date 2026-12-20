@@ -41,6 +41,8 @@ export interface Status {
 
 export interface PairingCode {
   code: string;
+  /** Four Crockford base32 characters typed with the code so the device can authenticate this PC. */
+  tag: string;
   expiresInSecs: number;
 }
 

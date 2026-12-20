@@ -144,7 +144,10 @@ export const en = {
   "status.unavailable": "not detected",
   "status.paired": "Paired devices: {count}",
   "pairing.title": "Pair a device",
-  "pairing.hint": "Open the panel on the device and enter this code.",
+  "pairing.hint":
+    "Open the SideDeck app on the device (Settings, Pair over USB or Set up Wi-Fi) and type the code and the 4 characters after the dash there. The app checks the characters before it sends the code, so it only talks to this PC. Pairing happens in the app, never in a web page.",
+  "pairing.fingerprint":
+    "This PC's certificate fingerprint. The device shows it before pairing: continue only if both match.",
   "pairing.generate": "New pairing code",
   "pairing.expires": "Expires in {seconds} s",
   "pairing.expired": "Code expired",

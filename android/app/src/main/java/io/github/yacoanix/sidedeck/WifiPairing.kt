@@ -18,7 +18,7 @@ sealed class PairResult {
     object WrongCode : PairResult()
     data class Locked(val retryAfterSecs: Int) : PairResult()
 
-    /** The answer did not prove that the PC holding the code owns the certificate: possible man in the middle. */
+    /** The answer's extra `certProof` did not fit (the PC was already authenticated by the tag): do not trust it. */
     object ProofMismatch : PairResult()
 
     /** The certificate is not the one the user was shown. */
@@ -77,8 +77,9 @@ object WifiPairing {
     }
 
     /**
-     * Sends the pairing code to the PC whose certificate must have [fingerprint] and verifies the `certProof` of
-     * the answer with the code the user typed. Nothing is stored here. Blocking.
+     * Sends the pairing code over a connection pinned to [fingerprint]; the caller must have authenticated that
+     * certificate with the pairing tag first ([PairInput.check]). Also verifies the answer's `certProof`. Nothing is
+     * stored here. Blocking.
      */
     fun pair(host: String, port: Int, fingerprint: ByteArray, code: String, deviceName: String): PairResult {
         val trust = PinTrust(fingerprint)
@@ -93,6 +94,7 @@ object WifiPairing {
             connection.hostnameVerifier = javax.net.ssl.HostnameVerifier { _, _ -> true }
             connection.connectTimeout = TIMEOUT_MS
             connection.readTimeout = TIMEOUT_MS
+            connection.instanceFollowRedirects = false
             connection.requestMethod = "POST"
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json")

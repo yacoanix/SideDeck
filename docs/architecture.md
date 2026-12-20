@@ -8,12 +8,14 @@
 - **Panel** (`panel/`, plain HTML/CSS/JS): the screen shown on the tablet; served by the PC app.
   Must stay light (target: 2021 Cortex-A53 tablet, 3 GB RAM).
 - **Android app** (`android/`, Kotlin, no dependencies): thin fullscreen WebView locked to
-  `http://localhost:<port>/` (USB via `adb reverse`) or to the pinned `https://<pc>:<lanPort>/` (Wi-Fi); see `android/README.md`. The panel calls
+  the pinned `https://localhost:<port>/` (USB via `adb reverse`) or the pinned `https://<pc>:<lanPort>/` (Wi-Fi); see `android/README.md`. The panel calls
   `window.SideDeck.setScreenOn(bool)` (when present) so the device may sleep while the panel is black.
 
 ## Connection
 
-- **USB:** `adb reverse` maps a device port to the PC server, which stays bound to localhost.
+- **USB:** `adb reverse` maps a device port to the PC server, which stays bound to localhost and speaks TLS with
+  the same certificate as Wi-Fi, which the tablet pins (another app on the tablet could otherwise listen on the
+  loopback port when the cable is out).
 - **Wi-Fi:** pairing code, then TLS with certificate pinning (see _Wi-Fi mode_ below).
 - A token is required in both cases. `Origin` and `Host` are validated.
 
@@ -21,12 +23,12 @@
 
 The server listens on `127.0.0.1:<port>` only (default 47130). Every request needs a `Host` of
 `localhost:<port>` or `127.0.0.1:<port>`; when an `Origin` header is present it must be
-`http://localhost:<port>` or `http://127.0.0.1:<port>`. Anything else gets `403`.
+`https://localhost:<port>` or `https://127.0.0.1:<port>` (the loopback listener is TLS only). Anything else gets `403`.
 
 - `GET /` and the other panel files: the embedded `panel/` with `Content-Security-Policy`,
   `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `X-Frame-Options: DENY`.
 - `POST /api/pair`: `{"code":"123456","deviceName":"Tablet"}` returns
-  `{"token":"...","deviceId":"..."}` (body limit 4 KB). `401` for a wrong or expired code,
+  `{"token":"...","deviceId":"...","certProof":"..."}` (body limit 4 KB). `401` for a wrong or expired code,
   `429` plus `Retry-After` during the lockout (5 failures lock pairing for 30 s and invalidate the code).
   Only the SHA-256 of the token is stored (`%APPDATA%\SideDeck\devices.json`).
 - `GET /ws`: the first message must be `{"type":"hello","token":"..."}` within 5 s (the token is never
@@ -58,8 +60,8 @@ The device never sends commands, paths or arguments; unknown ids are rejected.
 
 ## Wi-Fi mode (TLS, certificate pinning, discovery)
 
-Off by default (`lanEnabled: false`, editor: Settings > Wi-Fi mode; applied at once, no restart). USB keeps the plain
-loopback listener above; Wi-Fi adds a **second listener with TLS** (`src-tauri/src/lan/`).
+Off by default (`lanEnabled: false`, editor: Settings > Wi-Fi mode; applied at once, no restart). USB keeps the loopback
+listener above (also TLS, same certificate); Wi-Fi adds a **second listener** (`src-tauri/src/lan/`).
 
 - **Where it listens.** On the IPv4 address of every adapter that is up, whose Windows network category is
   **Private** (`INetworkListManager`, joined with `GetAdaptersAddresses` by adapter GUID) and whose address is in
@@ -73,20 +75,29 @@ loopback listener above; Wi-Fi adds a **second listener with TLS** (`src-tauri/s
 - **Host/Origin.** `Host` must be exactly `<the address the listener is bound to>:<lanPort>` (or
   `sidedeck.local:<lanPort>`); an `Origin`, when present, must be `https://` plus one of those. Anything else is
   `403`, loopback names included. Same token, same `hello` and press-only protocol as USB. The panel's CSP allows
-  `wss://<ip>:<port>` instead of `ws://localhost`.
+  `wss://<ip>:<port>` (the loopback listener's: `wss://localhost:<port>` and `wss://127.0.0.1:<port>`).
 - **Connection limits.** TLS handshake 5 s, request headers 10 s, 32 connections per listener (shared 8 WebSocket
   clients with USB).
-- **Pairing over TLS binds the certificate.** The `POST /api/pair` response over TLS additionally carries
-  `certProof = base64url(HMAC-SHA256(key = pairing code, msg = the 32 fingerprint bytes))`. The device accepts the
-  self-signed certificate only provisionally for that request, recomputes the proof with the code the user typed
-  and the SHA-256 of the certificate it actually saw, and aborts (storing nothing) on a mismatch. Only then does
-  it pin the fingerprint. Expiry, lockout and single use of the code are unchanged; loopback pairing has no proof.
-  Test vector (`security::tests::cert_proof_known_vector`, also run by the Android unit test): code `123456`,
-  fingerprint bytes `00 01 02 ... 1f` gives `wgxv5q-7DUR2Sz-CDTjMyAqnYFjmZRxzaYx8xMFntXo`.
-  _Limit:_ with a six-digit code the proof is not a PAKE. An attacker who sits in the middle **during the two
-  minutes of pairing** sees the code (it is sent in the request) and could fake the proof. That is why the
-  Android app fetches the fingerprint first and shows it before asking for the code: the user compares it with
-  the one in the editor, which defeats the attack. After pairing, pinning makes a man in the middle impossible.
+- **The pairing tag authenticates the PC before the code is sent.** The editor shows the code with a 4-character tag,
+  e.g. `123456-K7QF`. `tag = first 20 bits of HMAC-SHA256(key = code, msg = "sidedeck-pair-tag-v1" || the 32
+certificate fingerprint bytes)`, as four Crockford base32 characters (`security::pair_tag`, regenerated with every
+  code). The tablet connects first without sending anything, reads the certificate fingerprint, recomputes the tag
+  from the code and tag the user typed and compares them in constant time. On a mismatch it **does not send the
+  code** and warns the user; only on a match does it send the code, over a connection whose trust manager accepts
+  exactly that certificate (no second, unpinned connection), and then pins it. Test vectors
+  (`security::tests::pair_tag_known_vectors`, identical in the Android `PairTagTest`): fingerprint bytes
+  `00 01 02 ... 1f` with code `123456` gives `PWN5`, `123457` gives `KJEB`, `000000` gives `RCYG`; code
+  `123456` with 32 zero bytes gives `HY6C`. The Android field accepts the tag with or without the dash, in any
+  case and with spaces (Crockford aliases I/L = 1, O = 0).
+  _Strength, honestly:_ the tag is 20 bits. An impostor never learns the code (it is not sent to it), so it cannot
+  compute the tag for its own certificate and can only hope to present a certificate whose tag happens to equal
+  the typed one: about one chance in a million (2^-20) per attempt. A mismatch is detected locally on the tablet, so the
+  user may retry with the same code and nothing leaks. The code itself is single use, expires after 120 s and is locked out after 5 failures, so the
+  captured-code attack (a hostile tablet app on the loopback port, or an impostor on the LAN, harvesting the code to
+  redeem it on the real PC) no longer works. Over TLS the response also carries `certProof =
+base64url(HMAC-SHA256(key = code, msg = fingerprint))` (vector in `cert_proof_known_vector`), which the tablet
+  still verifies, but it proves nothing against an impostor by itself (an impostor that received the code could
+  compute it): the tag is the authentication. After pairing, pinning makes a man in the middle impossible.
 - **Discovery (UDP 47131, only with Wi-Fi mode and `discovery: true`).** The socket is bound to the interface
   address only, never to `0.0.0.0` (Windows delivers subnet and limited broadcasts to a socket bound to a unicast
   address too; binding to the directed-broadcast address is refused). A datagram of at most 128 bytes that is
@@ -104,18 +115,18 @@ loopback listener above; Wi-Fi adds a **second listener with TLS** (`src-tauri/s
 Settings > Connection: **USB** (default) or **Wi-Fi**, plus "fall back to Wi-Fi when USB is unreachable"
 (default on, needs a Wi-Fi pairing). Wi-Fi setup: _Search PC_ (UDP broadcast, results show name and the first
 groups of the fingerprint) or manual `IP:port`, then the native pairing screen: it connects once to read the
-server's fingerprint (provisional trust, nothing sent yet), shows it for comparison with the editor, and only
-then sends the code with a trust manager that accepts exactly that certificate. The `certProof` is verified
-before `{host, port, fingerprint, token}` are stored in the app-private preferences (`MODE_PRIVATE`;
-EncryptedSharedPreferences needs AndroidX, which the app avoids; `allowBackup` is off and data extraction rules
-exclude it). `network_security_config` still allows cleartext only for loopback; the Wi-Fi traffic is TLS
-handled by the WebView, which proceeds past its certificate error (`onReceivedSslError`) only when the
-certificate's SHA-256 equals the pinned fingerprint and the host is the paired one. Navigation, subresources and
-the JavaScript bridge are locked to `https://<paired host>:<port>`. The token reaches the panel through the
-bridge getter `SideDeck.getToken()`, which answers only on that origin (checked on every call) and returns an
-empty string over USB; compared with injecting it into `localStorage` this keeps a single copy of the token, lets
-a re-pairing replace it without touching WebView storage, and exposes it to no other origin. When the PC revokes
-the device the panel calls `SideDeck.tokenRejected()` and the app forgets the token.
+server's fingerprint (provisional trust, nothing sent yet), shows it for comparison with the editor; the user types
+the code with its tag, the tablet checks the tag against that fingerprint and only then sends the code with a trust
+manager that accepts exactly that certificate. The `certProof` is verified as an extra check before the pairing is stored in the app-private preferences (`MODE_PRIVATE`; `allowBackup` is off and the data
+extraction rules exclude it) with the token sealed by an Android Keystore key (AES-GCM, platform API, no AndroidX).
+USB pairing is the same screen aimed at `127.0.0.1:<port>` (through `adb reverse`) and stores only
+`{fingerprint, token}`. The WebView proceeds past its certificate error (`onReceivedSslError`) only when the
+certificate's SHA-256 equals the pinned fingerprint and the URL is the paired origin; with no pairing it loads
+nothing. `network_security_config` allows no cleartext traffic. Navigation, subresources and the JavaScript bridge
+are locked to the paired origin. The token reaches the panel through the bridge getter `SideDeck.getToken()`, which
+answers only on that origin (checked on every call); DOM storage is off, so there is no copy of the token in the
+WebView, and a re-pairing simply replaces the native one. When the PC revokes the device the panel calls
+`SideDeck.tokenRejected()`, the app forgets the token and returns to the native pairing screen.
 
 ### Sensor snapshot
 
@@ -239,7 +250,7 @@ shows its black overlay.
 ## Security model (summary)
 
 The device can only ask "press button `<id>`". Everything executed is defined in the PC's local
-config. Localhost by default, token always (even over USB), TLS + pinning on Wi-Fi, `Origin`/`Host`
+config. Localhost by default, token always (even over USB), TLS + pinning on both USB and Wi-Fi, `Origin`/`Host`
 checks, no drivers, no admin rights. See [SECURITY.md](../SECURITY.md).
 
 ## Burn-in protection

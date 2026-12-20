@@ -8,18 +8,20 @@ import org.junit.Test
 
 class PanelOriginTest {
     @Test
-    fun allowsOnlyLoopbackOnTheConfiguredPort() {
-        assertTrue(PanelOrigin.isAllowed("http", "localhost", 47130, 47130))
-        assertTrue(PanelOrigin.isAllowed("http", "127.0.0.1", 47130, 47130))
-        assertTrue(PanelOrigin.isAllowed("http", "LOCALHOST", 47130, 47130))
-        assertFalse(PanelOrigin.isAllowed("http", "localhost", 8080, 47130))
-        assertFalse(PanelOrigin.isAllowed("http", "localhost", -1, 47130))
+    fun allowsOnlyHttpsLoopbackOnTheConfiguredPort() {
+        assertTrue(PanelOrigin.isAllowed("https", "127.0.0.1", 47130, 47130))
         assertFalse(PanelOrigin.isAllowed("https", "localhost", 47130, 47130))
-        assertFalse(PanelOrigin.isAllowed("http", "example.com", 47130, 47130))
-        assertFalse(PanelOrigin.isAllowed("http", "localhost.evil.com", 47130, 47130))
-        assertFalse(PanelOrigin.isAllowed("file", "localhost", 47130, 47130))
-        assertFalse(PanelOrigin.isAllowed("http", null, 47130, 47130))
-        assertFalse(PanelOrigin.isAllowed(null, "localhost", 47130, 47130))
+        assertFalse(PanelOrigin.isAllowed("https", "[::1]", 47130, 47130))
+        assertFalse(PanelOrigin.isAllowed("https", "LOCALHOST", 47130, 47130))
+        assertFalse(PanelOrigin.isAllowed("https", "127.0.0.1", 8080, 47130))
+        assertFalse(PanelOrigin.isAllowed("https", "127.0.0.1", -1, 47130))
+        // Plain http is never loaded: it cannot be pinned.
+        assertFalse(PanelOrigin.isAllowed("http", "127.0.0.1", 47130, 47130))
+        assertFalse(PanelOrigin.isAllowed("https", "example.com", 47130, 47130))
+        assertFalse(PanelOrigin.isAllowed("https", "localhost.evil.com", 47130, 47130))
+        assertFalse(PanelOrigin.isAllowed("file", "127.0.0.1", 47130, 47130))
+        assertFalse(PanelOrigin.isAllowed("https", null, 47130, 47130))
+        assertFalse(PanelOrigin.isAllowed(null, "127.0.0.1", 47130, 47130))
     }
 
     @Test
@@ -34,7 +36,7 @@ class PanelOriginTest {
 
     @Test
     fun buildsTheLoopbackUrl() {
-        assertEquals("http://localhost:47130/", PanelOrigin.url(47130))
+        assertEquals("https://127.0.0.1:47130/", PanelOrigin.url(47130))
     }
 }
 
@@ -50,7 +52,7 @@ class WifiOriginTest {
         assertFalse(ok("https", "192.168.1.20", 47130))
         assertFalse(ok("https", "192.168.1.20", -1))
         assertFalse(ok("https", "192.168.1.20.evil.com", 47132))
-        assertFalse(ok("https", "localhost", 47132))
+        assertFalse(ok("https", "127.0.0.1", 47132))
         assertFalse(ok("https", null, 47132))
         assertFalse(ok(null, "192.168.1.20", 47132))
     }

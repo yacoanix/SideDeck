@@ -51,33 +51,10 @@ h2 {
   color: var(--label);
 }
 
-/* Pairing */
+/* Not paired (the app pairs natively) */
 #pair {
   padding: 1.5rem;
   max-width: 28rem;
-}
-#pair label {
-  display: block;
-  margin: 1rem 0 0.3rem;
-  color: var(--label);
-}
-#pair input,
-#pair button {
-  font-size: 1.4rem;
-  padding: 0.5rem 0.8rem;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--value);
-}
-#pair button {
-  margin-top: 0.5rem;
-  color: var(--accent);
-  border-color: var(--accent);
-}
-#pair-error {
-  min-height: 1.2em;
-  color: var(--warn);
 }
 
 /* App shell */

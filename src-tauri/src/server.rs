@@ -1,5 +1,7 @@
-//! Local HTTP and WebSocket server (axum). The loopback listener binds to 127.0.0.1 only; the Wi-Fi
-//! listener (see `lan`) serves the same router over TLS with its own Host/Origin rules ([`Scope`]).
+//! Local HTTPS and WebSocket server (axum). The loopback listener (USB through `adb reverse`) binds
+//! to 127.0.0.1 only and speaks TLS with the same self-signed identity as the Wi-Fi listener (see
+//! `lan`), so the tablet can pin the certificate: another app that grabs the port on the tablet
+//! while the cable is out cannot present it. Each listener has its own Host/Origin rules ([`Scope`]).
 //!
 //! * `GET /` and the other panel files: the embedded `panel/` with security headers.
 //! * `POST /api/pair`: exchanges a pairing code for a device token.
@@ -8,13 +10,13 @@
 //!
 //! Every request must carry a `Host` of `localhost:<port>` or `127.0.0.1:<port>` and, when it
 //! has an `Origin` (browsers always send one on WebSocket upgrades and cross-site POSTs), an
-//! origin on one of those hosts. Requests without `Origin` come from non-browser clients and
+//! `https` origin on one of those hosts. Requests without `Origin` come from non-browser clients and
 //! still need a valid token or pairing code.
 
 use crate::actions::{self, Executor};
 use crate::assets;
 use crate::config::Config;
-use crate::error::{AppError, Result};
+use crate::lan::tls::TlsIdentity;
 use crate::security::cert_proof;
 use crate::security::devices::clean_name;
 use crate::security::pairing::PairError;
@@ -34,6 +36,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio::sync::OwnedSemaphorePermit;
+use tokio_rustls::TlsAcceptor;
 use tokio_util::sync::CancellationToken;
 
 /// Largest accepted request body or WebSocket message.
@@ -59,19 +62,22 @@ pub fn host_allowed(host: Option<&str>, port: u16) -> bool {
     })
 }
 
-/// Whether the `Origin` header, when present, is a page served by this server.
+/// Whether the `Origin` header, when present, is a page served by this server (always over TLS).
 pub fn origin_allowed(origin: Option<&str>, port: u16) -> bool {
     origin.is_none_or(|o| {
         let o = o.to_ascii_lowercase();
-        o == format!("http://localhost:{port}") || o == format!("http://127.0.0.1:{port}")
+        o == format!("https://localhost:{port}") || o == format!("https://127.0.0.1:{port}")
     })
 }
 
 /// Which listener a request came in on; decides the Host/Origin rules and the pairing reply.
 #[derive(Clone)]
 pub enum Scope {
-    /// Plain HTTP on 127.0.0.1 (USB through `adb reverse`).
-    Loopback,
+    /// TLS on 127.0.0.1 (USB through `adb reverse`).
+    Loopback {
+        /// SHA-256 of the certificate, bound to the pairing code in `certProof`.
+        fingerprint: [u8; 32],
+    },
     /// TLS on one Private-network address (Wi-Fi mode).
     Lan(LanScope),
 }
@@ -122,20 +128,18 @@ fn csp(socket_origins: &str) -> String {
 
 /// Rejects requests with a foreign Host/Origin and adds the security headers to every response.
 async fn guard(State(state): State<Arc<AppState>>, req: Request, next: Next) -> Response {
-    let scope = req
-        .extensions()
-        .get::<Scope>()
-        .cloned()
-        .unwrap_or(Scope::Loopback);
+    let Some(scope) = req.extensions().get::<Scope>().cloned() else {
+        return (StatusCode::FORBIDDEN, "forbidden").into_response();
+    };
     let headers = req.headers();
     let host = header_str(headers, &header::HOST);
     let origin = header_str(headers, &header::ORIGIN);
     let (ok, policy) = match &scope {
-        Scope::Loopback => {
+        Scope::Loopback { .. } => {
             let port = state.config().port;
             (
                 host_allowed(host, port) && origin_allowed(origin, port),
-                csp(&format!("ws://localhost:{port} ws://127.0.0.1:{port}")),
+                csp(&format!("wss://localhost:{port} wss://127.0.0.1:{port}")),
             )
         }
         Scope::Lan(lan) => (
@@ -181,20 +185,36 @@ pub fn router_for(state: Arc<AppState>, scope: Scope) -> Router {
 }
 
 /// Builds the router of the loopback listener.
-pub fn router(state: Arc<AppState>) -> Router {
-    router_for(state, Scope::Loopback)
+pub fn router(state: Arc<AppState>, identity: &TlsIdentity) -> Router {
+    router_for(
+        state,
+        Scope::Loopback {
+            fingerprint: identity.fingerprint,
+        },
+    )
 }
 
-/// Serves on an already bound listener until the task is dropped.
-pub async fn serve(listener: TcpListener, state: Arc<AppState>) -> Result<()> {
-    axum::serve(listener, router(state))
-        .await
-        .map_err(AppError::from)
+/// Serves TLS on an already bound listener until the task is dropped.
+pub async fn serve(listener: TcpListener, state: Arc<AppState>, identity: TlsIdentity) {
+    let app = router(state, &identity);
+    crate::lan::accept_loop(listener, TlsAcceptor::from(identity.config), app).await;
 }
 
 /// Binds `127.0.0.1:<port>`, records the outcome in the runtime status and serves forever.
 pub async fn run(state: Arc<AppState>) {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, state.config().port));
+    let loader = state.clone();
+    let identity = match tokio::task::spawn_blocking(move || loader.tls_identity()).await {
+        Ok(Ok(identity)) => identity,
+        Ok(Err(e)) => {
+            lock(&state.runtime).server_error = Some(e.to_string());
+            return;
+        }
+        Err(_) => {
+            lock(&state.runtime).server_error = Some("certificate task failed".to_owned());
+            return;
+        }
+    };
     match TcpListener::bind(addr).await {
         Ok(listener) => {
             {
@@ -202,12 +222,8 @@ pub async fn run(state: Arc<AppState>) {
                 rt.server_running = true;
                 rt.server_error = None;
             }
-            let result = serve(listener, state.clone()).await;
-            let mut rt = lock(&state.runtime);
-            rt.server_running = false;
-            if let Err(e) = result {
-                rt.server_error = Some(e.to_string());
-            }
+            serve(listener, state.clone(), identity).await;
+            lock(&state.runtime).server_running = false;
         }
         Err(e) => {
             lock(&state.runtime).server_error = Some(format!("cannot listen on {addr}: {e}"));
@@ -241,10 +257,9 @@ struct PairRequest {
 struct PairResponse {
     token: String,
     device_id: String,
-    /// Only over TLS: `base64url(HMAC-SHA256(code, certificate fingerprint))`. The device checks
-    /// it with the code the user typed before it pins the certificate.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    cert_proof: Option<String>,
+    /// `base64url(HMAC-SHA256(code, certificate fingerprint))`, an extra check. The device already
+    /// authenticated this PC with the pairing tag before it sent the code.
+    cert_proof: String,
 }
 
 fn error_response(status: StatusCode, error: &str) -> Response {
@@ -271,10 +286,12 @@ async fn pair(
         Err(PairError::Invalid) => error_response(StatusCode::UNAUTHORIZED, "invalid_code"),
         Ok(()) => match lock(&state.devices).add(&device_name, unix_now()) {
             Ok((device_id, token)) => {
-                let cert_proof = match &scope {
-                    Scope::Lan(lan) => Some(cert_proof(&req.code, &lan.fingerprint)),
-                    Scope::Loopback => None,
+                // Both listeners speak TLS: the proof binds the code to the certificate.
+                let fingerprint = match &scope {
+                    Scope::Lan(lan) => lan.fingerprint,
+                    Scope::Loopback { fingerprint } => *fingerprint,
                 };
+                let cert_proof = cert_proof(&req.code, &fingerprint);
                 (
                     [(header::CACHE_CONTROL, "no-store")],
                     Json(PairResponse {
@@ -299,7 +316,7 @@ async fn ws_upgrade(
     // has to watch the listener's token itself. The loopback listener never stops.
     let cancel = match scope {
         Scope::Lan(lan) => lan.cancel,
-        Scope::Loopback => CancellationToken::new(),
+        Scope::Loopback { .. } => CancellationToken::new(),
     };
     if cancel.is_cancelled() {
         return error_response(StatusCode::SERVICE_UNAVAILABLE, "stopped");
@@ -610,11 +627,13 @@ async fn client(
 mod tests {
     use super::*;
     use crate::config::Config;
+    use crate::lan::testutil::{connect, https};
     use crate::security::devices::DeviceStore;
     use crate::sensors::Snapshot;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
     use tokio::sync::watch;
+    use tokio_rustls::client::TlsStream;
 
     use crate::actions::tests::Fake;
 
@@ -724,11 +743,13 @@ mod tests {
     #[test]
     fn origin_is_optional_but_must_be_ours() {
         assert!(origin_allowed(None, 47130));
-        assert!(origin_allowed(Some("http://localhost:47130"), 47130));
-        assert!(origin_allowed(Some("http://127.0.0.1:47130"), 47130));
-        assert!(!origin_allowed(Some("http://evil.com"), 47130));
-        assert!(!origin_allowed(Some("http://localhost:1234"), 47130));
-        assert!(!origin_allowed(Some("https://localhost:47130"), 47130));
+        assert!(origin_allowed(Some("https://localhost:47130"), 47130));
+        assert!(origin_allowed(Some("https://127.0.0.1:47130"), 47130));
+        assert!(!origin_allowed(Some("https://evil.com"), 47130));
+        assert!(!origin_allowed(Some("https://localhost:1234"), 47130));
+        // The panel is served over TLS only: a plain-HTTP origin is not ours.
+        assert!(!origin_allowed(Some("http://localhost:47130"), 47130));
+        assert!(!origin_allowed(Some("http://127.0.0.1:47130"), 47130));
         assert!(!origin_allowed(Some("null"), 47130));
     }
 
@@ -783,7 +804,7 @@ mod tests {
         assert!(!lan_origin_allowed(Some("null"), ip, 47132));
     }
 
-    async fn start() -> (u16, Arc<AppState>) {
+    async fn start() -> (u16, Arc<AppState>, [u8; 32]) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let dir = std::env::temp_dir().join(format!("sidedeck-test-server-{port}"));
@@ -806,28 +827,15 @@ mod tests {
             Arc::new(Fake::default()),
             lock_rx,
         );
-        tokio::spawn(serve(listener, state.clone()));
-        (port, state)
+        let identity = state.tls_identity().unwrap();
+        let fingerprint = identity.fingerprint;
+        tokio::spawn(serve(listener, state.clone(), identity));
+        (port, state, fingerprint)
     }
 
-    /// Sends a raw HTTP/1.1 request and returns the whole response as text.
+    /// Sends a raw HTTP/1.1 request over TLS and returns the whole response as text.
     async fn http(port: u16, request: &str) -> String {
-        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
-            .await
-            .unwrap();
-        stream.write_all(request.as_bytes()).await.unwrap();
-        // Upgrade requests keep the connection open, so stop after a short silence.
-        let mut out = Vec::new();
-        let mut chunk = [0u8; 2048];
-        while let Ok(Ok(n)) =
-            tokio::time::timeout(Duration::from_millis(500), stream.read(&mut chunk)).await
-        {
-            if n == 0 {
-                break;
-            }
-            out.extend_from_slice(&chunk[..n]);
-        }
-        String::from_utf8_lossy(&out).into_owned()
+        https(port, request).await.0
     }
 
     fn post_pair(port: u16, host: &str, origin: Option<&str>, body: &str) -> String {
@@ -842,7 +850,7 @@ mod tests {
 
     #[tokio::test]
     async fn serves_panel_with_security_headers() {
-        let (port, _state) = start().await;
+        let (port, _state, _fp) = start().await;
         let res = http(
             port,
             &format!("GET / HTTP/1.1\r\nHost: localhost:{port}\r\nConnection: close\r\n\r\n"),
@@ -851,6 +859,9 @@ mod tests {
         let lower = res.to_ascii_lowercase();
         assert!(res.starts_with("HTTP/1.1 200"), "{res}");
         assert!(lower.contains("content-security-policy: default-src 'none'"));
+        assert!(lower.contains(&format!(
+            "connect-src 'self' wss://localhost:{port} wss://127.0.0.1:{port}"
+        )));
         assert!(lower.contains("x-content-type-options: nosniff"));
         assert!(lower.contains("referrer-policy: no-referrer"));
         assert!(lower.contains("x-frame-options: deny"));
@@ -859,7 +870,7 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_fake_host_and_origin() {
-        let (port, state) = start().await;
+        let (port, state, _fp) = start().await;
         let (code, _) = lock(&state.pairing).new_code(Instant::now());
         let body = format!(r#"{{"code":"{code}","deviceName":"x"}}"#);
 
@@ -869,10 +880,17 @@ mod tests {
         let host = format!("localhost:{port}");
         let fake_origin = http(
             port,
-            &post_pair(port, &host, Some("http://evil.com"), &body),
+            &post_pair(port, &host, Some("https://evil.com"), &body),
         )
         .await;
         assert!(fake_origin.starts_with("HTTP/1.1 403"), "{fake_origin}");
+        // A plain-HTTP origin on our own host is not ours either.
+        let plain_origin = http(
+            port,
+            &post_pair(port, &host, Some(&format!("http://{host}")), &body),
+        )
+        .await;
+        assert!(plain_origin.starts_with("HTTP/1.1 403"), "{plain_origin}");
 
         // Neither attempt consumed the code.
         let ok = http(port, &post_pair(port, &host, None, &body)).await;
@@ -882,7 +900,7 @@ mod tests {
         let ws = http(
             port,
             &format!(
-                "GET /ws HTTP/1.1\r\nHost: {host}\r\nOrigin: http://evil.com\r\nUpgrade: websocket\r\n\
+                "GET /ws HTTP/1.1\r\nHost: {host}\r\nOrigin: https://evil.com\r\nUpgrade: websocket\r\n\
                  Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
                  Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
             ),
@@ -893,7 +911,7 @@ mod tests {
 
     #[tokio::test]
     async fn pairing_locks_after_five_wrong_codes_and_stores_only_the_hash() {
-        let (port, state) = start().await;
+        let (port, state, _fp) = start().await;
         let host = format!("localhost:{port}");
         let (code, _) = lock(&state.pairing).new_code(Instant::now());
         let wrong = if code == "000000" { "000001" } else { "000000" };
@@ -911,7 +929,7 @@ mod tests {
 
     #[tokio::test]
     async fn empty_or_control_only_device_name_is_rejected_without_consuming_the_code() {
-        let (port, state) = start().await;
+        let (port, state, _fp) = start().await;
         let host = format!("localhost:{port}");
         let (code, _) = lock(&state.pairing).new_code(Instant::now());
         let bad = format!(r#"{{"code":"{code}","deviceName":" \u0007\n "}}"#);
@@ -926,8 +944,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_usb_port_only_speaks_tls() {
+        let (port, _state, _fp) = start().await;
+        let mut tcp = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+            .await
+            .unwrap();
+        tcp.write_all(format!("GET / HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+        let mut out = Vec::new();
+        let _ = tokio::time::timeout(Duration::from_secs(2), tcp.read_to_end(&mut out)).await;
+        assert!(!String::from_utf8_lossy(&out).contains("HTTP/1.1 200"));
+    }
+
+    #[tokio::test]
+    async fn usb_pairing_returns_a_cert_proof_that_binds_the_certificate() {
+        let (port, state, fp) = start().await;
+        let (code, _) = lock(&state.pairing).new_code(Instant::now());
+        let host = format!("127.0.0.1:{port}");
+        let body = format!(r#"{{"code":"{code}","deviceName":"Tablet"}}"#);
+        let request = post_pair(port, &host, Some(&format!("https://{host}")), &body);
+        let (res, seen) = https(port, &request).await;
+        assert!(res.starts_with("HTTP/1.1 200"), "{res}");
+        // The certificate the tablet pins is the one the proof is bound to.
+        assert_eq!(seen, fp);
+        assert_eq!(seen, state.tls_identity().unwrap().fingerprint);
+        let json: serde_json::Value =
+            serde_json::from_str(res.split("\r\n\r\n").nth(1).unwrap().trim()).unwrap();
+        assert_eq!(json["certProof"], cert_proof(&code, &fp));
+        // A server that does not know the code (or serves another certificate) cannot match it.
+        assert_ne!(json["certProof"], cert_proof("000000", &fp));
+        assert_ne!(json["certProof"], cert_proof(&code, &[0u8; 32]));
+        assert_eq!(lock(&state.devices).list().len(), 1);
+    }
+
+    #[tokio::test]
     async fn rejects_oversized_pair_body() {
-        let (port, _state) = start().await;
+        let (port, _state, _fp) = start().await;
         let host = format!("localhost:{port}");
         let body = format!(r#"{{"code":"{}","deviceName":"x"}}"#, "1".repeat(5000));
         let res = http(port, &post_pair(port, &host, None, &body)).await;
@@ -935,10 +988,8 @@ mod tests {
     }
 
     /// Opens a WebSocket by hand, authenticates and waits for the server's first messages.
-    async fn ws_connect(port: u16, token: &str) -> TcpStream {
-        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
-            .await
-            .unwrap();
+    async fn ws_connect(port: u16, token: &str) -> TlsStream<TcpStream> {
+        let (mut stream, _fp) = connect(port).await;
         let request = format!(
             "GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\n\
              Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
@@ -964,7 +1015,7 @@ mod tests {
 
     #[tokio::test]
     async fn cancelling_the_listener_token_closes_only_its_websockets() {
-        let (usb_port, state) = start().await;
+        let (usb_port, state, _fp) = start().await;
         let (_id, token) = lock(&state.devices).add("Tablet", 0).unwrap();
         let cancel = CancellationToken::new();
         let lan = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
@@ -978,7 +1029,12 @@ mod tests {
                 cancel: cancel.clone(),
             }),
         );
-        tokio::spawn(async move { axum::serve(lan, app).await });
+        let identity = state.tls_identity().unwrap();
+        tokio::spawn(crate::lan::accept_loop(
+            lan,
+            TlsAcceptor::from(identity.config),
+            app,
+        ));
 
         let mut lan_ws = ws_connect(lan_port, &token).await;
         let mut usb_ws = ws_connect(usb_port, &token).await;

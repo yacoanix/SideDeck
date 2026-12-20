@@ -11,9 +11,12 @@ import android.widget.TextView
 import android.widget.Toast
 
 /**
- * Wi-Fi setup: find the PC (UDP discovery or a typed address), show the fingerprint of its certificate so the
- * user can compare it with the editor, then pair with the six-digit code over TLS. The certificate is only
- * accepted after the PC proved with `certProof` that it owns the code and exactly this certificate.
+ * Pairing screen, native on purpose: the code is never typed into a page. Wi-Fi: find the PC (UDP discovery or a
+ * typed address), show the fingerprint of its certificate so the user can compare it with the editor, then pair
+ * with the six-digit code and its four-character tag over TLS. USB ([EXTRA_USB]): the same, against the loopback port reached through
+ * `adb reverse`, without the search. The tag authenticates the PC: it is derived from the code and the certificate,
+ * so it is checked before the code is sent, and the code only travels over a connection pinned to that exact
+ * certificate. From then on it is the only certificate the tablet will load.
  */
 class WifiSetupActivity : Activity() {
     private lateinit var prefs: Prefs
@@ -25,6 +28,9 @@ class WifiSetupActivity : Activity() {
     private lateinit var fingerprintView: TextView
     private lateinit var pairStatus: TextView
     private lateinit var pairButton: Button
+
+    /** Pairing over the cable: the PC is the loopback port, there is nothing to search for. */
+    private var usb = false
 
     /** The PC being paired and the certificate fingerprint the user was shown. */
     private var host = ""
@@ -50,6 +56,7 @@ class WifiSetupActivity : Activity() {
         pairStatus = findViewById(R.id.pair_status)
         pairButton = findViewById(R.id.pair)
         findViewById<EditText>(R.id.device_name).setText(Build.MODEL ?: "Tablet")
+        usb = intent.getBooleanExtra(EXTRA_USB, false)
 
         search.setOnClickListener { startSearch() }
         findViewById<Button>(R.id.manual_use).setOnClickListener {
@@ -62,6 +69,12 @@ class WifiSetupActivity : Activity() {
         }
         pairButton.setOnClickListener { pair() }
         findViewById<Button>(R.id.close).setOnClickListener { finish() }
+        if (usb) {
+            findViewById<TextView>(R.id.title).setText(R.string.usb_title)
+            findViewById<TextView>(R.id.intro).setText(R.string.usb_intro)
+            findViewById<View>(R.id.discover_section).visibility = View.GONE
+            select(USB_HOST, prefs.port, null)
+        }
     }
 
     override fun onDestroy() {
@@ -115,7 +128,9 @@ class WifiSetupActivity : Activity() {
             val fp = WifiPairing.fetchFingerprint(host, port)
             ui {
                 if (fp == null) {
-                    pairStatus.setText(R.string.wifi_unreachable)
+                    pairStatus.setText(if (usb) R.string.usb_unreachable else R.string.wifi_unreachable)
+                    // USB: Pair tries again (the cable may just have been plugged in).
+                    pairButton.isEnabled = usb
                 } else if (announcedFp != null && Fingerprint.toHex(fp) != announcedFp) {
                     pairSection.visibility = View.GONE
                     Toast.makeText(this, R.string.wifi_mismatch_discovery, Toast.LENGTH_LONG).show()
@@ -134,11 +149,23 @@ class WifiSetupActivity : Activity() {
     }
 
     private fun pair() {
-        val fp = shown ?: return
-        val code = findViewById<EditText>(R.id.code).text.toString().trim()
-        if (code.length != 6 || !code.all { it in '0'..'9' }) {
-            pairStatus.setText(R.string.wifi_code_invalid)
+        val fp = shown ?: run {
+            if (usb) select(USB_HOST, prefs.port, null)
             return
+        }
+        // The PC proves it knows the code before the code leaves the tablet: the typed tag must fit the
+        // certificate fingerprint read above, which is also the only one the pairing request will accept.
+        val code = when (val check = PairInput.check(findViewById<EditText>(R.id.code).text.toString(), fp)) {
+            PairInputCheck.Malformed -> {
+                pairStatus.setText(R.string.wifi_code_invalid)
+                return
+            }
+            PairInputCheck.TagMismatch -> {
+                pairStatus.setText(R.string.pair_tag_mismatch)
+                Toast.makeText(this, R.string.pair_tag_mismatch, Toast.LENGTH_LONG).show()
+                return
+            }
+            is PairInputCheck.Authenticated -> check.code
         }
         val name = findViewById<EditText>(R.id.device_name).text.toString().trim().ifEmpty { "Tablet" }
         pairButton.isEnabled = false
@@ -151,10 +178,22 @@ class WifiSetupActivity : Activity() {
                 pairButton.isEnabled = true
                 when (result) {
                     is PairResult.Success -> {
-                        prefs.wifi = PairedPc(host, port, Fingerprint.toHex(fp), result.token)
-                        prefs.mode = Prefs.MODE_WIFI
-                        Toast.makeText(this, R.string.wifi_paired, Toast.LENGTH_LONG).show()
-                        finish()
+                        val hex = Fingerprint.toHex(fp)
+                        val stored = if (usb) {
+                            prefs.usb = PairedUsb(hex, result.token)
+                            prefs.usb != null
+                        } else {
+                            prefs.wifi = PairedPc(host, port, hex, result.token)
+                            prefs.wifi != null
+                        }
+                        if (stored) {
+                            prefs.mode = if (usb) Prefs.MODE_USB else Prefs.MODE_WIFI
+                            Toast.makeText(this, if (usb) R.string.usb_paired else R.string.wifi_paired, Toast.LENGTH_LONG).show()
+                            finish()
+                        } else {
+                            // The Keystore refused: never fall back to keeping the token in the clear.
+                            pairStatus.setText(R.string.pair_store_failed)
+                        }
                     }
                     PairResult.WrongCode -> pairStatus.setText(R.string.wifi_wrong_code)
                     is PairResult.Locked -> pairStatus.text = getString(R.string.wifi_locked, result.retryAfterSecs)
@@ -167,13 +206,16 @@ class WifiSetupActivity : Activity() {
                         pairSection.visibility = View.GONE
                         Toast.makeText(this, R.string.wifi_cert_changed, Toast.LENGTH_LONG).show()
                     }
-                    PairResult.Unreachable -> pairStatus.setText(R.string.wifi_unreachable)
+                    PairResult.Unreachable -> pairStatus.setText(if (usb) R.string.usb_unreachable else R.string.wifi_unreachable)
                 }
             }
         }.start()
     }
 
-    private companion object {
-        const val SEARCH_MS = 3_000
+    companion object {
+        /** Boolean extra: pair over USB (loopback) instead of Wi-Fi. */
+        const val EXTRA_USB = "usb"
+        private const val USB_HOST = "127.0.0.1"
+        private const val SEARCH_MS = 3_000
     }
 }

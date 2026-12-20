@@ -1,7 +1,7 @@
 //! Wi-Fi mode: a second listener, with TLS, on the addresses of Private networks only.
 //!
-//! * The loopback plain-HTTP listener (USB) is untouched; this one is added when `lanEnabled` is
-//!   on and removed when it is turned off.
+//! * The loopback TLS listener (USB, see `server::run`) is always on and shares this module's TLS
+//!   identity; this one is added when `lanEnabled` is on and removed when it is turned off.
 //! * It binds to the IPv4 address of every adapter whose Windows network category is **Private**
 //!   (never `0.0.0.0`, never Public networks). Every 10 s the set of addresses is re-evaluated:
 //!   a network that turns Public stops being served at once and its open connections are closed.
@@ -13,6 +13,8 @@
 
 pub mod discovery;
 pub mod net;
+#[cfg(test)]
+pub mod testutil;
 pub mod tls;
 
 use crate::server::{self, LanScope, Scope};
@@ -86,7 +88,7 @@ struct Settings {
 }
 
 /// Serves one TLS listener until aborted. Dropping the future drops every connection task too.
-async fn accept_loop(listener: TcpListener, acceptor: TlsAcceptor, app: axum::Router) {
+pub(crate) async fn accept_loop(listener: TcpListener, acceptor: TlsAcceptor, app: axum::Router) {
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let mut connections = JoinSet::new();
     loop {
@@ -175,6 +177,10 @@ async fn reconcile(
     running: &mut HashMap<Ipv4Addr, (Settings, Listener)>,
 ) {
     let config = state.config();
+    if identity.is_none() {
+        // The USB listener normally loaded it already; the editor shows its fingerprint either way.
+        *identity = state.loaded_identity();
+    }
     if !config.lan_enabled {
         running.clear();
         let fingerprint = identity
@@ -193,8 +199,8 @@ async fn reconcile(
 
     let mut error = None;
     if identity.is_none() {
-        let dir = state.data_dir.clone();
-        match tokio::task::spawn_blocking(move || tls::load_or_create(&dir)).await {
+        let loader = state.clone();
+        match tokio::task::spawn_blocking(move || loader.tls_identity()).await {
             Ok(Ok(loaded)) => *identity = Some(loaded),
             Ok(Err(e)) => error = Some(e.to_string()),
             Err(_) => error = Some("certificate task failed".to_owned()),
@@ -287,90 +293,13 @@ mod tests {
     use super::*;
     use crate::actions::tests::Fake;
     use crate::config::Config;
+    use crate::lan::testutil::https;
     use crate::security::cert_proof;
     use crate::security::devices::DeviceStore;
     use crate::sensors::Snapshot;
-    use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-    use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-    use rustls::{ClientConfig, DigitallySignedStruct, SignatureScheme};
     use std::time::Instant;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::sync::watch;
-    use tokio_rustls::TlsConnector;
-
-    /// Accepts any certificate, like the device does provisionally while pairing.
-    #[derive(Debug)]
-    struct AcceptAny;
-
-    impl ServerCertVerifier for AcceptAny {
-        fn verify_server_cert(
-            &self,
-            _end_entity: &CertificateDer<'_>,
-            _intermediates: &[CertificateDer<'_>],
-            _server_name: &ServerName<'_>,
-            _ocsp: &[u8],
-            _now: UnixTime,
-        ) -> Result<ServerCertVerified, rustls::Error> {
-            Ok(ServerCertVerified::assertion())
-        }
-        fn verify_tls12_signature(
-            &self,
-            _message: &[u8],
-            _cert: &CertificateDer<'_>,
-            _dss: &DigitallySignedStruct,
-        ) -> Result<HandshakeSignatureValid, rustls::Error> {
-            Ok(HandshakeSignatureValid::assertion())
-        }
-        fn verify_tls13_signature(
-            &self,
-            _message: &[u8],
-            _cert: &CertificateDer<'_>,
-            _dss: &DigitallySignedStruct,
-        ) -> Result<HandshakeSignatureValid, rustls::Error> {
-            Ok(HandshakeSignatureValid::assertion())
-        }
-        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-            vec![SignatureScheme::ECDSA_NISTP256_SHA256]
-        }
-    }
-
-    fn connector() -> TlsConnector {
-        #[allow(deprecated)]
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let config = ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(AcceptAny))
-            .with_no_client_auth();
-        TlsConnector::from(Arc::new(config))
-    }
-
-    /// One HTTPS request on a fresh connection; returns the response text and the fingerprint
-    /// of the certificate the server presented.
-    async fn https(port: u16, request: &str) -> (String, [u8; 32]) {
-        let tcp = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
-            .await
-            .unwrap();
-        let name = ServerName::try_from("127.0.0.1").unwrap();
-        let mut stream = connector().connect(name, tcp).await.unwrap();
-        let fp = {
-            let certs = stream.get_ref().1.peer_certificates().unwrap();
-            tls::fingerprint_of(certs[0].as_ref())
-        };
-        stream.write_all(request.as_bytes()).await.unwrap();
-        let mut out = Vec::new();
-        let mut chunk = [0u8; 2048];
-        while let Ok(Ok(n)) =
-            tokio::time::timeout(Duration::from_millis(500), stream.read(&mut chunk)).await
-        {
-            if n == 0 {
-                break;
-            }
-            out.extend_from_slice(&chunk[..n]);
-        }
-        (String::from_utf8_lossy(&out).into_owned(), fp)
-    }
 
     fn pair_request(host: &str, origin: Option<&str>, code: &str) -> String {
         let body = format!(r#"{{"code":"{code}","deviceName":"Tablet"}}"#);

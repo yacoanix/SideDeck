@@ -52,6 +52,9 @@ pub fn run() {
                 Arc::new(actions::win::WinExecutor::default()),
                 session::spawn_lock_monitor(),
             );
+            // Create the certificate once, before both listeners need it; a failure is reported
+            // by the server task (it retries) and shown in the status.
+            let _ = state.tls_identity();
             tauri::async_runtime::spawn(server::run(state.clone()));
             tauri::async_runtime::spawn(lan::run(state.clone()));
             tauri::async_runtime::spawn(adb::run_monitor(state.clone()));

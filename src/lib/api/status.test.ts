@@ -13,8 +13,10 @@ describe("status api", () => {
     expect((await getStatus()).port).toBe(47130);
     expect(invoke).toHaveBeenLastCalledWith("get_status");
 
-    invoke.mockResolvedValueOnce({ code: "123456", expiresInSecs: 120 });
-    expect((await newPairingCode()).code).toBe("123456");
+    invoke.mockResolvedValueOnce({ code: "123456", tag: "PWN5", expiresInSecs: 120 });
+    const issued = await newPairingCode();
+    expect(issued.code).toBe("123456");
+    expect(issued.tag).toBe("PWN5");
     expect(invoke).toHaveBeenLastCalledWith("new_pairing_code");
   });
 

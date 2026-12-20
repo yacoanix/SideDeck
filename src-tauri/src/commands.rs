@@ -4,6 +4,7 @@ use crate::config::Config;
 use crate::editor::{self, DeviceInfo, KeyCheck};
 use crate::error::{AppError, Result};
 use crate::lan::LanStatus;
+use crate::security::pair_tag;
 use crate::sensors::Sources;
 use crate::state::{AdbDevice, AppState, lock};
 use crate::tray::{self, TrayState};
@@ -36,6 +37,9 @@ pub struct Status {
 #[serde(rename_all = "camelCase")]
 pub struct PairingCode {
     pub code: String,
+    /// Four characters derived from the code and the certificate; typed on the tablet together
+    /// with the code so it can authenticate this PC before sending the code.
+    pub tag: String,
     pub expires_in_secs: u64,
 }
 
@@ -67,8 +71,10 @@ pub fn get_status(state: State<'_, Arc<AppState>>) -> Result<Status> {
 /// Issues a new six-digit pairing code that expires in two minutes.
 #[tauri::command]
 pub fn new_pairing_code(state: State<'_, Arc<AppState>>) -> Result<PairingCode> {
+    let fingerprint = state.tls_identity()?.fingerprint;
     let (code, ttl) = lock(&state.pairing).new_code(Instant::now());
     Ok(PairingCode {
+        tag: pair_tag(&code, &fingerprint),
         code,
         expires_in_secs: ttl.as_secs(),
     })
