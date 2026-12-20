@@ -120,7 +120,96 @@ pub fn parse_key(name: &str) -> Option<Key> {
     key(vk)
 }
 
-/// Resolves a whole combination; `None` when it is empty, too long or has an unknown name.
+/// Names for the keys that are not letters, digits, `fN` or `numN` (the editor's key list).
+const NAMED_KEYS: &[&str] = &[
+    "ctrl",
+    "shift",
+    "alt",
+    "win",
+    "rctrl",
+    "rshift",
+    "ralt",
+    "rwin",
+    "menu",
+    "esc",
+    "tab",
+    "enter",
+    "space",
+    "backspace",
+    "capslock",
+    "numlock",
+    "scrolllock",
+    "printscreen",
+    "pause",
+    "insert",
+    "delete",
+    "home",
+    "end",
+    "pageup",
+    "pagedown",
+    "left",
+    "up",
+    "right",
+    "down",
+    "nummultiply",
+    "numadd",
+    "numsubtract",
+    "numdecimal",
+    "numdivide",
+    "minus",
+    "equals",
+    "comma",
+    "period",
+    "slash",
+    "backslash",
+    "semicolon",
+    "quote",
+    "backtick",
+    "lbracket",
+    "rbracket",
+    "mediaplaypause",
+    "medianext",
+    "mediaprevious",
+    "mediastop",
+    "volumeup",
+    "volumedown",
+    "volumemute",
+];
+
+/// Canonical names of every key a combo may use, in the order the editor lists them.
+pub fn key_names() -> Vec<String> {
+    let letters = ('a'..='z').map(String::from);
+    let digits = ('0'..='9').map(String::from);
+    let functions = (1..=24).map(|n| format!("f{n}"));
+    let numpad = (0..=9).map(|n| format!("num{n}"));
+    let named = NAMED_KEYS.iter().map(|n| (*n).to_owned());
+    letters
+        .chain(digits)
+        .chain(functions)
+        .chain(numpad)
+        .chain(named)
+        .collect()
+}
+
+/// Names of a combo that cannot be used, plus a note when the combo as a whole is unusable
+/// (empty or longer than [`MAX_COMBO`]). Empty result means the combo is valid.
+pub fn invalid_in_combo(names: &[String]) -> Vec<String> {
+    let mut bad: Vec<String> = names
+        .iter()
+        .filter(|n| parse_key(n).is_none())
+        .map(|n| n.chars().take(32).collect())
+        .collect();
+    if bad.is_empty() && parse_combo(names).is_none() {
+        bad.push(if names.is_empty() {
+            "(empty)".to_owned()
+        } else {
+            "(too long)".to_owned()
+        });
+    }
+    bad
+}
+
+// Resolves a whole combination; `None` when it is empty, too long or has an unknown name.
 pub fn parse_combo(names: &[String]) -> Option<Vec<Key>> {
     if names.is_empty() || names.len() > MAX_COMBO {
         return None;
@@ -222,5 +311,27 @@ mod tests {
         let seq = build_sequence(&parse_combo(&names(&["ralt", "left"])).unwrap());
         assert!(seq.iter().all(|e| e.extended));
         assert_eq!(seq.len(), 4);
+    }
+
+    #[test]
+    fn listed_key_names_all_parse_and_are_unique() {
+        let all = key_names();
+        for name in &all {
+            assert!(parse_key(name).is_some(), "{name}");
+        }
+        let mut sorted = all.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), all.len());
+        assert!(all.len() > 100);
+    }
+
+    #[test]
+    fn invalid_names_are_reported() {
+        assert!(invalid_in_combo(&names(&["ctrl", "c"])).is_empty());
+        assert_eq!(invalid_in_combo(&names(&["ctrl", "nope"])), ["nope"]);
+        assert_eq!(invalid_in_combo(&[]), ["(empty)"]);
+        let long = names(&["a", "b", "c", "d", "e", "f", "g"]);
+        assert_eq!(invalid_in_combo(&long), ["(too long)"]);
     }
 }

@@ -1,11 +1,12 @@
 //! State shared by the Tauri commands, the HTTP/WebSocket server and the background tasks.
 
 use crate::actions::Executor;
-use crate::config::Config;
+use crate::config::{Config, SensorsConfig};
 use crate::security::devices::DeviceStore;
 use crate::security::pairing::Pairing;
 use crate::sensors::Snapshot;
 use serde::Serialize;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::{Semaphore, watch};
@@ -36,7 +37,16 @@ pub struct RuntimeStatus {
 
 /// Everything the server and commands need, shared behind an `Arc`.
 pub struct AppState {
-    pub config: Config,
+    /// Folder holding `config.json` and `devices.json`.
+    pub data_dir: PathBuf,
+    /// The live config. The editor replaces it on save; connected panels subscribe to it.
+    pub config_tx: watch::Sender<Arc<Config>>,
+    /// Serializes config saves (write + publish).
+    pub save_lock: Mutex<()>,
+    /// Sensor source settings, followed by the sampler thread.
+    pub sensors_cfg_tx: watch::Sender<SensorsConfig>,
+    /// Bumped whenever a device is revoked so open connections re-check their token at once.
+    pub devices_rev: watch::Sender<u64>,
     pub pairing: Mutex<Pairing>,
     pub devices: Mutex<DeviceStore>,
     pub sensors: watch::Receiver<Option<Arc<Snapshot>>>,
@@ -49,16 +59,27 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// The config currently in force.
+    pub fn config(&self) -> Arc<Config> {
+        self.config_tx.borrow().clone()
+    }
+
     /// Builds the shared state.
     pub fn new(
+        data_dir: PathBuf,
         config: Config,
+        sensors_cfg_tx: watch::Sender<SensorsConfig>,
         devices: DeviceStore,
         sensors: watch::Receiver<Option<Arc<Snapshot>>>,
         executor: Arc<dyn Executor>,
         locked: watch::Receiver<bool>,
     ) -> Arc<Self> {
         Arc::new(Self {
-            config,
+            data_dir,
+            config_tx: watch::channel(Arc::new(config)).0,
+            save_lock: Mutex::new(()),
+            sensors_cfg_tx,
+            devices_rev: watch::channel(0).0,
             pairing: Mutex::new(Pairing::default()),
             devices: Mutex::new(devices),
             sensors,

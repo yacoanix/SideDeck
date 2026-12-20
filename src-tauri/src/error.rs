@@ -17,6 +17,9 @@ pub enum AppError {
     /// A pairing attempt was rejected.
     #[error("pairing error: {0}")]
     Pairing(String),
+    /// An input from the editor window was rejected.
+    #[error("invalid input: {0}")]
+    Input(String),
     /// The local server could not start.
     #[error("server error: {0}")]
     Server(String),
@@ -29,6 +32,7 @@ impl AppError {
             Self::Json(_) => "json",
             Self::Config(_) => "config",
             Self::Pairing(_) => "pairing",
+            Self::Input(_) => "input",
             Self::Server(_) => "server",
         }
     }

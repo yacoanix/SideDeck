@@ -15,6 +15,13 @@ describe("i18n", () => {
     }
   });
 
+  it("has no empty messages", () => {
+    for (const key of Object.keys(en) as (keyof typeof en)[]) {
+      expect(en[key].length, key).toBeGreaterThan(0);
+      expect(es[key].length, key).toBeGreaterThan(0);
+    }
+  });
+
   it("detects Spanish locales", () => {
     expect(detectLocale("es-ES")).toBe("es");
     expect(detectLocale("en-US")).toBe("en");

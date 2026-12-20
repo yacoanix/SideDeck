@@ -1,12 +1,16 @@
 //! Tauri commands exposed to the editor window.
 
-use crate::error::Result;
+use crate::config::Config;
+use crate::editor::{self, DeviceInfo, KeyCheck};
+use crate::error::{AppError, Result};
 use crate::sensors::Sources;
 use crate::state::{AdbDevice, AppState, lock};
+use crate::tray::{self, TrayState};
 use serde::Serialize;
 use std::sync::Arc;
 use std::time::Instant;
-use tauri::State;
+use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
 
 /// Overview shown in the provisional status window.
 #[derive(Debug, Serialize)]
@@ -41,7 +45,7 @@ pub fn get_status(state: State<'_, Arc<AppState>>) -> Result<Status> {
         .map(|s| s.sources.clone())
         .unwrap_or_default();
     Ok(Status {
-        port: state.config.port,
+        port: state.config().port,
         server_running: runtime.server_running,
         server_error: runtime.server_error,
         adb_available: runtime.adb_available,
@@ -60,4 +64,77 @@ pub fn new_pairing_code(state: State<'_, Arc<AppState>>) -> Result<PairingCode> 
         code,
         expires_in_secs: ttl.as_secs(),
     })
+}
+
+/// The config currently in force.
+#[tauri::command]
+pub fn get_config(state: State<'_, Arc<AppState>>) -> Config {
+    editor::get_config(&state)
+}
+
+/// Validates, stores and live-pushes a config edited in the window.
+#[tauri::command]
+pub fn save_config(state: State<'_, Arc<AppState>>, config: Config) -> Result<Config> {
+    editor::save_config(&state, config)
+}
+
+/// Paired devices (name and dates only).
+#[tauri::command]
+pub fn list_devices(state: State<'_, Arc<AppState>>) -> Vec<DeviceInfo> {
+    editor::list_devices(&state)
+}
+
+/// Revokes a paired device and disconnects it.
+#[tauri::command]
+pub fn revoke_device(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
+    editor::revoke_device(&state, &id)
+}
+
+/// Names the key table accepts, for the combo builder.
+#[tauri::command]
+pub fn key_names() -> Vec<String> {
+    crate::actions::keys::key_names()
+}
+
+/// Checks a combo against the executor's key table.
+#[tauri::command]
+pub fn validate_keys(combo: Vec<String>) -> KeyCheck {
+    editor::validate_keys(&combo)
+}
+
+/// Whether SideDeck starts with Windows.
+#[tauri::command]
+pub fn get_autostart(app: AppHandle) -> bool {
+    tray::autostart_enabled(&app)
+}
+
+/// Turns the start-with-Windows entry (`HKCU\...\Run`) on or off.
+#[tauri::command]
+pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool> {
+    tray::set_autostart(&app, enabled)
+}
+
+/// Whether the tray asked for a pairing code while the editor was closed (read once).
+#[tauri::command]
+pub fn take_pairing_request(tray: State<'_, TrayState>) -> bool {
+    tray.take_pending_pairing()
+}
+
+/// Lets the user pick a file or folder with the native dialog and returns only its path.
+/// The path is just text for the form; nothing is read or executed here.
+#[tauri::command]
+pub async fn pick_path(app: AppHandle, folder: bool) -> Result<Option<String>> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        let dialog = app.dialog().file();
+        if folder {
+            dialog.blocking_pick_folder()
+        } else {
+            dialog.blocking_pick_file()
+        }
+    })
+    .await
+    .map_err(|e| AppError::Input(format!("dialog failed: {e}")))?;
+    Ok(picked
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().into_owned()))
 }

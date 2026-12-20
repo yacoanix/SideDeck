@@ -1,7 +1,7 @@
 //! User configuration stored in `%APPDATA%\SideDeck\config.json`.
 
 use crate::actions::{Action, MAX_FOLDER_DEPTH, MediaKey, is_valid_leaf};
-use crate::error::Result;
+use crate::error::{AppError, Result};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -113,6 +113,12 @@ fn lenient_action<'de, D: Deserializer<'de>>(
 
 /// Largest grid dimension accepted for a page.
 const MAX_GRID: u8 = 12;
+/// Most pages in one list (top level or inside a folder).
+const MAX_PAGES: usize = 32;
+/// Longest page name or button label, in characters.
+const MAX_NAME_CHARS: usize = 64;
+/// Longest button icon (a short text or an emoji), in characters.
+const MAX_ICON_CHARS: usize = 16;
 
 impl Default for Config {
     fn default() -> Self {
@@ -212,20 +218,47 @@ fn collect_page_ids(pages: &[Page], ids: &mut HashSet<String>) {
     }
 }
 
-/// Drops pages and buttons that cannot work. Ids are unique across the whole tree.
+/// Drops pages and buttons that cannot work. Ids are unique across the whole tree. Every fix
+/// is recorded in `issues` so the editor can refuse a save instead of silently changing it.
 #[derive(Default)]
 struct Sanitizer {
     button_ids: HashSet<String>,
     page_ids: HashSet<String>,
+    issues: Vec<String>,
+}
+
+fn too_long(text: &str, max: usize) -> bool {
+    text.chars().count() > max
+}
+
+fn truncate(text: &mut String, max: usize) {
+    if too_long(text, max) {
+        *text = text.chars().take(max).collect();
+    }
 }
 
 impl Sanitizer {
     fn pages(&mut self, pages: &mut Vec<Page>, depth: usize) {
-        pages
-            .retain(|p| !p.id.is_empty() && p.id.len() <= 64 && self.page_ids.insert(p.id.clone()));
+        if pages.len() > MAX_PAGES {
+            self.issues
+                .push(format!("too many pages (the limit is {MAX_PAGES})"));
+            pages.truncate(MAX_PAGES);
+        }
+        let mut kept = Vec::with_capacity(pages.len());
+        for page in std::mem::take(pages) {
+            if page.id.is_empty() || page.id.len() > 64 {
+                self.issues
+                    .push("a page has an empty or too long id".into());
+            } else if !self.page_ids.insert(page.id.clone()) {
+                self.issues
+                    .push(format!("page \"{}\": duplicate id", page.id));
+            } else {
+                kept.push(page);
+            }
+        }
+        *pages = kept;
         for page in pages.iter_mut() {
-            page.columns = page.columns.clamp(1, MAX_GRID);
-            page.rows = page.rows.clamp(1, MAX_GRID);
+            self.page_fields(page);
             let buttons = std::mem::take(&mut page.buttons);
             page.buttons = buttons
                 .into_iter()
@@ -234,41 +267,74 @@ impl Sanitizer {
         }
     }
 
+    fn page_fields(&mut self, page: &mut Page) {
+        if !(1..=MAX_GRID).contains(&page.columns) || !(1..=MAX_GRID).contains(&page.rows) {
+            self.issues.push(format!(
+                "page \"{}\": the grid must be between 1x1 and {MAX_GRID}x{MAX_GRID}",
+                page.id
+            ));
+            page.columns = page.columns.clamp(1, MAX_GRID);
+            page.rows = page.rows.clamp(1, MAX_GRID);
+        }
+        if too_long(&page.name, MAX_NAME_CHARS) {
+            self.issues
+                .push(format!("page \"{}\": the name is too long", page.id));
+            truncate(&mut page.name, MAX_NAME_CHARS);
+        }
+    }
+
     fn button(&mut self, mut button: Button, depth: usize) -> Option<Button> {
-        if button.id.is_empty()
-            || button.id.len() > 64
-            || !self.button_ids.insert(button.id.clone())
-        {
-            return None;
+        if button.id.is_empty() || button.id.len() > 64 {
+            return self.reject(&button.id, "empty or too long id");
+        }
+        if !self.button_ids.insert(button.id.clone()) {
+            return self.reject(&button.id, "duplicate id");
         }
         if button.color.as_deref().is_some_and(|c| !valid_color(c)) {
+            self.issues.push(format!(
+                "button \"{}\": the color must look like #rgb or #rrggbb",
+                button.id
+            ));
             button.color = None;
+        }
+        if too_long(&button.label, MAX_NAME_CHARS) {
+            self.issues
+                .push(format!("button \"{}\": the label is too long", button.id));
+            truncate(&mut button.label, MAX_NAME_CHARS);
+        }
+        if let Some(icon) = &mut button.icon
+            && too_long(icon, MAX_ICON_CHARS)
+        {
+            self.issues
+                .push(format!("button \"{}\": the icon is too long", button.id));
+            truncate(icon, MAX_ICON_CHARS);
         }
         if let Some(action) = &mut button.action {
             if let Action::Folder { pages } = action {
                 if depth >= MAX_FOLDER_DEPTH {
-                    return Self::reject(&button.id);
+                    return self.reject(&button.id, "folders are nested too deeply");
                 }
                 self.pages(pages, depth + 1);
                 if pages.is_empty() {
-                    return Self::reject(&button.id);
+                    return self.reject(&button.id, "a folder needs at least one valid page");
                 }
             } else if !is_valid_leaf(action) {
-                return Self::reject(&button.id);
+                return self.reject(&button.id, "invalid action");
             }
         }
         Some(button)
     }
 
-    /// Logs once per bad button (the id only, never targets or arguments) and drops it.
-    fn reject(id: &str) -> Option<Button> {
-        eprintln!("sidedeck: button \"{id}\" has an invalid action and was ignored");
+    /// Records one bad button (the id only, never targets or arguments) and drops it.
+    fn reject(&mut self, id: &str, reason: &str) -> Option<Button> {
+        eprintln!("sidedeck: button \"{id}\" was ignored: {reason}");
+        self.issues.push(format!("button \"{id}\": {reason}"));
         None
     }
 }
 
-/// Removes `openPage` buttons whose target page does not exist.
-fn drop_dangling_links(pages: &mut [Page], ids: &HashSet<String>) {
+/// Removes `openPage` buttons whose target page does not exist, noting each in `issues`.
+fn drop_dangling_links(pages: &mut [Page], ids: &HashSet<String>, issues: &mut Vec<String>) {
     for page in pages {
         page.buttons.retain_mut(|b| match &mut b.action {
             Some(Action::OpenPage { page_id }) if !ids.contains(page_id.as_str()) => {
@@ -276,10 +342,11 @@ fn drop_dangling_links(pages: &mut [Page], ids: &HashSet<String>) {
                     "sidedeck: button \"{}\" links to a missing page and was ignored",
                     b.id
                 );
+                issues.push(format!("button \"{}\": links to a missing page", b.id));
                 false
             }
             Some(Action::Folder { pages }) => {
-                drop_dangling_links(pages, ids);
+                drop_dangling_links(pages, ids, issues);
                 true
             }
             _ => true,
@@ -290,18 +357,42 @@ fn drop_dangling_links(pages: &mut [Page], ids: &HashSet<String>) {
 impl Config {
     /// Replaces values that cannot work (privileged or zero port) with the defaults and drops
     /// invalid pages, buttons and actions.
-    fn sanitized(mut self) -> Self {
+    fn sanitized(self) -> Self {
+        self.sanitize().0
+    }
+
+    /// Like [`Self::sanitized`], also returning a description of every fix that was needed.
+    fn sanitize(mut self) -> (Self, Vec<String>) {
+        let mut issues = Vec::new();
         if self.port < 1024 {
+            issues.push("the port must be 1024 or higher".to_owned());
             self.port = DEFAULT_PORT;
         }
         if self.sensors.lhm_port == 0 {
+            issues.push("the LibreHardwareMonitor port must be between 1 and 65535".to_owned());
             self.sensors.lhm_port = DEFAULT_LHM_PORT;
         }
-        Sanitizer::default().pages(&mut self.pages, 0);
+        let mut sanitizer = Sanitizer::default();
+        sanitizer.pages(&mut self.pages, 0);
+        issues.append(&mut sanitizer.issues);
         let mut ids = HashSet::new();
         collect_page_ids(&self.pages, &mut ids);
-        drop_dangling_links(&mut self.pages, &ids);
-        self
+        drop_dangling_links(&mut self.pages, &ids, &mut issues);
+        (self, issues)
+    }
+
+    /// Strict validation for configs submitted by the editor: nothing is dropped silently, any
+    /// invalid page or button is reported and the config is refused.
+    pub fn validated(self) -> Result<Self> {
+        let (config, issues) = self.sanitize();
+        if issues.is_empty() {
+            Ok(config)
+        } else {
+            Err(AppError::Config(format!(
+                "invalid configuration: {}",
+                issues.join("; ")
+            )))
+        }
     }
 
     /// The button with this id in any page, nested folders included. The only thing a device
@@ -397,6 +488,18 @@ pub fn load_or_create(dir: &Path) -> Result<Config> {
         }
         Err(e) => Err(e.into()),
     }
+}
+
+/// Writes `config.json` atomically (temp file in the same folder, then rename), so a crash
+/// never leaves a half-written config.
+pub fn save(dir: &Path, config: &Config) -> Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let tmp = dir.join("config.json.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(config)?)?;
+    std::fs::rename(&tmp, dir.join("config.json")).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -636,6 +739,44 @@ mod tests {
         // The folder at depth 3 would exceed the limit, so it and everything inside it go.
         assert!(!config.has_button("f3"));
         assert!(!config.has_button("leaf"));
+    }
+
+    #[test]
+    fn strict_validation_accepts_the_default_config_unchanged() {
+        let config = Config::default();
+        assert_eq!(config.clone().validated().unwrap(), config);
+    }
+
+    #[test]
+    fn strict_validation_reports_every_fix() {
+        let config: Config = serde_json::from_str(
+            r##"{"port":80,"pages":[
+              {"id":"a","name":"A","columns":0,"rows":2,"buttons":[
+                {"id":"c","label":"C","color":"red"},
+                {"id":"c","label":"dup"}]},
+              {"id":"a","name":"dup page","columns":1,"rows":1,"buttons":[]}]}"##,
+        )
+        .unwrap();
+        let message = config.validated().unwrap_err().to_string();
+        for needle in [
+            "port",
+            "grid must be",
+            "the color must look like",
+            "duplicate id",
+        ] {
+            assert!(message.contains(needle), "{needle}: {message}");
+        }
+    }
+
+    #[test]
+    fn save_replaces_the_file_and_leaves_no_temp_file() {
+        let dir = temp_dir("config-save");
+        let mut config = load_or_create(&dir).unwrap();
+        config.adb_auto_open = true;
+        save(&dir, &config).unwrap();
+        assert!(load_or_create(&dir).unwrap().adb_auto_open);
+        assert!(!dir.join("config.json.tmp").exists());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

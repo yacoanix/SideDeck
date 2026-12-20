@@ -335,6 +335,14 @@ impl Sampler {
         }
     }
 
+    /// Switches to new settings, reconnecting the LibreHardwareMonitor client when its port changed.
+    fn apply(&mut self, config: SensorsConfig) {
+        if config.lhm_port != self.config.lhm_port {
+            self.lhm = lhm::Client::new(config.lhm_port);
+        }
+        self.config = config;
+    }
+
     /// Reads every enabled source once and builds a snapshot.
     fn sample(&mut self) -> Snapshot {
         let gpu = self.nvml.read();
@@ -369,14 +377,20 @@ impl Sampler {
 
 /// Starts the 1 Hz sampler on its own thread and returns the receiving side. The value is
 /// `None` until the first reading is ready. The thread ends when every receiver is dropped.
-pub fn spawn_sampler(config: SensorsConfig) -> watch::Receiver<Option<Arc<Snapshot>>> {
+pub fn spawn_sampler(
+    mut settings: watch::Receiver<SensorsConfig>,
+) -> watch::Receiver<Option<Arc<Snapshot>>> {
     let (tx, rx) = watch::channel(None);
     let spawned = std::thread::Builder::new()
         .name("sidedeck-sensors".into())
         .spawn(move || {
-            let mut sampler = Sampler::new(config);
+            let mut sampler = Sampler::new(settings.borrow_and_update().clone());
             loop {
                 let started = Instant::now();
+                // Settings saved from the editor apply on the next tick.
+                if settings.has_changed().unwrap_or(false) {
+                    sampler.apply(settings.borrow_and_update().clone());
+                }
                 if tx.send(Some(Arc::new(sampler.sample()))).is_err() {
                     break;
                 }
