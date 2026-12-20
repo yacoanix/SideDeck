@@ -36,7 +36,8 @@ network and other local programs may be hostile.
   plain-text mode on the network.
 - **`Origin` and `Host` are checked** on every request and WebSocket upgrade (DNS rebinding and
   cross-site WebSocket hijacking protection).
-- **No kernel drivers and no administrator rights.** Sensors are read from MSI Afterburner / RivaTuner
+- **No kernel drivers and no administrator rights.** Sensors come from NVML and Windows counters, and
+  optionally from the LibreHardwareMonitor web server (127.0.0.1 only) and Afterburner / RivaTuner
   shared memory, read-only.
 - **Minimal Tauri surface:** strict CSP, core-only capabilities, no shell plugin.
 

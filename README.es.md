@@ -13,8 +13,9 @@ de sensores** (GPU, CPU, RAM, FPS) y **páginas de botones programables** al est
 
 ## Funciones previstas
 
-- Pantalla de sensores con GPU / CPU / RAM / FPS, leídos de la memoria compartida de MSI Afterburner
-  y RivaTuner (sin drivers de kernel, sin permisos de administrador).
+- Pantalla de sensores con GPU / CPU / RAM / FPS, leídos por SideDeck mismo (NVML, contadores de
+  Windows) y completados opcionalmente con LibreHardwareMonitor, MSI Afterburner y RivaTuner (sin
+  drivers de kernel, sin permisos de administrador).
 - Páginas de botones: lanzar programas, enviar atajos de teclado y teclas multimedia, y más.
 - Conexión por USB (`adb reverse`) o Wi-Fi (código de emparejamiento, TLS con pinning).
 - App de bandeja y ventana de edición en el PC; una app Android mínima que solo muestra el panel.
