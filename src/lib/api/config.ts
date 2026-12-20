@@ -32,12 +32,20 @@ export interface Page {
   buttons: Button[];
 }
 
+export interface SensorsConfig {
+  lhmEnabled: boolean;
+  lhmPort: number;
+  afterburnerEnabled: boolean;
+  rtssEnabled: boolean;
+}
+
 export interface Config {
   port: number;
   lanEnabled: boolean;
   adbAutoReverse: boolean;
   adbAutoOpen: boolean;
   theme: Theme;
+  sensors: SensorsConfig;
   pages: Page[];
 }
 

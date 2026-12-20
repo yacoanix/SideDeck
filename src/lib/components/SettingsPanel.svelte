@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { type Config, getAutostart, onAutostartChanged, setAutostart } from "$lib/api/config";
   import { errorMessage } from "$lib/api/status";
+  import { validPort } from "$lib/editor/model";
   import { t } from "$lib/i18n";
 
   let { config = $bindable() }: { config: Config } = $props();
@@ -60,6 +61,38 @@
   </fieldset>
 
   <fieldset>
+    <legend>{t("settings.sensors")}</legend>
+    <p class="muted">{t("settings.sensors.native")}</p>
+    <label class="inline">
+      <input type="checkbox" bind:checked={config.sensors.lhmEnabled} />
+      {t("settings.sensors.lhm")}
+    </label>
+    <label class="inline port">
+      {t("settings.sensors.lhmPort")}
+      <input
+        type="number"
+        min="1"
+        max="65535"
+        bind:value={config.sensors.lhmPort}
+        disabled={!config.sensors.lhmEnabled}
+        aria-invalid={!validPort(config.sensors.lhmPort)}
+      />
+    </label>
+    {#if config.sensors.lhmEnabled && !validPort(config.sensors.lhmPort)}
+      <p class="error">{t("error.port.invalid")}</p>
+    {/if}
+    <label class="inline">
+      <input type="checkbox" bind:checked={config.sensors.afterburnerEnabled} />
+      {t("settings.sensors.afterburner")}
+    </label>
+    <label class="inline">
+      <input type="checkbox" bind:checked={config.sensors.rtssEnabled} />
+      {t("settings.sensors.rtss")}
+    </label>
+    <p class="muted">{t("settings.sensors.hint")}</p>
+  </fieldset>
+
+  <fieldset>
     <legend>{t("settings.system")}</legend>
     <label class="inline">
       <input
@@ -82,6 +115,9 @@
   legend {
     color: var(--color-accent);
     padding: 0 0.4rem;
+  }
+  .port input {
+    width: 6rem;
   }
   .inline {
     display: flex;

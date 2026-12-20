@@ -215,6 +215,11 @@ export function defaultAction(kind: ActionKind, pageIds: readonly string[]): Act
   }
 }
 
+/** Whether a LibreHardwareMonitor port is usable (1-65535). */
+export function validPort(port: number): boolean {
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+
 /** Drops empty optional fields so the saved config stays tidy. */
 export function tidyButton(button: Button): Button {
   const out: Button = { id: button.id, label: button.label.trim() };

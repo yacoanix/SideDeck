@@ -159,7 +159,8 @@ values. The file is written to `config.json.tmp` and renamed over `config.json`.
 
 The live config is a `tokio::sync::watch` channel (`AppState::config_tx`). Each WebSocket client subscribes; when
 `save_config` publishes a new config, every connected panel receives a fresh `layout` message (theme and pages)
-and the panel redraws without reloading. `adbAutoReverse`/`adbAutoOpen` are read live too. Revoking a device
+and the panel redraws without reloading. `adbAutoReverse`/`adbAutoOpen` are read live too, and the sensor sampler follows the `sensors` settings
+(LibreHardwareMonitor, Afterburner and RTSS toggles and the LHM port) through its own `watch` channel, applied on its next tick. Revoking a device
 bumps `devices_rev`, so its open connections close immediately with code 1008 (`revoked`).
 
 In the editor a page is a grid; a button's position is its index in the page's `buttons` (row by row), so the

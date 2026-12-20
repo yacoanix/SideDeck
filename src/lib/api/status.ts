@@ -7,6 +7,8 @@ export interface AdbDevice {
 }
 
 export interface Sources {
+  native: boolean;
+  lhm: boolean;
   afterburner: boolean;
   rtss: boolean;
 }

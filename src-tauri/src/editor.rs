@@ -45,6 +45,7 @@ pub fn save_config(state: &AppState, mut incoming: Config) -> Result<Config> {
     incoming.lan_enabled = current.lan_enabled;
     let config = incoming.validated()?;
     config::save(&state.data_dir, &config)?;
+    state.sensors_cfg_tx.send_replace(config.sensors.clone());
     state
         .config_tx
         .send_replace(std::sync::Arc::new(config.clone()));
@@ -116,6 +117,7 @@ mod tests {
         let state = AppState::new(
             dir.clone(),
             Config::default(),
+            watch::channel(Default::default()).0,
             devices,
             rx,
             Arc::new(Fake::default()),
@@ -247,6 +249,29 @@ mod tests {
         assert!(!rev.has_changed().unwrap());
         assert!(revoke_device(&state, "../x").is_err());
         assert!(revoke_device(&state, "").is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sensor_settings_reach_the_sampler_and_a_zero_port_is_refused() {
+        let (state, dir) = state("editor-sensors");
+        let mut rx = state.sensors_cfg_tx.subscribe();
+        let mut config = Config::default();
+        config.sensors.afterburner_enabled = false;
+        config.sensors.lhm_port = 9000;
+        save_config(&state, config).unwrap();
+        assert!(rx.has_changed().unwrap());
+        let seen = rx.borrow_and_update().clone();
+        assert!(!seen.afterburner_enabled && seen.lhm_port == 9000);
+        let mut bad = Config::default();
+        bad.sensors.lhm_port = 0;
+        assert!(
+            save_config(&state, bad)
+                .unwrap_err()
+                .to_string()
+                .contains("port")
+        );
+        assert!(!rx.has_changed().unwrap());
         let _ = std::fs::remove_dir_all(dir);
     }
 

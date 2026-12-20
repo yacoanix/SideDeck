@@ -117,6 +117,18 @@ export const es: Record<MessageKey, string> = {
   "status.reversed": " (reverse activo)",
   "status.noDevices": "No hay dispositivos Android conectados por USB",
   "status.sources": "Fuentes de sensores",
+  "status.native": "Sensores de SideDeck",
+  "status.lhm": "LibreHardwareMonitor",
+  "settings.sensors": "Fuentes de sensores",
+  "settings.sensors.native":
+    "Lo básico de GPU y CPU lo lee SideDeck por sí mismo; las fuentes de abajo solo rellenan huecos y son opcionales.",
+  "settings.sensors.lhm": "LibreHardwareMonitor (temperatura y consumo de la CPU)",
+  "settings.sensors.lhmPort": "Puerto del servidor web de LibreHardwareMonitor",
+  "settings.sensors.afterburner": "MSI Afterburner",
+  "settings.sensors.rtss": "RivaTuner (FPS)",
+  "settings.sensors.hint":
+    "Los cambios se aplican un momento después de guardar; no hace falta reiniciar.",
+  "error.port.invalid": "El puerto debe estar entre 1 y 65535.",
   "status.afterburner": "MSI Afterburner",
   "status.rtss": "RTSS",
   "status.available": "disponible",

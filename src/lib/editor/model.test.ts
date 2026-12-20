@@ -14,6 +14,7 @@ import {
   parseArgs,
   tidyButton,
   validColor,
+  validPort,
 } from "./model";
 import { formatTimestamp } from "./format";
 
@@ -106,6 +107,7 @@ describe("editor model", () => {
       adbAutoReverse: true,
       adbAutoOpen: false,
       theme: "dark",
+      sensors: { lhmEnabled: true, lhmPort: 8085, afterburnerEnabled: true, rtssEnabled: true },
       pages: [top],
     };
     expect(danglingLinks(config)).toEqual(["l"]);
@@ -126,6 +128,11 @@ describe("editor model", () => {
       icon: "E",
       color: "#fff",
     });
+  });
+
+  it("validates ports", () => {
+    for (const ok of [1, 8085, 65535]) expect(validPort(ok)).toBe(true);
+    for (const bad of [0, -1, 65536, 1.5, Number.NaN]) expect(validPort(bad)).toBe(false);
   });
 
   it("formats timestamps defensively", () => {

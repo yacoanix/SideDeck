@@ -49,7 +49,9 @@
         {#if status.adbAvailable}<li class="indent muted">{t("status.noDevices")}</li>{/if}
       {/each}
       <li>
-        {t("status.sources")}: {t("status.afterburner")}
+        {t("status.sources")}: {t("status.native")}
+        {available(status.sources.native)}, {t("status.lhm")}
+        {available(status.sources.lhm)}, {t("status.afterburner")}
         {available(status.sources.afterburner)}, {t("status.rtss")}
         {available(status.sources.rtss)}
       </li>

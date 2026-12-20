@@ -1,7 +1,7 @@
 //! State shared by the Tauri commands, the HTTP/WebSocket server and the background tasks.
 
 use crate::actions::Executor;
-use crate::config::Config;
+use crate::config::{Config, SensorsConfig};
 use crate::security::devices::DeviceStore;
 use crate::security::pairing::Pairing;
 use crate::sensors::Snapshot;
@@ -43,6 +43,8 @@ pub struct AppState {
     pub config_tx: watch::Sender<Arc<Config>>,
     /// Serializes config saves (write + publish).
     pub save_lock: Mutex<()>,
+    /// Sensor source settings, followed by the sampler thread.
+    pub sensors_cfg_tx: watch::Sender<SensorsConfig>,
     /// Bumped whenever a device is revoked so open connections re-check their token at once.
     pub devices_rev: watch::Sender<u64>,
     pub pairing: Mutex<Pairing>,
@@ -66,6 +68,7 @@ impl AppState {
     pub fn new(
         data_dir: PathBuf,
         config: Config,
+        sensors_cfg_tx: watch::Sender<SensorsConfig>,
         devices: DeviceStore,
         sensors: watch::Receiver<Option<Arc<Snapshot>>>,
         executor: Arc<dyn Executor>,
@@ -75,6 +78,7 @@ impl AppState {
             data_dir,
             config_tx: watch::channel(Arc::new(config)).0,
             save_lock: Mutex::new(()),
+            sensors_cfg_tx,
             devices_rev: watch::channel(0).0,
             pairing: Mutex::new(Pairing::default()),
             devices: Mutex::new(devices),

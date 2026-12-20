@@ -24,6 +24,7 @@ const config: Config = {
   adbAutoReverse: true,
   adbAutoOpen: false,
   theme: "dark",
+  sensors: { lhmEnabled: true, lhmPort: 8085, afterburnerEnabled: true, rtssEnabled: true },
   pages: [],
 };
 

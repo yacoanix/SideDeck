@@ -617,7 +617,15 @@ mod tests {
             ..Config::default()
         };
         let (_lock_tx, lock_rx) = watch::channel(false);
-        let state = AppState::new(dir, config, devices, rx, Arc::new(Fake::default()), lock_rx);
+        let state = AppState::new(
+            dir,
+            config,
+            watch::channel(Default::default()).0,
+            devices,
+            rx,
+            Arc::new(Fake::default()),
+            lock_rx,
+        );
         tokio::spawn(serve(listener, state.clone()));
         (port, state)
     }

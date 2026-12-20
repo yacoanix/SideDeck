@@ -14,7 +14,7 @@
   import PairingPanel from "$lib/components/PairingPanel.svelte";
   import SettingsPanel from "$lib/components/SettingsPanel.svelte";
   import StatusPanel from "$lib/components/StatusPanel.svelte";
-  import { collectPages } from "$lib/editor/model";
+  import { collectPages, validPort } from "$lib/editor/model";
   import { t } from "$lib/i18n";
 
   type Tab = "layout" | "devices" | "settings";
@@ -30,6 +30,7 @@
 
   const snapshot = () => JSON.stringify($state.snapshot(config));
   const dirty = $derived(config !== null && snapshot() !== saved);
+  const portOk = $derived(config === null || validPort(config.sensors.lhmPort));
   const linkTargets = $derived(config ? collectPages(config.pages) : []);
 
   async function load() {
@@ -98,7 +99,7 @@
           {notice}
         </span>{/if}
       <button type="button" onclick={load} disabled={!dirty || saving}>{t("editor.revert")}</button>
-      <button type="button" class="primary" onclick={save} disabled={!dirty || saving}>
+      <button type="button" class="primary" onclick={save} disabled={!dirty || saving || !portOk}>
         {t("editor.save")}
       </button>
     </div>

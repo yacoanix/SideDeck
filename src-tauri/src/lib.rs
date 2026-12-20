@@ -39,10 +39,13 @@ pub fn run() {
             let dir = config::data_dir();
             let config = config::load_or_create(&dir)?;
             let devices = DeviceStore::open(dir.join("devices.json"))?;
-            let sensors = sensors::spawn_sampler(config.sensors.clone());
+            let (sensors_cfg_tx, sensors_cfg_rx) =
+                tokio::sync::watch::channel(config.sensors.clone());
+            let sensors = sensors::spawn_sampler(sensors_cfg_rx);
             let state = AppState::new(
                 dir,
                 config,
+                sensors_cfg_tx,
                 devices,
                 sensors,
                 Arc::new(actions::win::WinExecutor::default()),
