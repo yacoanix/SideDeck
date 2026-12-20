@@ -7,13 +7,14 @@ the PC app in a fullscreen immersive WebView. Two connection modes (Settings > C
   `https://localhost:PORT/` (default port 47130), over TLS with the PC's certificate **pinned by its SHA-256
   fingerprint**, exactly like Wi-Fi. Until the tablet is paired (Settings > Pair over USB, or the Pair button of the
   waiting screen) nothing is loaded: with the cable out, another app on the tablet could listen on that loopback port.
-  Pairing is a native screen: it reads the fingerprint (compare it with the editor, Devices tab), takes the code and
-  verifies the PC's `certProof` before storing anything.
+  Pairing is a native screen: it reads the fingerprint (compare it with the editor, Devices tab), takes the code with its
+  4-character tag (`123456-K7QF`) and checks the tag against the certificate before it sends the code: on a
+  mismatch nothing is sent. The PC's `certProof` is then verified before anything is stored.
 - **Wi-Fi**: the panel is loaded from `https://<pc ip>:<lanPort>/` (default 47132) with the PC's self-signed
   certificate **pinned by its SHA-256 fingerprint**. Turn on Wi-Fi mode in the PC editor first (Windows must call
   the network Private), then Settings > Set up Wi-Fi: _Search PC_ (UDP discovery) or type `IP[:port]`, compare the
-  fingerprint shown with the editor's, type the pairing code. The PC proves with `certProof` that it owns the code
-  and that certificate before anything is stored. See `docs/architecture.md`, _Wi-Fi mode_.
+  fingerprint shown with the editor's, type the pairing code with its tag. The tablet checks the tag against the certificate before it
+  sends the code (nothing is sent on a mismatch). See `docs/architecture.md`, _Wi-Fi mode_.
 
 - `applicationId` / namespace: `io.github.yacoanix.sidedeck` (the GitHub owner path, same convention as
   the repository). `minSdk 26`, `targetSdk 35`, tested on a Galaxy Tab A7 Lite (Android 11+).

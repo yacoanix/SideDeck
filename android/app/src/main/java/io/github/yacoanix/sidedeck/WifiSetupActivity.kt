@@ -13,9 +13,10 @@ import android.widget.Toast
 /**
  * Pairing screen, native on purpose: the code is never typed into a page. Wi-Fi: find the PC (UDP discovery or a
  * typed address), show the fingerprint of its certificate so the user can compare it with the editor, then pair
- * with the six-digit code over TLS. USB ([EXTRA_USB]): the same, against the loopback port reached through
- * `adb reverse`, without the search. The certificate is only accepted after the PC proved with `certProof` that
- * it owns the code and exactly this certificate, and from then on it is the only one the tablet will load.
+ * with the six-digit code and its four-character tag over TLS. USB ([EXTRA_USB]): the same, against the loopback port reached through
+ * `adb reverse`, without the search. The tag authenticates the PC: it is derived from the code and the certificate,
+ * so it is checked before the code is sent, and the code only travels over a connection pinned to that exact
+ * certificate. From then on it is the only certificate the tablet will load.
  */
 class WifiSetupActivity : Activity() {
     private lateinit var prefs: Prefs
@@ -152,10 +153,19 @@ class WifiSetupActivity : Activity() {
             if (usb) select(USB_HOST, prefs.port, null)
             return
         }
-        val code = findViewById<EditText>(R.id.code).text.toString().trim()
-        if (code.length != 6 || !code.all { it in '0'..'9' }) {
-            pairStatus.setText(R.string.wifi_code_invalid)
-            return
+        // The PC proves it knows the code before the code leaves the tablet: the typed tag must fit the
+        // certificate fingerprint read above, which is also the only one the pairing request will accept.
+        val code = when (val check = PairInput.check(findViewById<EditText>(R.id.code).text.toString(), fp)) {
+            PairInputCheck.Malformed -> {
+                pairStatus.setText(R.string.wifi_code_invalid)
+                return
+            }
+            PairInputCheck.TagMismatch -> {
+                pairStatus.setText(R.string.pair_tag_mismatch)
+                Toast.makeText(this, R.string.pair_tag_mismatch, Toast.LENGTH_LONG).show()
+                return
+            }
+            is PairInputCheck.Authenticated -> check.code
         }
         val name = findViewById<EditText>(R.id.device_name).text.toString().trim().ifEmpty { "Tablet" }
         pairButton.isEnabled = false

@@ -44,7 +44,7 @@
     <string name="usb_forget">Forget USB pairing</string>
     <string name="usb_forgotten">USB pairing removed</string>
     <string name="usb_title">Pair over USB</string>
-    <string name="usb_intro">Connect the cable and keep SideDeck running on the PC with USB debugging on. Then compare the fingerprint below with the one in the SideDeck editor (Devices tab) and enter the pairing code the editor shows.</string>
+    <string name="usb_intro">Connect the cable and keep SideDeck running on the PC with USB debugging on. Then compare the fingerprint below with the one in the SideDeck editor (Devices tab) and type the pairing code with its 4 letters (e.g. 123456-K7QF) as the editor shows it.</string>
     <string name="usb_unreachable">Could not reach the PC over the cable. Check the cable, USB debugging and that SideDeck is running, then press Pair to try again.</string>
     <string name="usb_paired">Paired. This tablet now trusts this PC over USB.</string>
     <string name="pair_store_failed">This tablet could not store the pairing securely, so nothing was saved.</string>
@@ -74,13 +74,14 @@
     <string name="wifi_target">PC at %1$s:%2$d</string>
     <string name="wifi_verify">Compare this fingerprint with the one in the SideDeck editor (Settings, Wi-Fi mode):</string>
     <string name="wifi_verify_warning">If they differ, do not continue.</string>
-    <string name="wifi_code_label">Pairing code (6 digits)</string>
+    <string name="wifi_code_label">Pairing code and letters (e.g. 123456-K7QF)</string>
     <string name="wifi_name_label">Device name</string>
     <string name="wifi_pair">Pair</string>
     <string name="wifi_pairing">Pairing…</string>
     <string name="wifi_paired">Paired. This tablet now uses Wi-Fi.</string>
     <string name="wifi_wrong_code">Wrong or expired code.</string>
-    <string name="wifi_code_invalid">Enter the 6-digit code shown on the PC.</string>
+    <string name="wifi_code_invalid">Enter the 6-digit code and the 4 letters shown on the PC, e.g. 123456-K7QF.</string>
+    <string name="pair_tag_mismatch">This is not your PC, or the code is wrong. Nothing was sent.</string>
     <string name="wifi_locked">Too many attempts. Try again in %1$d s.</string>
     <string name="wifi_proof_failed">The PC could not prove that it owns this certificate. Pairing was cancelled; do not trust this network.</string>
     <string name="wifi_cert_changed">The certificate changed while pairing. Start again.</string>

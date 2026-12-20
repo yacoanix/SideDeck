@@ -136,8 +136,8 @@
                 android:layout_height="wrap_content"
                 android:autofillHints="@null"
                 android:importantForAutofill="no"
-                android:inputType="number"
-                android:maxLength="6" />
+                android:inputType="textCapCharacters|textNoSuggestions"
+                android:maxLength="20" />
 
             <TextView
                 android:layout_width="match_parent"
