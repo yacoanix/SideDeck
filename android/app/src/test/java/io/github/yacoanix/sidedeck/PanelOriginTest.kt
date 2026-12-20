@@ -8,6 +8,16 @@ import org.junit.Test
 
 class PanelOriginTest {
     @Test
+    fun showsThePanelOnlyForARealPageOfAPairedTarget() {
+        assertTrue(PanelOrigin.shouldShowPanel(true, false, "https://127.0.0.1:47130/"))
+        assertFalse(PanelOrigin.shouldShowPanel(false, false, "about:blank"))
+        assertFalse(PanelOrigin.shouldShowPanel(false, false, "https://127.0.0.1:47130/"))
+        assertFalse(PanelOrigin.shouldShowPanel(true, false, "about:blank"))
+        assertFalse(PanelOrigin.shouldShowPanel(true, true, "https://127.0.0.1:47130/"))
+        assertFalse(PanelOrigin.shouldShowPanel(true, false, null))
+    }
+
+    @Test
     fun allowsOnlyHttpsLoopbackOnTheConfiguredPort() {
         assertTrue(PanelOrigin.isAllowed("https", "127.0.0.1", 47130, 47130))
         assertFalse(PanelOrigin.isAllowed("https", "localhost", 47130, 47130))
