@@ -4,7 +4,11 @@ Thin Kotlin app (no AndroidX, no Compose, no runtime dependencies) that shows th
 the PC app in a fullscreen immersive WebView. Two connection modes (Settings > Connection):
 
 - **USB** (default): the PC app runs `adb reverse tcp:PORT tcp:PORT`, so the tablet reaches the panel at
-  `http://localhost:PORT/` (default port 47130).
+  `https://localhost:PORT/` (default port 47130), over TLS with the PC's certificate **pinned by its SHA-256
+  fingerprint**, exactly like Wi-Fi. Until the tablet is paired (Settings > Pair over USB, or the Pair button of the
+  waiting screen) nothing is loaded: with the cable out, another app on the tablet could listen on that loopback port.
+  Pairing is a native screen: it reads the fingerprint (compare it with the editor, Devices tab), takes the code and
+  verifies the PC's `certProof` before storing anything.
 - **Wi-Fi**: the panel is loaded from `https://<pc ip>:<lanPort>/` (default 47132) with the PC's self-signed
   certificate **pinned by its SHA-256 fingerprint**. Turn on Wi-Fi mode in the PC editor first (Windows must call
   the network Private), then Settings > Set up Wi-Fi: _Search PC_ (UDP discovery) or type `IP[:port]`, compare the
@@ -32,28 +36,35 @@ Release builds are unsigned on purpose: keystores never live in the repository.
 ## Behaviour
 
 - **Single origin.** Navigation and subresource requests outside the origin of the current mode
-  (`http://localhost|127.0.0.1:PORT`, or `https://<paired host>:<port>` in Wi-Fi mode) are blocked (nothing is
-  opened externally). In Wi-Fi mode `onReceivedSslError` proceeds only when the certificate's SHA-256 equals the
-  pinned fingerprint and the host is the paired one; anything else is cancelled and a certificate warning is shown. No file or content access, mixed content never, Safe Browsing
-  on. The network security config allows cleartext only for `localhost` and `127.0.0.1`.
-- **Wi-Fi storage.** The pairing (host, port, fingerprint, token) is kept in app-private `SharedPreferences`
-  (`MODE_PRIVATE`, excluded from backup and device transfer). EncryptedSharedPreferences would need AndroidX, which
-  the app avoids, so the token is not encrypted at rest beyond Android's app sandbox. "Forget this PC" deletes it.
+  (`https://localhost|127.0.0.1:PORT` in USB mode, `https://<paired host>:<port>` in Wi-Fi mode) are blocked
+  (nothing is opened externally). `onReceivedSslError` proceeds only for that origin and only when the
+  certificate's SHA-256 equals the pinned fingerprint; anything else (another app on the loopback port, another PC)
+  is cancelled and a certificate warning is shown. No file or content access, mixed content never, Safe Browsing
+  on, DOM storage off. The network security config allows no cleartext traffic at all.
+- **Token storage.** Both pairings (fingerprint, token; Wi-Fi also host and port) live in app-private
+  `SharedPreferences` (excluded from backup and device transfer). The tokens are sealed with an AES-256-GCM key in the
+  Android Keystore (`TokenVault`, platform API only, no AndroidX); if the Keystore is unusable nothing is stored
+  (never a plaintext fallback). A Wi-Fi token written in the clear by an earlier beta is sealed in place on first
+  read. The WebView never stores a token. "Forget" deletes the pairing.
+- **Upgrading from an earlier beta.** The old USB token lived in the WebView's localStorage, readable by whatever page
+  the loopback port served. It is **not migrated** (reading it would mean loading an unpinned page): on first start
+  the app wipes the WebView storage and the tablet must be paired again over USB. Revoke the old device in the PC
+  editor (Devices tab).
 - **Fallback.** In USB mode, with a Wi-Fi pairing and the setting on (default), a failed loopback load alternates
   between the cable and Wi-Fi on every retry.
 - **Minimal manifest.** `INTERNET` and `ACCESS_NETWORK_STATE` (broadcast address for discovery); `allowBackup=false` and the data extraction rules
-  exclude everything (the pairing token lives in the WebView storage). The only exported components are
+  exclude everything (the tokens live in the app preferences, sealed). The only exported components are
   the launcher activity and the disabled-by-default home alias.
-- **JS bridge.** `window.SideDeck` has `setScreenOn(bool)`, `getToken()` (the Wi-Fi token, only on the pinned
-  https origin, empty over USB) and `tokenRejected()` (forgets a revoked Wi-Fi token); all are honoured only
-  while the page is the panel origin. The panel calls it so the screen stays on while the panel is
+- **JS bridge.** `window.SideDeck` has `setScreenOn(bool)`, `getToken()` (the device token, in both modes, only
+  while the main frame is the pinned https origin) and `tokenRejected()` (forgets a revoked token and goes back to
+  the pairing screen); all are honoured only while the page is the panel origin. The panel calls it so the screen stays on while the panel is
   shown and the device can sleep while it is black (PC locked or disconnected). In a plain browser
   the bridge does not exist and the call is skipped.
 - **Waiting screen.** If the panel cannot be loaded (PC app closed, no `adb reverse`), a native black
   "waiting for the PC" screen is shown (pixel shifted every minute) and loading is retried with backoff
   (1 s up to 15 s, and immediately when the app comes back to the foreground).
 - **Settings.** Press Back or hold three fingers on the screen for two seconds (or use the button of the
-  waiting screen): panel port, USB or Wi-Fi mode and Wi-Fi setup, screen type (first-run OLED/AMOLED question; the burn-in warning is shown
+  waiting screen): panel port, USB or Wi-Fi mode and their pairings, screen type (first-run OLED/AMOLED question; the burn-in warning is shown
   for OLED), optional launcher (HOME) mode and a battery charge-limit hint.
 - **Launcher mode.** `HomeAlias` is an `activity-alias` with the HOME category, disabled by default and
   toggled from the settings. After enabling it, press Home and choose SideDeck.
