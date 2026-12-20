@@ -1,6 +1,7 @@
-/* SideDeck panel: pairing, authenticated WebSocket and a plain sensor list.
+/* SideDeck panel: pairing, authenticated WebSocket, sensor screen and deck pages.
  * Plain JavaScript on purpose (no framework, no build step) and conservative syntax so it runs
- * on old Android WebViews. The panel only ever sends its own token; it never sends commands. */
+ * on old Android WebViews. The panel only ever sends its own token and "press <button id>";
+ * everything that runs lives in the PC's local config. */
 (function () {
   "use strict";
 
@@ -8,11 +9,12 @@
   var CLOSE_POLICY = 1008;
   var BACKOFF_MIN = 1000;
   var BACKOFF_MAX = 30000;
+  var MAX_CORES = 64;
+  var ND = "\u2014";
 
   var STRINGS = {
     en: {
       connecting: "Connecting...",
-      connected: "Connected",
       reconnecting: "Disconnected. Retrying...",
       pairTitle: "Enter the pairing code shown on the PC",
       code: "Pairing code",
@@ -21,21 +23,27 @@
       invalid: "Wrong or expired code.",
       locked: "Too many attempts. Try again in {n} s.",
       failed: "Could not reach the PC.",
+      sensors: "Sensors",
       gpu: "GPU",
-      gpuTemp: "GPU temperature",
-      gpuLoad: "GPU load",
-      gpuClock: "GPU clock",
-      vram: "VRAM",
       cpu: "CPU",
-      cpuTemp: "CPU temperature",
-      cpuLoad: "CPU load",
       ram: "RAM",
       fps: "FPS",
-      noData: "-",
+      temp: "Temperature",
+      load: "Load",
+      coreClock: "Core clock",
+      memClock: "Memory clock",
+      clock: "Clock",
+      power: "Power",
+      fan: "Fan",
+      vram: "VRAM",
+      cores: "Cores",
+      limPower: "PWR",
+      limTemp: "TEMP",
+      limVolt: "VOLT",
+      limIdle: "IDLE",
     },
     es: {
       connecting: "Conectando...",
-      connected: "Conectado",
       reconnecting: "Desconectado. Reintentando...",
       pairTitle: "Introduce el c\u00f3digo de emparejamiento que muestra el PC",
       code: "C\u00f3digo de emparejamiento",
@@ -44,17 +52,24 @@
       invalid: "C\u00f3digo incorrecto o caducado.",
       locked: "Demasiados intentos. Reint\u00e9ntalo en {n} s.",
       failed: "No se pudo contactar con el PC.",
+      sensors: "Sensores",
       gpu: "GPU",
-      gpuTemp: "Temperatura GPU",
-      gpuLoad: "Carga GPU",
-      gpuClock: "Reloj GPU",
-      vram: "VRAM",
       cpu: "CPU",
-      cpuTemp: "Temperatura CPU",
-      cpuLoad: "Carga CPU",
       ram: "RAM",
       fps: "FPS",
-      noData: "-",
+      temp: "Temperatura",
+      load: "Carga",
+      coreClock: "Reloj del n\u00facleo",
+      memClock: "Reloj de memoria",
+      clock: "Reloj",
+      power: "Consumo",
+      fan: "Ventilador",
+      vram: "VRAM",
+      cores: "N\u00facleos",
+      limPower: "PWR",
+      limTemp: "TEMP",
+      limVolt: "VOLT",
+      limIdle: "REPOSO",
     },
   };
   var lang = (navigator.language || "en").slice(0, 2) === "es" ? "es" : "en";
@@ -64,15 +79,6 @@
   function $(id) {
     return document.getElementById(id);
   }
-
-  var statusEl = $("status");
-  var pairForm = $("pair");
-  var sensorsEl = $("sensors");
-  var socket = null;
-  var backoff = BACKOFF_MIN;
-  var retryTimer = 0;
-  var wakeLock = null;
-
   function parseJson(text) {
     try {
       return JSON.parse(text);
@@ -80,109 +86,162 @@
       return null;
     }
   }
-
-  function setStatus(text, warn) {
-    statusEl.textContent = text;
-    statusEl.className = warn ? "warn" : "";
+  function clamp(v, lo, hi) {
+    return v < lo ? lo : v > hi ? hi : v;
   }
 
-  /* ---- sensor rows ------------------------------------------------------------------- */
+  var pairForm = $("pair");
+  var app = $("app");
+  var off = $("off");
+  var track = $("track");
+  var view = $("view");
+  var nav = $("nav");
+  var socket = null;
+  var backoff = BACKOFF_MIN;
+  var retryTimer = 0;
+  var wakeLock = null;
+  var mode = "off";
+  var noteKey = "connecting";
+  var noteTimer = 0;
+
+  /* ---- cached setters: the DOM is only touched when a value really changed ------------- */
+
+  function text(el) {
+    var last = null;
+    return function (s) {
+      if (s !== last) {
+        last = s;
+        el.textContent = s;
+      }
+    };
+  }
+  function bar(el, axis) {
+    var last = -1;
+    return function (pct) {
+      var v = pct === null || pct === undefined ? 0 : clamp(Math.round(pct), 0, 100);
+      if (v !== last) {
+        last = v;
+        el.style.transform = axis + "(" + v / 100 + ")";
+      }
+    };
+  }
+  function flag(el, cls) {
+    var last = false;
+    return function (on) {
+      if (on !== last) {
+        last = on;
+        if (on) el.classList.add(cls);
+        else el.classList.remove(cls);
+      }
+    };
+  }
 
   function num(v, digits, unit) {
-    if (v === null || v === undefined) return S.noData;
+    if (v === null || v === undefined) return ND;
     return v.toFixed(digits) + (unit ? " " + unit : "");
   }
-
-  var ROWS = [
-    [
-      S.gpu,
-      function (d) {
-        return d.gpu.name || S.noData;
-      },
-    ],
-    [
-      S.gpuTemp,
-      function (d) {
-        return num(d.gpu.temp, 0, "\u00b0C");
-      },
-    ],
-    [
-      S.gpuLoad,
-      function (d) {
-        return num(d.gpu.load, 0, "%");
-      },
-    ],
-    [
-      S.gpuClock,
-      function (d) {
-        return num(d.gpu.coreClock, 0, "MHz");
-      },
-    ],
-    [
-      S.vram,
-      function (d) {
-        return d.gpu.vramUsed === null
-          ? S.noData
-          : num(d.gpu.vramUsed, 0) + " / " + num(d.gpu.vramTotal, 0, "MB");
-      },
-    ],
-    [
-      S.cpu,
-      function (d) {
-        return d.cpu.name || S.noData;
-      },
-    ],
-    [
-      S.cpuTemp,
-      function (d) {
-        return num(d.cpu.temp, 0, "\u00b0C");
-      },
-    ],
-    [
-      S.cpuLoad,
-      function (d) {
-        return num(d.cpu.load, 0, "%");
-      },
-    ],
-    [
-      S.ram,
-      function (d) {
-        return d.ram.usedMb === null ? S.noData : d.ram.usedMb + " / " + d.ram.totalMb + " MB";
-      },
-    ],
-    [
-      S.fps,
-      function (d) {
-        return d.fps.value === null
-          ? S.noData
-          : num(d.fps.value, 0) + (d.fps.app ? " (" + d.fps.app + ")" : "");
-      },
-    ],
-  ];
-  var valueCells = [];
-
-  function buildRows() {
-    for (var i = 0; i < ROWS.length; i++) {
-      var dt = document.createElement("dt");
-      dt.textContent = ROWS[i][0];
-      var dd = document.createElement("dd");
-      dd.textContent = S.noData;
-      sensorsEl.appendChild(dt);
-      sensorsEl.appendChild(dd);
-      valueCells.push(dd);
-    }
+  function gb(mb, digits) {
+    return (mb / 1024).toFixed(digits);
+  }
+  function pct(used, total) {
+    return used === null || used === undefined || !total ? null : (used / total) * 100;
   }
 
-  function renderSensors(data) {
-    for (var i = 0; i < ROWS.length; i++) {
-      valueCells[i].textContent = ROWS[i][1](data);
+  /* ---- static strings and the setters of the sensor screen ------------------------------ */
+
+  var K = {};
+  var B = {};
+  var coreBars = [];
+  var hot = {};
+
+  (function bind() {
+    var i, els;
+    els = document.querySelectorAll("[data-s]");
+    for (i = 0; i < els.length; i++) els[i].textContent = S[els[i].getAttribute("data-s")];
+    els = document.querySelectorAll("[data-k]");
+    for (i = 0; i < els.length; i++) K[els[i].getAttribute("data-k")] = text(els[i]);
+    els = document.querySelectorAll("[data-b]");
+    for (i = 0; i < els.length; i++) B[els[i].getAttribute("data-b")] = bar(els[i], "scaleX");
+    hot.gpu = flag(document.querySelector('[data-k="gpuTemp"]'), "hot");
+    hot.cpu = flag(document.querySelector('[data-k="cpuTemp"]'), "hot");
+    hot.gpuLim = flag($("gpu").querySelector(".lim"), "idle");
+    $("pair-title").textContent = S.pairTitle;
+    $("code-label").textContent = S.code;
+    $("name-label").textContent = S.deviceName;
+    $("pair-button").textContent = S.pair;
+  })();
+
+  function setCores(cores) {
+    var n = Math.min(cores.length, MAX_CORES);
+    var holder = $("cores");
+    if (coreBars.length !== n) {
+      holder.textContent = "";
+      coreBars = [];
+      for (var i = 0; i < n; i++) {
+        var cell = document.createElement("div");
+        cell.className = "core";
+        var fill = document.createElement("i");
+        cell.appendChild(fill);
+        holder.appendChild(cell);
+        coreBars.push(bar(fill, "scaleY"));
+      }
     }
+    for (var j = 0; j < n; j++) coreBars[j](cores[j].load);
   }
 
-  /* ---- screen wake lock ------------------------------------------------------------ */
+  var latest = null;
+
+  function renderSensors(d) {
+    var g = d.gpu;
+    var c = d.cpu;
+    var r = d.ram;
+    var f = d.fps;
+    var l = g.limits;
+    K.gpuName(g.name || ND);
+    K.gpuTemp(num(g.temp, 0, "\u00b0C"));
+    hot.gpu(g.temp !== null && g.temp >= 80);
+    K.gpuLoad(num(g.load, 0, "%"));
+    K.gpuCore(num(g.coreClock, 0, "MHz"));
+    K.gpuMem(num(g.memClock, 0, "MHz"));
+    K.gpuPower(num(g.power, 0, "W"));
+    var fan = [];
+    if (g.fanPct !== null) fan.push(Math.round(g.fanPct) + "%");
+    if (g.fanRpm !== null) fan.push(Math.round(g.fanRpm) + " rpm");
+    K.gpuFan(fan.length ? fan.join(" \u00b7 ") : ND);
+    K.gpuVram(
+      g.vramUsed === null
+        ? ND
+        : gb(g.vramUsed, 1) + (g.vramTotal ? " / " + gb(g.vramTotal, 1) : "") + " GB",
+    );
+    B.gpuVram(pct(g.vramUsed, g.vramTotal));
+    var lim = [];
+    if (l.power) lim.push(S.limPower);
+    if (l.temp) lim.push(S.limTemp);
+    if (l.voltage) lim.push(S.limVolt);
+    var idleOnly = lim.length === 0 && l.noLoad === true;
+    if (idleOnly) lim.push(S.limIdle);
+    K.gpuLim(lim.join(" \u00b7 "));
+    hot.gpuLim(idleOnly);
+
+    K.cpuName(c.name || ND);
+    K.cpuTemp(num(c.temp, 0, "\u00b0C"));
+    hot.cpu(c.temp !== null && c.temp >= 85);
+    K.cpuLoad(num(c.load, 0, "%"));
+    K.cpuClock(num(c.clock, 0, "MHz"));
+    K.cpuPower(num(c.power, 0, "W"));
+    setCores(c.cores);
+
+    K.ramText(r.usedMb === null ? ND : gb(r.usedMb, 1) + " / " + gb(r.totalMb, 1) + " GB");
+    B.ram(pct(r.usedMb, r.totalMb));
+
+    K.fpsValue(f.value === null ? ND : String(Math.round(f.value)));
+    K.fpsApp(f.app || "");
+  }
+
+  /* ---- screen wake lock (released when disconnected so the device can sleep) ------------ */
 
   function requestWakeLock() {
-    if (!navigator.wakeLock || wakeLock) return;
+    if (!navigator.wakeLock || wakeLock || mode !== "live") return;
     navigator.wakeLock
       .request("screen")
       .then(function (lock) {
@@ -193,11 +252,17 @@
       })
       .catch(function () {});
   }
+  function releaseWakeLock() {
+    if (wakeLock) {
+      wakeLock.release().catch(function () {});
+      wakeLock = null;
+    }
+  }
   document.addEventListener("visibilitychange", function () {
     if (document.visibilityState === "visible") requestWakeLock();
   });
 
-  /* ---- pixel shift (burn-in protection): a few pixels every minute ---------------- */
+  /* ---- pixel shift (burn-in protection): a few pixels every minute ---------------------- */
 
   var SHIFTS = [
     [0, 0],
@@ -217,17 +282,201 @@
       "translate(" + SHIFTS[shiftIndex][0] + "px," + SHIFTS[shiftIndex][1] + "px)";
   }, 60000);
 
-  /* ---- connection ------------------------------------------------------------------ */
+  /* ---- modes: pairing form, black screen (disconnected), live ---------------------------- */
+
+  function flashNote() {
+    $("note").textContent = S[noteKey];
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(function () {
+      $("note").textContent = "";
+    }, 4000);
+  }
+
+  function setMode(next) {
+    mode = next;
+    pairForm.hidden = next !== "pair";
+    app.hidden = next !== "live";
+    off.hidden = next !== "off";
+    if (next === "live") requestWakeLock();
+    else releaseWakeLock();
+  }
+
+  // The screen stays black while there is no connection; a tap shows the reason briefly.
+  off.addEventListener("click", flashNote);
+
+  /* ---- navigation: swipe, bottom bar and arrow keys -------------------------------------- */
+
+  var pages = [$("sensors")];
+  var navButtons = [];
+  var index = 0;
+  var lastDrag = 0;
+
+  function go(i, animate) {
+    index = clamp(i, 0, pages.length - 1);
+    track.style.transition = animate ? "transform 200ms ease-out" : "none";
+    track.style.transform = "translate3d(" + -index * 100 + "%,0,0)";
+    for (var n = 0; n < navButtons.length; n++) {
+      navButtons[n].className = n === index ? "on" : "";
+    }
+    if (index === 0 && latest) renderSensors(latest);
+  }
+
+  function addNav(label) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.textContent = label;
+    var n = navButtons.length;
+    b.addEventListener("click", function () {
+      go(n, true);
+    });
+    nav.appendChild(b);
+    navButtons.push(b);
+  }
+
+  var touch = { x: 0, y: 0, t: 0, dx: 0, w: 0, state: 0 }; // state: 0 idle, 1 pending, 2 swipe, 3 ignore
+
+  view.addEventListener(
+    "touchstart",
+    function (e) {
+      if (e.touches.length !== 1) {
+        touch.state = 3;
+        return;
+      }
+      touch.x = e.touches[0].clientX;
+      touch.y = e.touches[0].clientY;
+      touch.t = e.timeStamp;
+      touch.dx = 0;
+      touch.w = view.clientWidth;
+      touch.state = 1;
+    },
+    { passive: true },
+  );
+  view.addEventListener(
+    "touchmove",
+    function (e) {
+      if (touch.state === 0 || touch.state === 3) return;
+      var mx = e.touches[0].clientX - touch.x;
+      var my = e.touches[0].clientY - touch.y;
+      if (touch.state === 1) {
+        if (Math.abs(mx) < 8 && Math.abs(my) < 8) return;
+        touch.state = Math.abs(mx) > Math.abs(my) ? 2 : 3;
+        if (touch.state === 3) return;
+        track.style.transition = "none";
+      }
+      touch.dx = mx;
+      var edge = (index === 0 && mx > 0) || (index === pages.length - 1 && mx < 0);
+      track.style.transform =
+        "translate3d(" + (-index * touch.w + (edge ? mx / 3 : mx)) + "px,0,0)";
+    },
+    { passive: true },
+  );
+  function touchEnd(e) {
+    if (touch.state === 2) {
+      var dx = touch.dx;
+      var v = dx / Math.max(1, e.timeStamp - touch.t);
+      var next = index;
+      if (dx < -touch.w * 0.2 || (dx < -30 && v < -0.4)) next++;
+      else if (dx > touch.w * 0.2 || (dx > 30 && v > 0.4)) next--;
+      lastDrag = Date.now();
+      go(next, true);
+    }
+    touch.state = 0;
+  }
+  view.addEventListener("touchend", touchEnd, { passive: true });
+  view.addEventListener("touchcancel", touchEnd, { passive: true });
+  document.addEventListener("keydown", function (e) {
+    if (mode !== "live") return;
+    if (e.key === "ArrowRight") go(index + 1, true);
+    else if (e.key === "ArrowLeft") go(index - 1, true);
+  });
+
+  /* ---- deck pages ------------------------------------------------------------------------- */
+
+  var COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+  var keyEls = {};
+  var flashTimers = {};
+  var layoutSig = "";
+
+  function press(id) {
+    if (Date.now() - lastDrag < 300) return;
+    if (socket && socket.readyState === 1) {
+      socket.send(JSON.stringify({ type: "press", id: id }));
+      if (navigator.vibrate) navigator.vibrate(15);
+    }
+  }
+
+  function buildKey(b) {
+    var el = document.createElement("button");
+    el.type = "button";
+    el.className = "key";
+    if (b.icon) {
+      var ic = document.createElement("span");
+      ic.className = "ic";
+      ic.textContent = b.icon;
+      el.appendChild(ic);
+    }
+    var lb = document.createElement("span");
+    lb.className = "lb";
+    lb.textContent = b.label;
+    el.appendChild(lb);
+    if (typeof b.color === "string" && COLOR_RE.test(b.color)) {
+      el.style.setProperty("--k", b.color);
+    }
+    el.addEventListener("click", function () {
+      press(b.id);
+    });
+    keyEls[b.id] = el;
+    return el;
+  }
+
+  function applyLayout(layout, raw) {
+    document.documentElement.setAttribute(
+      "data-theme",
+      layout.theme === "terminal" ? "terminal" : "dark",
+    );
+    if (raw === layoutSig) return;
+    layoutSig = raw;
+    var list = Array.isArray(layout.pages) ? layout.pages : [];
+    while (pages.length > 1) track.removeChild(pages.pop());
+    while (navButtons.length) nav.removeChild(navButtons.pop());
+    keyEls = {};
+    addNav(S.sensors);
+    for (var p = 0; p < list.length; p++) {
+      var page = list[p];
+      var grid = document.createElement("section");
+      grid.className = "page deck";
+      grid.style.display = "grid";
+      grid.style.gridTemplateColumns = "repeat(" + clamp(page.columns | 0, 1, 12) + ",1fr)";
+      grid.style.gridTemplateRows = "repeat(" + clamp(page.rows | 0, 1, 12) + ",1fr)";
+      var buttons = Array.isArray(page.buttons) ? page.buttons : [];
+      for (var k = 0; k < buttons.length; k++) grid.appendChild(buildKey(buttons[k]));
+      track.appendChild(grid);
+      pages.push(grid);
+      addNav(String(page.name || page.id));
+    }
+    go(index, false);
+  }
+
+  function ack(msg) {
+    var el = keyEls[msg.id];
+    if (!el) return;
+    el.classList.remove("ok", "err");
+    el.classList.add(msg.ok ? "ok" : "err");
+    clearTimeout(flashTimers[msg.id]);
+    flashTimers[msg.id] = setTimeout(function () {
+      el.classList.remove("ok", "err");
+    }, 300);
+  }
+
+  /* ---- connection ---------------------------------------------------------------------------- */
 
   function showPairing(errorText) {
-    sensorsEl.hidden = true;
-    pairForm.hidden = false;
-    setStatus(S.pairTitle, false);
+    setMode("pair");
     $("pair-error").textContent = errorText || "";
   }
 
   function scheduleReconnect() {
-    setStatus(S.reconnecting, true);
+    noteKey = "reconnecting";
     clearTimeout(retryTimer);
     var delay = backoff + Math.floor(Math.random() * 500);
     backoff = Math.min(backoff * 2, BACKOFF_MAX);
@@ -240,8 +489,7 @@
       showPairing("");
       return;
     }
-    pairForm.hidden = true;
-    setStatus(S.connecting, false);
+    setMode("off");
     var ws = new WebSocket("ws://" + location.host + "/ws");
     socket = ws;
     ws.onopen = function () {
@@ -250,30 +498,34 @@
     ws.onmessage = function (event) {
       var msg = parseJson(event.data);
       if (!msg) return;
-      if (msg.type === "sensors") {
-        if (sensorsEl.hidden) {
-          sensorsEl.hidden = false;
-          setStatus(S.connected, false);
+      if (msg.type === "layout") {
+        applyLayout(msg, JSON.stringify(msg.pages));
+        if (mode !== "live") {
+          setMode("live");
           backoff = BACKOFF_MIN;
-          requestWakeLock();
+          go(index, false);
         }
-        renderSensors(msg.data);
+      } else if (msg.type === "sensors") {
+        latest = msg.data;
+        if (index === 0) renderSensors(latest);
+      } else if (msg.type === "ack") {
+        ack(msg);
       }
     };
     ws.onclose = function (event) {
       if (socket !== ws) return;
       socket = null;
-      sensorsEl.hidden = true;
       if (event.code === CLOSE_POLICY) {
         localStorage.removeItem(TOKEN_KEY);
         showPairing("");
         return;
       }
+      setMode("off");
       scheduleReconnect();
     };
   }
 
-  /* ---- pairing --------------------------------------------------------------------- */
+  /* ---- pairing ------------------------------------------------------------------------------- */
 
   pairForm.addEventListener("submit", function (event) {
     event.preventDefault();
@@ -303,10 +555,9 @@
     xhr.send(body);
   });
 
-  $("code-label").textContent = S.code;
-  $("name-label").textContent = S.deviceName;
-  $("pair-button").textContent = S.pair;
   $("name").value = "Tablet";
-  buildRows();
+  addNav(S.sensors);
+  go(0, false);
   connect();
+  flashNote();
 })();

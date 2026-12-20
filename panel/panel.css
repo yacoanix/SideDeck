@@ -1,72 +1,334 @@
+/* Themes. Low-brightness labels and frames, bright only for changing values, no pure white. */
 :root {
   --bg: #000;
-  --fg: #d8f5e4;
+  --card: #0b0a09;
+  --line: #24201b;
+  --label: #6b6357;
+  --value: #e3d9c6;
+  --accent: #ff9f1a;
+  --fill: #a8680f;
+  --bar: #1a1713;
+  --warn: #ff6b4a;
+}
+[data-theme="terminal"] {
+  --card: #010901;
+  --line: #0d3a1a;
+  --label: #1c8a41;
+  --value: #5af58f;
   --accent: #39ff88;
-  --muted: #7d9a8a;
-  --warn: #ffb347;
+  --fill: #1fa850;
+  --bar: #06180b;
+  --warn: #ffcf40;
 }
 html,
 body {
   margin: 0;
   height: 100%;
   background: var(--bg);
-  color: var(--fg);
+  color: var(--value);
   font-family: sans-serif;
-}
-body {
-  padding: 16px;
-  box-sizing: border-box;
+  font-size: clamp(12px, 2vmin, 22px);
   overflow: hidden;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 [hidden] {
   display: none !important;
 }
+h1,
+h2 {
+  margin: 0;
+  font-weight: 600;
+}
 h1 {
-  margin: 0 0 12px;
-  font-size: 20px;
+  font-size: 1.6rem;
   color: var(--accent);
 }
-#status {
-  margin: 0 0 12px;
-  font-size: 14px;
-  color: var(--muted);
+h2 {
+  font-size: 0.85rem;
+  letter-spacing: 0.12em;
+  color: var(--label);
 }
-#status.warn {
-  color: var(--warn);
+
+/* Pairing */
+#pair {
+  padding: 1.5rem;
+  max-width: 28rem;
 }
 #pair label {
   display: block;
-  margin: 12px 0 4px;
-  color: var(--muted);
+  margin: 1rem 0 0.3rem;
+  color: var(--label);
 }
 #pair input,
 #pair button {
-  font-size: 22px;
-  padding: 8px 12px;
-  border: 1px solid var(--muted);
+  font-size: 1.4rem;
+  padding: 0.5rem 0.8rem;
+  border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--bg);
-  color: var(--fg);
+  color: var(--value);
 }
 #pair button {
-  margin-top: 16px;
+  margin-top: 0.5rem;
   color: var(--accent);
   border-color: var(--accent);
 }
 #pair-error {
+  min-height: 1.2em;
   color: var(--warn);
 }
-#sensors {
-  margin: 0;
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 6px 24px;
-  font-size: 20px;
+
+/* App shell */
+#app {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
 }
-#sensors dt {
-  color: var(--muted);
+#view {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none;
 }
-#sensors dd {
-  margin: 0;
+#track {
+  display: flex;
+  height: 100%;
+  will-change: transform;
+}
+.page {
+  flex: 0 0 100%;
+  min-width: 0;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 0.8rem;
+}
+#nav {
+  flex: none;
+  display: flex;
+  overflow-x: auto;
+  border-top: 1px solid var(--line);
+}
+#nav button {
+  flex: 1 0 auto;
+  height: 2.4rem;
+  padding: 0 1.2rem;
+  border: 0;
+  border-top: 2px solid transparent;
+  background: none;
+  color: var(--label);
+  font: inherit;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+#nav button.on {
   color: var(--accent);
+  border-top-color: var(--accent);
+}
+
+/* Black overlay while disconnected (screen "off") */
+#off {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 9;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#note {
+  margin: 0;
+  color: var(--label);
+}
+
+/* Sensors */
+#sensors {
+  display: grid;
+  gap: 0.8rem;
+  grid-template-columns: 1.25fr 1.25fr 0.9fr;
+  grid-template-rows: 1fr 1fr;
+  grid-template-areas: "gpu cpu fps" "gpu cpu ram";
+}
+@media (orientation: portrait) {
+  #sensors {
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto 1fr 1fr;
+    grid-template-areas: "fps ram" "gpu gpu" "cpu cpu";
+  }
+}
+#gpu {
+  grid-area: gpu;
+}
+#cpu {
+  grid-area: cpu;
+}
+#fps {
+  grid-area: fps;
+}
+#ram {
+  grid-area: ram;
+}
+.card {
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.card header {
+  display: flex;
+  align-items: baseline;
+  gap: 0.8rem;
+}
+.sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
+  color: var(--label);
+}
+.hero,
+.grid {
+  display: grid;
+  gap: 0.5rem 1rem;
+}
+.hero {
+  grid-template-columns: 1fr 1fr;
+}
+.grid {
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+}
+.m {
+  min-width: 0;
+}
+.l {
+  display: block;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--label);
+}
+.v {
+  display: block;
+  font-size: 1.5rem;
+  white-space: nowrap;
+  color: var(--value);
+}
+.v.big {
+  font-size: 3.2rem;
+  line-height: 1.1;
+  color: var(--accent);
+}
+.v.hot {
+  color: var(--warn);
+}
+.bar {
+  height: 0.5rem;
+  margin-top: 0.3rem;
+  overflow: hidden;
+  background: var(--bar);
+  border-radius: 3px;
+}
+.bar i,
+.core i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--fill);
+}
+.bar i {
+  transform-origin: left;
+  transform: scaleX(0);
+}
+.lim {
+  min-height: 1.1em;
+  font-size: 0.85rem;
+  letter-spacing: 0.1em;
+  color: var(--warn);
+}
+.lim.idle {
+  color: var(--label);
+}
+#cores {
+  display: flex;
+  gap: 2px;
+  height: 2.8rem;
+  margin-top: 0.3rem;
+}
+.core {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--bar);
+}
+.core i {
+  transform-origin: bottom;
+  transform: scaleY(0);
+}
+#fps {
+  text-align: center;
+  justify-content: center;
+}
+.fpsv {
+  font-size: 6.5rem;
+  line-height: 1;
+  color: var(--accent);
+}
+
+/* Deck pages */
+.deck {
+  display: grid;
+  gap: 0.8rem;
+}
+.key {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 0.4rem;
+  border: 2px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--value);
+  font: inherit;
+}
+.key:active {
+  background: var(--bar);
+}
+.key.ok {
+  border-color: var(--accent);
+}
+.key.err {
+  border-color: var(--warn);
+}
+.key .ic {
+  font-size: 3.4rem;
+  line-height: 1;
+  color: var(--k, var(--accent));
+}
+.key .lb {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 1.2rem;
 }
