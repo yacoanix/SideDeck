@@ -236,6 +236,24 @@ async fn send_json(socket: &mut WebSocket, value: &serde_json::Value) -> bool {
     }
 }
 
+#[derive(Deserialize)]
+struct Press {
+    #[serde(rename = "type")]
+    kind: String,
+    id: String,
+}
+
+/// Validates a device message. A `press` yields an `ack` whose `ok` tells whether the id exists
+/// in the local config; nothing else is accepted from the device and nothing is executed yet.
+fn handle_press(config: &crate::config::Config, text: &str) -> Option<serde_json::Value> {
+    let press: Press = serde_json::from_str(text).ok()?;
+    if press.kind != "press" {
+        return None;
+    }
+    let ok = config.has_button(&press.id);
+    Some(serde_json::json!({ "type": "ack", "id": press.id, "ok": ok }))
+}
+
 async fn client(state: Arc<AppState>, mut socket: WebSocket, _permit: OwnedSemaphorePermit) {
     let Some(device_id) = authenticate(&state, &mut socket).await else {
         let _ = socket
@@ -249,7 +267,11 @@ async fn client(state: Arc<AppState>, mut socket: WebSocket, _permit: OwnedSemap
 
     if !send_json(
         &mut socket,
-        &serde_json::json!({ "type": "layout", "pages": [] }),
+        &serde_json::json!({
+            "type": "layout",
+            "theme": state.config.theme,
+            "pages": state.config.pages,
+        }),
     )
     .await
     {
@@ -278,8 +300,14 @@ async fn client(state: Arc<AppState>, mut socket: WebSocket, _permit: OwnedSemap
                     break;
                 }
                 incoming = socket.recv() => match incoming {
-                    // Only "press button <id>" will ever be accepted; nothing yet.
                     Some(Ok(Message::Close(_)) | Err(_)) | None => return,
+                    Some(Ok(Message::Text(text))) => {
+                        if let Some(ack) = handle_press(&state.config, text.as_str())
+                            && !send_json(&mut socket, &ack).await
+                        {
+                            return;
+                        }
+                    }
                     Some(Ok(_)) => {}
                 },
             }
@@ -306,6 +334,22 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
     use tokio::sync::watch;
+
+    #[test]
+    fn press_acks_only_known_button_ids() {
+        let config = Config::default();
+        let ack = handle_press(&config, r#"{"type":"press","id":"example-1"}"#).unwrap();
+        assert_eq!(ack["type"], "ack");
+        assert_eq!(ack["id"], "example-1");
+        assert_eq!(ack["ok"], true);
+        let ack = handle_press(&config, r#"{"type":"press","id":"rm -rf"}"#).unwrap();
+        assert_eq!(ack["ok"], false);
+        // Anything that is not a well-formed press is ignored.
+        assert!(handle_press(&config, r#"{"type":"press"}"#).is_none());
+        assert!(handle_press(&config, r#"{"type":"run","id":"example-1"}"#).is_none());
+        assert!(handle_press(&config, r#"{"type":"press","id":5}"#).is_none());
+        assert!(handle_press(&config, "garbage").is_none());
+    }
 
     #[test]
     fn host_must_be_loopback_with_the_configured_port() {
