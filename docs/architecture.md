@@ -7,7 +7,9 @@
 - **Editor UI** (`src/`, Svelte 5 + TypeScript): edit pages, buttons, sensor layout and settings.
 - **Panel** (`panel/`, plain HTML/CSS/JS): the screen shown on the tablet; served by the PC app.
   Must stay light (target: 2021 Cortex-A53 tablet, 3 GB RAM).
-- **Android app** (`android/`, Kotlin): thin fullscreen WebView launcher that loads the panel.
+- **Android app** (`android/`, Kotlin, no dependencies): thin fullscreen WebView locked to
+  `http://localhost:<port>/` (USB via `adb reverse`); see `android/README.md`. The panel calls
+  `window.SideDeck.setScreenOn(bool)` (when present) so the device may sleep while the panel is black.
 
 ## Connection
 

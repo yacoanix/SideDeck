@@ -301,6 +301,17 @@
     }, 4000);
   }
 
+  // The Android app exposes SideDeck.setScreenOn(bool); in a plain browser it does not exist.
+  function setScreenOn(on) {
+    if (window.SideDeck && typeof window.SideDeck.setScreenOn === "function") {
+      try {
+        window.SideDeck.setScreenOn(on);
+      } catch (err) {
+        /* ignore */
+      }
+    }
+  }
+
   function setMode(next) {
     want = next;
     mode = next === "live" && asleep ? "off" : next;
@@ -308,6 +319,7 @@
     pairForm.hidden = next !== "pair";
     app.hidden = next !== "live";
     off.hidden = next !== "off";
+    setScreenOn(next !== "off"); // let the device sleep while black (PC locked or disconnected)
     if (next === "live") requestWakeLock();
     else releaseWakeLock();
   }
