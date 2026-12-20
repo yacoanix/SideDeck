@@ -94,6 +94,7 @@ object WifiPairing {
             connection.hostnameVerifier = javax.net.ssl.HostnameVerifier { _, _ -> true }
             connection.connectTimeout = TIMEOUT_MS
             connection.readTimeout = TIMEOUT_MS
+            connection.instanceFollowRedirects = false
             connection.requestMethod = "POST"
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json")

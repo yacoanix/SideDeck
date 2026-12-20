@@ -136,7 +136,8 @@
                 android:layout_height="wrap_content"
                 android:autofillHints="@null"
                 android:importantForAutofill="no"
-                android:inputType="textCapCharacters|textNoSuggestions"
+                android:imeOptions="flagNoPersonalizedLearning"
+                android:inputType="textCapCharacters|textVisiblePassword|textNoSuggestions"
                 android:maxLength="20" />
 
             <TextView

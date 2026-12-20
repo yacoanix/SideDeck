@@ -42,7 +42,7 @@
     <string name="usb_forget">Olvidar emparejamiento USB</string>
     <string name="usb_forgotten">Emparejamiento USB eliminado</string>
     <string name="usb_title">Emparejar por USB</string>
-    <string name="usb_intro">Conecta el cable y deja SideDeck abierto en el PC con la depuración USB activada. Compara la huella de abajo con la del editor de SideDeck (pestaña Dispositivos) y escribe el código de emparejamiento con sus 4 letras (p. ej. 123456-K7QF) como lo muestra el editor.</string>
+    <string name="usb_intro">Conecta el cable y deja SideDeck abierto en el PC con la depuración USB activada. Compara la huella de abajo con la del editor de SideDeck (pestaña Dispositivos) y escribe el código de emparejamiento con sus 4 caracteres (p. ej. 123456-K7QF) como lo muestra el editor.</string>
     <string name="usb_unreachable">No se pudo contactar con el PC por el cable. Revisa el cable, la depuración USB y que SideDeck esté abierto; luego pulsa Emparejar para reintentar.</string>
     <string name="usb_paired">Emparejada. Esta tablet confía ahora en este PC por USB.</string>
     <string name="pair_store_failed">Esta tablet no pudo guardar el emparejamiento de forma segura, así que no se guardó nada.</string>
@@ -72,13 +72,13 @@
     <string name="wifi_target">PC en %1$s:%2$d</string>
     <string name="wifi_verify">Compara esta huella con la del editor de SideDeck (Ajustes, Modo Wi-Fi):</string>
     <string name="wifi_verify_warning">Si no coinciden, no continúes.</string>
-    <string name="wifi_code_label">Código y letras de emparejamiento (p. ej. 123456-K7QF)</string>
+    <string name="wifi_code_label">Código y etiqueta de emparejamiento (p. ej. 123456-K7QF)</string>
     <string name="wifi_name_label">Nombre del dispositivo</string>
     <string name="wifi_pair">Emparejar</string>
     <string name="wifi_pairing">Emparejando…</string>
     <string name="wifi_paired">Emparejado. Esta tablet ahora usa Wi-Fi.</string>
     <string name="wifi_wrong_code">Código incorrecto o caducado.</string>
-    <string name="wifi_code_invalid">Introduce el código de 6 cifras y las 4 letras que muestra el PC, p. ej. 123456-K7QF.</string>
+    <string name="wifi_code_invalid">Introduce el código de 6 cifras y los 4 caracteres que muestra el PC, p. ej. 123456-K7QF.</string>
     <string name="pair_tag_mismatch">Este no es tu PC, o el código es incorrecto. No se ha enviado nada.</string>
     <string name="wifi_locked">Demasiados intentos. Inténtalo de nuevo en %1$d s.</string>
     <string name="wifi_proof_failed">El PC no pudo demostrar que posee este certificado. Se canceló el emparejamiento; no confíes en esta red.</string>
