@@ -21,10 +21,42 @@ pub struct Config {
     pub adb_auto_reverse: bool,
     /// Open the panel on the device automatically after `adb reverse`.
     pub adb_auto_open: bool,
+    /// Which optional sensor sources are read (the native ones are always on).
+    pub sensors: SensorsConfig,
     /// Color theme of the tablet panel.
     pub theme: Theme,
     /// Deck pages shown on the panel after the sensor screen.
     pub pages: Vec<Page>,
+}
+
+/// Default port of the LibreHardwareMonitor remote web server.
+pub const DEFAULT_LHM_PORT: u16 = 8085;
+
+/// Optional third-party sensor sources. SideDeck's own readers (NVML, Windows counters) are
+/// always on and need no setting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SensorsConfig {
+    /// Read CPU temperature/power (and fill gaps) from LibreHardwareMonitor when its remote
+    /// web server is enabled. Only `127.0.0.1` is ever contacted.
+    pub lhm_enabled: bool,
+    /// Port of the LibreHardwareMonitor web server.
+    pub lhm_port: u16,
+    /// Fill remaining gaps from the MSI Afterburner shared memory.
+    pub afterburner_enabled: bool,
+    /// Read the FPS from the RivaTuner shared memory.
+    pub rtss_enabled: bool,
+}
+
+impl Default for SensorsConfig {
+    fn default() -> Self {
+        Self {
+            lhm_enabled: true,
+            lhm_port: DEFAULT_LHM_PORT,
+            afterburner_enabled: true,
+            rtss_enabled: true,
+        }
+    }
 }
 
 /// Color theme of the panel (CSS variables on the device).
@@ -89,6 +121,7 @@ impl Default for Config {
             lan_enabled: false,
             adb_auto_reverse: true,
             adb_auto_open: false,
+            sensors: SensorsConfig::default(),
             theme: Theme::default(),
             pages: vec![example_page()],
         }
@@ -260,6 +293,9 @@ impl Config {
     fn sanitized(mut self) -> Self {
         if self.port < 1024 {
             self.port = DEFAULT_PORT;
+        }
+        if self.sensors.lhm_port == 0 {
+            self.sensors.lhm_port = DEFAULT_LHM_PORT;
         }
         Sanitizer::default().pages(&mut self.pages, 0);
         let mut ids = HashSet::new();
@@ -459,6 +495,22 @@ mod tests {
         let config = load_or_create(&dir).unwrap();
         let _ = std::fs::remove_dir_all(dir);
         config
+    }
+
+    #[test]
+    fn sensors_default_and_partial_settings() {
+        let defaults = load_json("config-sensors-default", "{}");
+        assert_eq!(defaults.sensors, SensorsConfig::default());
+        assert!(defaults.sensors.lhm_enabled && defaults.sensors.lhm_port == 8085);
+
+        let custom = load_json(
+            "config-sensors-custom",
+            r#"{"sensors":{"lhmEnabled":false,"lhmPort":0,"rtssEnabled":false}}"#,
+        );
+        assert!(!custom.sensors.lhm_enabled && !custom.sensors.rtss_enabled);
+        assert!(custom.sensors.afterburner_enabled);
+        // A zero port cannot work and falls back to the LibreHardwareMonitor default.
+        assert_eq!(custom.sensors.lhm_port, DEFAULT_LHM_PORT);
     }
 
     fn ids(config: &Config) -> Vec<String> {
