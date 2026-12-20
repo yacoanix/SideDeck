@@ -6,42 +6,108 @@
   </picture>
 </p>
 
-Turn an old Android phone or tablet into a companion for your Windows PC: a **sensor screen**
-(GPU, CPU, RAM, FPS) and **Stream-Deck-style pages of programmable buttons**.
+<p align="center">
+  <a href="LICENSE"><img alt="License: GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-blue" /></a>
+  <a href="https://github.com/yacoanix/SideDeck/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/yacoanix/SideDeck?include_prereleases&amp;label=release" /></a>
+  <a href="https://github.com/yacoanix/SideDeck/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/yacoanix/SideDeck/ci.yml?branch=develop&amp;label=CI" /></a>
+  <img alt="Platform: Windows 10/11 and Android" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Android-lightgrey" />
+</p>
 
-> **Status: early development (pre-alpha).** Nothing is usable yet. Expect breaking changes.
+<p align="center">English | <a href="README.es.md">Español</a></p>
 
-## Planned features
+Turn an old Android phone or tablet into a companion for your Windows PC: a **live sensor screen**
+and **Stream-Deck-style pages of programmable buttons**.
 
-- Sensor screen with GPU / CPU / RAM / FPS, read by SideDeck itself (NVML, Windows counters) and
-  optionally completed from LibreHardwareMonitor, MSI Afterburner and RivaTuner (no kernel drivers,
-  no admin rights).
-- Pages of buttons: launch programs, send keyboard shortcuts and media keys, and more.
-- Connect over USB (`adb reverse`) or Wi-Fi (pairing code, TLS with pinning).
-- Tray app plus an editor window on the PC; a thin Android app that just shows the panel.
-- Burn-in protection for OLED/AMOLED and static layouts: pixel shift, screen off when the PC is
-  off, locked or disconnected, optional screensaver.
-- Lightweight panel that runs on old hardware.
+## Status
+
+Pre-release (`0.1.0-beta.x`). Usable for testing, but expect breaking changes and rough edges.
+There is no installer yet: you build it from source (see [Build from source](#build-from-source)).
+
+### What works today
+
+- **Sensor screen** with GPU, CPU and RAM, read natively by SideDeck with no external program:
+  NVIDIA GPU through NVML (the library shipped with the display driver), per-thread CPU load and
+  clock, and RAM.
+- **Button pages** on the tablet, edited in the PC app: launch programs, send keyboard shortcuts,
+  media keys, microphone mute, folders and page links.
+- **Tray app plus editor window** on the PC (pages, buttons, devices, pairing, settings; English
+  and Spanish).
+- **USB mode** through `adb reverse`, with TLS, certificate pinning and a token that only the
+  native Android app can read.
+- **Wi-Fi mode** with TLS, certificate pinning, a pairing code and automatic discovery. It only
+  runs on networks Windows classifies as Private.
+- **Burn-in protection:** pixel shift is always on, the panel goes black (and the backlight dims)
+  while the PC is disconnected or locked, and the app asks whether the screen is OLED/AMOLED so
+  the warning is shown only for those.
+- A lightweight panel (plain HTML/CSS/JS) meant for old hardware.
+
+### Not available yet
+
+- **AMD and Intel GPU readings, CPU temperature and power, and FPS.** These are not read natively
+  today. Support for MSI Afterburner, RivaTuner and LibreHardwareMonitor is being retired.
+  Planned replacement: CPU temperature and power through the optional, signed
+  [PawnIO](https://pawnio.eu) driver (installed as a prerequisite, with detection and an install
+  button), and FPS through Windows ETW events.
+- Planned: car-style analog gauges, an editable panel (a grid mixing buttons and indicators),
+  images on buttons, and an installer with auto-update.
+
+## Connecting the tablet
+
+### USB (recommended)
+
+1. On the tablet, enable Developer options and turn on **USB debugging**.
+2. Connect the cable and accept the authorization prompt for your PC.
+3. In the editor, pair the device with the code shown there.
+
+Security note: authorizing USB debugging gives that PC broad access to the device. Only authorize
+your own PC. Android also revokes these authorizations after about 7 days unless you turn on
+**Disable adb authorization timeout** in Developer options (the name varies by vendor).
+
+### Wi-Fi
+
+No Developer options needed. The PC's network must be set to **Private** in Windows. Open the
+editor, generate a pairing code, and type it on the tablet. The tablet checks the certificate
+fingerprint of the PC before trusting it; compare it with the one shown in the editor.
 
 ## Security model (brief)
 
-The device can only ask "press button `<id>`". Everything that runs is defined in the PC's local
-config. The server listens on localhost by default, a token is always required (even over USB),
-Wi-Fi uses TLS with certificate pinning, `Origin`/`Host` are checked, and nothing needs drivers or
-administrator rights. Details in [SECURITY.md](SECURITY.md) and [docs/architecture.md](docs/architecture.md).
+- The device can only ask "press button `<id>`". Everything that runs is defined in the PC's local
+  config; the device never sends commands, paths or arguments.
+- A token is always required, even over USB. Only its hash is stored on the PC.
+- USB and Wi-Fi both use TLS with certificate pinning; `Origin` and `Host` are checked on every
+  request and WebSocket upgrade.
+- Wi-Fi is limited to Private networks and private addresses; pairing codes expire and are
+  rate-limited.
+- No kernel drivers, no administrator rights, no shell plugin, minimal Tauri capabilities.
 
-## Repository layout
+Details in [SECURITY.md](SECURITY.md) and [docs/architecture.md](docs/architecture.md).
 
-`src/` editor UI, `src-tauri/` Rust app, `panel/` tablet panel, `android/` Android app, `docs/`, `assets/`.
+## Requirements
 
-## Development
+- Windows 10 or 11.
+- An Android device (Android Debug Bridge is used for USB mode).
+
+## Build from source
+
+You need [Node.js](https://nodejs.org), [pnpm](https://pnpm.io), [Rust](https://rustup.rs) and the
+[Tauri 2 prerequisites](https://tauri.app/start/prerequisites/) for Windows.
 
 ```bash
 pnpm install
-pnpm tauri dev
+pnpm tauri dev      # run the PC app
+pnpm tauri build    # production build
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Contributions require signing the [CLA](CLA.md).
+The Android app is a Gradle project in `android/`. Gradle needs `ANDROID_HOME` pointing to your
+Android SDK; see [docs/device-testing.md](docs/device-testing.md) and
+[android/README.md](android/README.md).
+
+Repository layout: `src/` editor UI, `src-tauri/` Rust app, `panel/` tablet panel, `android/`
+Android app, `docs/`, `assets/`.
+
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md). Contributions require signing the [CLA](CLA.md).
 
 ## License
 
