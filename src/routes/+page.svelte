@@ -1,96 +1,131 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { errorMessage, getStatus, newPairingCode, type Status } from "$lib/api/status";
+  import {
+    type Config,
+    getConfig,
+    keyNames as fetchKeyNames,
+    onPairingRequested,
+    saveConfig,
+    takePairingRequest,
+  } from "$lib/api/config";
+  import { errorMessage } from "$lib/api/status";
+  import DevicesPanel from "$lib/components/DevicesPanel.svelte";
+  import PagesEditor from "$lib/components/PagesEditor.svelte";
+  import PairingPanel from "$lib/components/PairingPanel.svelte";
+  import SettingsPanel from "$lib/components/SettingsPanel.svelte";
+  import StatusPanel from "$lib/components/StatusPanel.svelte";
+  import { collectPages } from "$lib/editor/model";
   import { t } from "$lib/i18n";
 
-  let status = $state<Status | null>(null);
-  let error = $state<string | null>(null);
-  let code = $state<string | null>(null);
-  let secondsLeft = $state(0);
+  type Tab = "layout" | "devices" | "settings";
 
-  async function refresh() {
+  let tab = $state<Tab>("layout");
+  let config = $state<Config | null>(null);
+  let saved = $state("");
+  let keyNames = $state<string[]>([]);
+  let problems = $state<string[]>([]);
+  let notice = $state("");
+  let saving = $state(false);
+  let pairingRequest = $state(0);
+
+  const snapshot = () => JSON.stringify($state.snapshot(config));
+  const dirty = $derived(config !== null && snapshot() !== saved);
+  const linkTargets = $derived(config ? collectPages(config.pages) : []);
+
+  async function load() {
     try {
-      status = await getStatus();
-      error = null;
+      config = await getConfig();
+      saved = snapshot();
+      problems = [];
     } catch (e) {
-      error = errorMessage(e);
+      problems = [errorMessage(e)];
     }
   }
 
-  async function generate() {
+  /** The PC reports every invalid button in one `; `-separated message. */
+  function splitProblems(message: string): string[] {
+    const body = message.replace(/^configuration error: invalid configuration: /, "");
+    return body.split("; ").filter((p) => p.length > 0);
+  }
+
+  async function save() {
+    if (!config || saving) return;
+    saving = true;
+    notice = "";
     try {
-      const issued = await newPairingCode();
-      code = issued.code;
-      secondsLeft = issued.expiresInSecs;
+      config = await saveConfig($state.snapshot(config));
+      saved = snapshot();
+      problems = [];
+      notice = t("editor.saved");
     } catch (e) {
-      error = errorMessage(e);
+      problems = splitProblems(errorMessage(e));
+    } finally {
+      saving = false;
     }
+  }
+
+  function showPairing() {
+    tab = "devices";
+    pairingRequest += 1;
   }
 
   onMount(() => {
-    void refresh();
-    const timer = setInterval(() => {
-      void refresh();
-      if (secondsLeft > 0) secondsLeft -= 1;
-    }, 1000);
-    return () => clearInterval(timer);
+    void load();
+    void fetchKeyNames()
+      .then((names) => (keyNames = names))
+      .catch(() => undefined);
+    void takePairingRequest()
+      .then((requested) => requested && showPairing())
+      .catch(() => undefined);
+    let off: (() => void) | undefined;
+    void onPairingRequested(showPairing).then((fn) => (off = fn));
+    return () => off?.();
   });
-
-  const available = (ok: boolean) => (ok ? t("status.available") : t("status.unavailable"));
 </script>
 
 <main>
-  <h1>{t("app.title")}</h1>
+  <header>
+    <h1>{t("app.title")}</h1>
+    <nav>
+      {#each ["layout", "devices", "settings"] as const as name (name)}
+        <button type="button" class:active={tab === name} onclick={() => (tab = name)}>
+          {t(`tab.${name}`)}
+        </button>
+      {/each}
+    </nav>
+    <div class="save">
+      {#if dirty}<span class="muted">{t("editor.unsaved")}</span>{:else if notice}<span class="ok">
+          {notice}
+        </span>{/if}
+      <button type="button" onclick={load} disabled={!dirty || saving}>{t("editor.revert")}</button>
+      <button type="button" class="primary" onclick={save} disabled={!dirty || saving}>
+        {t("editor.save")}
+      </button>
+    </div>
+  </header>
 
-  {#if error}
-    <p class="error">{t("error.generic", { message: error })}</p>
-  {/if}
-
-  {#if status}
-    <section>
-      <h2>{t("status.title")}</h2>
+  {#if problems.length > 0}
+    <div class="problems" role="alert">
+      <strong>{t("editor.invalid")}</strong>
       <ul>
-        <li>
-          {t("status.server")}:
-          {status.serverRunning ? t("status.running", { port: status.port }) : t("status.stopped")}
-          {#if status.serverError}<span class="error">({status.serverError})</span>{/if}
-        </li>
-        <li>
-          {t("status.adb")}: {status.adbAvailable ? t("status.adbReady") : t("status.adbMissing")}
-        </li>
-        {#each status.adbDevices as device (device.serial)}
-          <li class="indent">
-            {t("status.adbDevice", {
-              serial: device.serial,
-              state: device.state,
-              reversed: device.reversed ? t("status.reversed") : "",
-            })}
-          </li>
-        {:else}
-          {#if status.adbAvailable}<li class="indent muted">{t("status.noDevices")}</li>{/if}
-        {/each}
-        <li>
-          {t("status.sources")}: {t("status.afterburner")}
-          {available(status.sources.afterburner)},
-          {t("status.rtss")}
-          {available(status.sources.rtss)}
-        </li>
-        <li>{t("pairing.title")}: {t("status.paired", { count: status.pairedDevices })}</li>
+        {#each problems as problem (problem)}<li>{problem}</li>{/each}
       </ul>
-    </section>
+    </div>
   {/if}
 
-  <section>
-    <h2>{t("pairing.title")}</h2>
-    <p class="muted">{t("pairing.hint")}</p>
-    <button onclick={generate}>{t("pairing.generate")}</button>
-    {#if code}
-      <p class="code">{secondsLeft > 0 ? code : "------"}</p>
-      <p class="muted">
-        {secondsLeft > 0 ? t("pairing.expires", { seconds: secondsLeft }) : t("pairing.expired")}
-      </p>
+  {#if config}
+    {#if tab === "layout"}
+      <PagesEditor bind:pages={config.pages} depth={0} {linkTargets} {keyNames} />
+    {:else if tab === "devices"}
+      <PairingPanel request={pairingRequest} />
+      <DevicesPanel />
+      <StatusPanel />
+    {:else}
+      <SettingsPanel bind:config />
     {/if}
-  </section>
+  {:else if problems.length === 0}
+    <p class="muted">{t("editor.loading")}</p>
+  {/if}
 </main>
 
 <style>
@@ -101,44 +136,45 @@
     font-family: var(--font-sans);
   }
   main {
-    padding: 2rem;
-    max-width: 48rem;
+    padding: 1rem 1.5rem 2rem;
+    max-width: 62rem;
+    margin: 0 auto;
   }
-  h1,
-  h2 {
+  header {
+    display: flex;
+    align-items: center;
+    gap: 1.5rem;
+    margin-bottom: 1rem;
+    border-bottom: 1px solid var(--color-border);
+    padding-bottom: 0.8rem;
+  }
+  h1 {
+    margin: 0;
+    font-size: 1.4rem;
+  }
+  nav {
+    display: flex;
+    gap: 0.4rem;
+    flex: 1;
+  }
+  .save {
+    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .ok {
     color: var(--color-accent);
   }
-  section {
-    margin-bottom: 2rem;
-  }
-  ul {
-    list-style: none;
-    padding: 0;
-  }
-  li {
-    padding: 0.2rem 0;
-  }
-  .indent {
-    padding-left: 1.5rem;
-  }
-  .muted {
-    color: var(--color-muted);
-  }
-  .error {
+  .problems {
+    border: 1px solid var(--color-danger);
+    border-radius: 8px;
+    padding: 0.6rem 1rem;
+    margin-bottom: 1rem;
     color: var(--color-danger);
   }
-  button {
-    background: var(--color-surface);
-    color: var(--color-accent);
-    border: 1px solid var(--color-accent);
-    border-radius: 6px;
-    padding: 0.5rem 1rem;
-    cursor: pointer;
-  }
-  .code {
-    font-family: var(--font-mono);
-    font-size: 2.5rem;
-    letter-spacing: 0.3em;
-    color: var(--color-accent);
+  .problems ul {
+    margin: 0.3rem 0 0;
+    padding-left: 1.2rem;
   }
 </style>
