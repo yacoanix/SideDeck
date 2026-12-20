@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Loopback (adb reverse) in USB mode; TLS to the paired PC and UDP discovery on the local network in Wi-Fi mode. -->
+    <!-- TLS to the PC: on loopback (adb reverse) in USB mode, on its address in Wi-Fi mode (plus UDP discovery on the local network). -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Reads the broadcast address of the current network for discovery; grants no other access. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

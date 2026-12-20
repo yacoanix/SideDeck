@@ -30,6 +30,16 @@ object Fingerprint {
     fun display(hex: String, groups: Int = 16): String =
         hex.uppercase().chunked(4).take(groups).joinToString(" ")
 
+    /**
+     * True when [der] (the certificate the server presented) hashes to the pinned fingerprint. A missing
+     * certificate or a malformed pin never matches.
+     */
+    fun matchesPin(der: ByteArray?, pinnedHex: String?): Boolean {
+        val pinned = fromHex(pinnedHex) ?: return false
+        if (der == null) return false
+        return same(sha256(der), pinned)
+    }
+
     /** Constant-time comparison. */
     fun same(a: ByteArray, b: ByteArray): Boolean = MessageDigest.isEqual(a, b)
 }

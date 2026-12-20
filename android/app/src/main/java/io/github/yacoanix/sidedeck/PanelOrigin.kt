@@ -11,12 +11,15 @@ object PanelOrigin {
 
     fun isValidPort(port: Int): Boolean = port in MIN_PORT..MAX_PORT
 
-    /** The URL the panel is loaded from in USB mode. Always loopback: the PC side runs `adb reverse`. */
-    fun url(port: Int): String = "http://localhost:$port/"
+    /** The URL the panel is loaded from in USB mode: TLS on loopback, the PC side runs `adb reverse`. */
+    fun url(port: Int): String = "https://localhost:$port/"
 
-    /** True only for http loopback on [port]; anything else is blocked. */
+    /** True for the loopback host names the PC accepts. */
+    fun isLoopback(host: String?): Boolean = host != null && host.lowercase() in hosts
+
+    /** True only for https on loopback and [port]; anything else (plain http included) is blocked. */
     fun isAllowed(scheme: String?, host: String?, urlPort: Int, port: Int): Boolean =
-        scheme == "http" && host != null && host.lowercase() in hosts && urlPort == port
+        scheme == "https" && isLoopback(host) && urlPort == port
 
     /** The URL of the panel in Wi-Fi mode: TLS to the paired PC. */
     fun wifiUrl(host: String, port: Int): String = "https://$host:$port/"

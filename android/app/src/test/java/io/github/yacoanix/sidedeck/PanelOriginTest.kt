@@ -8,17 +8,18 @@ import org.junit.Test
 
 class PanelOriginTest {
     @Test
-    fun allowsOnlyLoopbackOnTheConfiguredPort() {
-        assertTrue(PanelOrigin.isAllowed("http", "localhost", 47130, 47130))
-        assertTrue(PanelOrigin.isAllowed("http", "127.0.0.1", 47130, 47130))
-        assertTrue(PanelOrigin.isAllowed("http", "LOCALHOST", 47130, 47130))
-        assertFalse(PanelOrigin.isAllowed("http", "localhost", 8080, 47130))
-        assertFalse(PanelOrigin.isAllowed("http", "localhost", -1, 47130))
-        assertFalse(PanelOrigin.isAllowed("https", "localhost", 47130, 47130))
-        assertFalse(PanelOrigin.isAllowed("http", "example.com", 47130, 47130))
-        assertFalse(PanelOrigin.isAllowed("http", "localhost.evil.com", 47130, 47130))
+    fun allowsOnlyHttpsLoopbackOnTheConfiguredPort() {
+        assertTrue(PanelOrigin.isAllowed("https", "localhost", 47130, 47130))
+        assertTrue(PanelOrigin.isAllowed("https", "127.0.0.1", 47130, 47130))
+        assertTrue(PanelOrigin.isAllowed("https", "LOCALHOST", 47130, 47130))
+        assertFalse(PanelOrigin.isAllowed("https", "localhost", 8080, 47130))
+        assertFalse(PanelOrigin.isAllowed("https", "localhost", -1, 47130))
+        // Plain http is never loaded: it cannot be pinned.
+        assertFalse(PanelOrigin.isAllowed("http", "localhost", 47130, 47130))
+        assertFalse(PanelOrigin.isAllowed("https", "example.com", 47130, 47130))
+        assertFalse(PanelOrigin.isAllowed("https", "localhost.evil.com", 47130, 47130))
         assertFalse(PanelOrigin.isAllowed("file", "localhost", 47130, 47130))
-        assertFalse(PanelOrigin.isAllowed("http", null, 47130, 47130))
+        assertFalse(PanelOrigin.isAllowed("https", null, 47130, 47130))
         assertFalse(PanelOrigin.isAllowed(null, "localhost", 47130, 47130))
     }
 
@@ -34,7 +35,7 @@ class PanelOriginTest {
 
     @Test
     fun buildsTheLoopbackUrl() {
-        assertEquals("http://localhost:47130/", PanelOrigin.url(47130))
+        assertEquals("https://localhost:47130/", PanelOrigin.url(47130))
     }
 }
 

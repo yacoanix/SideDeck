@@ -11,18 +11,26 @@
         android:padding="24dp">
 
         <TextView
+            android:id="@+id/title"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="@string/wifi_title"
             android:textSize="24sp" />
 
         <TextView
+            android:id="@+id/intro"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:text="@string/wifi_intro"
             android:textColor="#9AA0A6"
             android:textSize="13sp" />
+
+        <LinearLayout
+            android:id="@+id/discover_section"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
 
         <Button
             android:id="@+id/search"
@@ -72,6 +80,8 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/wifi_manual_use" />
+        </LinearLayout>
+
         </LinearLayout>
 
         <LinearLayout

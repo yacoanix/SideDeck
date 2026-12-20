@@ -15,7 +15,7 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 
-/** In-app settings: panel port, USB or Wi-Fi mode, screen type (burn-in warning), launcher mode. */
+/** In-app settings: panel port, USB or Wi-Fi mode and their pairings, screen type (burn-in warning), launcher mode. */
 class SettingsActivity : Activity() {
     private lateinit var prefs: Prefs
 
@@ -92,6 +92,14 @@ class SettingsActivity : Activity() {
         val fallback = findViewById<Switch>(R.id.fallback_switch)
         fallback.isChecked = prefs.autoFallback
         fallback.setOnCheckedChangeListener { _, checked -> prefs.autoFallback = checked }
+        findViewById<Button>(R.id.usb_setup).setOnClickListener {
+            startActivity(Intent(this, WifiSetupActivity::class.java).putExtra(WifiSetupActivity.EXTRA_USB, true))
+        }
+        findViewById<Button>(R.id.usb_forget).setOnClickListener {
+            prefs.usb = null
+            Toast.makeText(this, R.string.usb_forgotten, Toast.LENGTH_SHORT).show()
+            showWifiStatus()
+        }
         findViewById<Button>(R.id.wifi_setup).setOnClickListener {
             startActivity(Intent(this, WifiSetupActivity::class.java))
         }
@@ -103,6 +111,13 @@ class SettingsActivity : Activity() {
     }
 
     private fun showWifiStatus() {
+        val usb = prefs.usb
+        findViewById<TextView>(R.id.usb_status).text = if (usb == null) {
+            getString(R.string.usb_status_none)
+        } else {
+            getString(R.string.usb_status_paired, Fingerprint.display(usb.fingerprint, 4) + "…")
+        }
+        findViewById<Button>(R.id.usb_forget).isEnabled = usb != null
         val paired = prefs.wifi
         findViewById<TextView>(R.id.wifi_status).text = if (paired == null) {
             getString(R.string.wifi_status_none)

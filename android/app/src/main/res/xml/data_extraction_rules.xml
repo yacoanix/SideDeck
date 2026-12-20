@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The pairing token lives in the WebView storage: never back it up or transfer it. -->
+<!-- The pairing tokens (sealed with a Keystore key) live in the app preferences: never back them up or transfer them. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" />

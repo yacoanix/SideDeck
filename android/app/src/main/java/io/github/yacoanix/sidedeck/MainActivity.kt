@@ -23,14 +23,17 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import java.io.ByteArrayInputStream
 
 /**
- * Fullscreen immersive WebView showing the panel served by the PC app: on loopback in USB mode
- * (`adb reverse tcp:PORT tcp:PORT`) or over TLS in Wi-Fi mode, where the PC's certificate is pinned by its
- * SHA-256 fingerprint. The WebView is locked to the single origin of the current mode.
+ * Fullscreen immersive WebView showing the panel served by the PC app, always over TLS: on loopback in USB mode
+ * (`adb reverse tcp:PORT tcp:PORT`) or on the PC's address in Wi-Fi mode. In both modes the PC's certificate is
+ * pinned by its SHA-256 fingerprint (learned at pairing) and the WebView is locked to that single origin. Without a
+ * pinned fingerprint nothing is loaded: another app could be listening on the loopback port. The device token
+ * lives in native storage and is handed to the page only through the bridge, only on the pinned origin.
  */
 class MainActivity : Activity() {
     private lateinit var web: WebView
@@ -40,11 +43,13 @@ class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var prefs: Prefs
 
-    /** What the WebView was last told to load: `usb:<port>`, `wifi:<host>:<port>` or `setup`. */
+    private lateinit var pairButton: View
+
+    /** What the WebView was last told to load: `usb:...`, `wifi:...` or `setup`. */
     private var loadedKey = ""
 
-    /** The PC the current page belongs to in Wi-Fi mode; null while the loopback panel is shown. */
-    private var currentWifi: PairedPc? = null
+    /** The pinned PC the current page belongs to; null while nothing is paired (setup screen). */
+    private var target: PanelTarget? = null
 
     /** USB mode only: the last attempt used the Wi-Fi pairing as a fallback. */
     private var fallbackWifi = false
@@ -57,8 +62,8 @@ class MainActivity : Activity() {
     private var retryPending = false
     private val retry = Runnable {
         retryPending = false
-        // USB mode with a Wi-Fi pairing: alternate between the cable and Wi-Fi on every failed attempt.
-        if (prefs.mode == Prefs.MODE_USB && prefs.autoFallback && prefs.wifi != null) {
+        // USB mode paired both ways: alternate between the cable and Wi-Fi on every failed attempt.
+        if (prefs.mode == Prefs.MODE_USB && prefs.autoFallback && prefs.wifi != null && prefs.usb != null) {
             fallbackWifi = !fallbackWifi
         }
         loadPanel()
@@ -86,7 +91,14 @@ class MainActivity : Activity() {
         waiting = findViewById(R.id.waiting)
         waitingTitle = findViewById(R.id.waiting_title)
         waitingHint = findViewById(R.id.waiting_hint)
+        pairButton = findViewById(R.id.waiting_pair)
         findViewById<View>(R.id.open_settings).setOnClickListener { openSettings.run() }
+        pairButton.setOnClickListener {
+            startActivity(
+                Intent(this, WifiSetupActivity::class.java)
+                    .putExtra(WifiSetupActivity.EXTRA_USB, prefs.mode == Prefs.MODE_USB),
+            )
+        }
         if (Build.VERSION.SDK_INT >= 28) {
             window.attributes.layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -95,7 +107,7 @@ class MainActivity : Activity() {
         WebView.setWebContentsDebuggingEnabled(applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
         web.settings.apply {
             javaScriptEnabled = true // the panel is a JS app
-            domStorageEnabled = true // localStorage holds the pairing token
+            domStorageEnabled = false // nothing is persisted by the page; the token is native only
             allowFileAccess = false
             allowContentAccess = false
             @Suppress("DEPRECATION")
@@ -116,6 +128,13 @@ class MainActivity : Activity() {
         // Minimal bridge, honoured only while the page is the panel origin (checked on every call).
         web.addJavascriptInterface(Bridge(), "SideDeck")
 
+        // Older versions kept the USB token in the WebView's localStorage, readable by whatever page the
+        // loopback port served. It is wiped (not migrated: reading it would mean loading an unpinned page) and
+        // the tablet has to be paired again.
+        if (!prefs.legacyWebDataCleared) {
+            WebStorage.getInstance().deleteAllData()
+            prefs.legacyWebDataCleared = true
+        }
         loadPanel()
         askOledOnFirstRun()
     }
@@ -190,42 +209,48 @@ class MainActivity : Activity() {
         }
     }
 
-    /** The Wi-Fi pairing the next load should use, or null for the loopback panel. */
-    private fun wifiTarget(): PairedPc? {
-        val wifi = prefs.wifi
-        return when {
-            prefs.mode == Prefs.MODE_WIFI -> wifi
-            prefs.autoFallback && fallbackWifi -> wifi
-            else -> null
-        }
+    /**
+     * The pinned PC the next load should use, or null when there is none. USB mode uses the USB pairing and, when
+     * allowed, alternates with the Wi-Fi pairing after a failed attempt (or uses it when there is no USB pairing).
+     */
+    private fun pickTarget(): PanelTarget? {
+        val wifi = prefs.wifi?.let { PanelTarget.wifi(it.host, it.port, it.fingerprint, it.token) }
+        if (prefs.mode == Prefs.MODE_WIFI) return wifi
+        val usb = prefs.usb?.let { PanelTarget.usb(prefs.port, it.fingerprint, it.token) }
+        return if (prefs.autoFallback && wifi != null && (usb == null || fallbackWifi)) wifi else usb
     }
 
     private fun desiredKey(): String {
-        if (prefs.mode == Prefs.MODE_WIFI && prefs.wifi == null) return KEY_SETUP
-        val wifi = wifiTarget()
-        return if (wifi != null) "wifi:${wifi.host}:${wifi.port}:${wifi.fingerprint}" else "usb:${prefs.port}"
+        val t = pickTarget() ?: return KEY_SETUP
+        return "${if (t.usb) "usb" else "wifi"}:${t.host}:${t.port}:${t.fingerprint}"
     }
 
     private fun loadPanel() {
         failed = false
         loadedKey = desiredKey()
-        currentWifi = wifiTarget()
+        target = pickTarget()
         pageUrl = null
-        if (loadedKey == KEY_SETUP) {
-            // Wi-Fi mode without a pairing: nothing to load, tell the user what to do.
+        val t = target
+        if (t == null) {
+            // Nothing is paired, so no certificate is pinned: load nothing and ask for a pairing natively.
             web.loadUrl("about:blank")
-            showWaiting(R.string.waiting_wifi_setup_title, R.string.waiting_wifi_setup_hint)
+            val usb = prefs.mode == Prefs.MODE_USB
+            showWaiting(
+                if (usb) R.string.waiting_usb_setup_title else R.string.waiting_wifi_setup_title,
+                if (usb) R.string.waiting_usb_setup_hint else R.string.waiting_wifi_setup_hint,
+            )
+            pairButton.visibility = View.VISIBLE
             return
         }
-        showWaiting(R.string.waiting_title, if (currentWifi != null) R.string.waiting_wifi_hint else R.string.waiting_hint)
-        val wifi = currentWifi
-        web.loadUrl(if (wifi != null) PanelOrigin.wifiUrl(wifi.host, wifi.port) else PanelOrigin.url(prefs.port))
+        showWaiting(R.string.waiting_title, if (t.usb) R.string.waiting_hint else R.string.waiting_wifi_hint)
+        web.loadUrl(t.url)
     }
 
     private fun showWaiting(title: Int = R.string.waiting_title, hint: Int = R.string.waiting_hint) {
         waitingTitle.setText(title)
         waitingHint.setText(hint)
         waiting.visibility = View.VISIBLE
+        pairButton.visibility = View.GONE
         web.visibility = View.INVISIBLE
     }
 
@@ -265,13 +290,8 @@ class MainActivity : Activity() {
     }
 
     private fun isPanelUrl(url: android.net.Uri?): Boolean {
-        if (url == null) return false
-        val wifi = currentWifi
-        return if (wifi != null) {
-            PanelOrigin.isAllowedWifi(url.scheme, url.host, url.port, wifi.host, wifi.port)
-        } else {
-            loadedKey != KEY_SETUP && PanelOrigin.isAllowed(url.scheme, url.host, url.port, prefs.port)
-        }
+        val t = target ?: return false
+        return url != null && t.allows(url.scheme, url.host, url.port)
     }
 
     private fun askOledOnFirstRun() {
@@ -312,16 +332,15 @@ class MainActivity : Activity() {
 
         /**
          * The PC's certificate is self-signed, so the WebView always reports an error. It is waved through
-         * only when the certificate is exactly the paired one and the host is the paired host; any other
-         * certificate (another PC, a man in the middle, a regenerated certificate) is refused.
+         * only when the request is for the paired origin and the certificate is exactly the pinned one; any other
+         * certificate (another app on the loopback port, another PC, a man in the middle, a regenerated
+         * certificate) is refused.
          */
         @SuppressLint("WebViewClientOnReceivedSslError") // proceeds only for the pinned certificate
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
-            val wifi = currentWifi
+            val t = target
             val der = certificateBytes(error.certificate)
-            val host = android.net.Uri.parse(error.url).host
-            val pinned = wifi != null && der != null && host.equals(wifi.host, ignoreCase = true) &&
-                Fingerprint.toHex(Fingerprint.sha256(der)) == wifi.fingerprint
+            val pinned = t != null && isPanelUrl(android.net.Uri.parse(error.url)) && t.pins(der)
             if (pinned) {
                 handler.proceed()
             } else {
@@ -352,30 +371,33 @@ class MainActivity : Activity() {
         }
     }
 
-    /** `window.SideDeck.setScreenOn(bool)`: the panel asks to keep the screen on only while it is shown. */
+    /** `window.SideDeck`: the token, the rejected-token notice and the keep-screen-on flag. */
     private inner class Bridge {
-        /**
-         * The Wi-Fi token, only for the pinned https origin (checked on every call) and empty over USB, so the
-         * panel does not have to be paired again in the browser and the token is never handed to another origin.
-         */
-        @JavascriptInterface
-        fun getToken(): String {
-            val wifi = currentWifi ?: return ""
-            val url = pageUrl?.let(android.net.Uri::parse) ?: return ""
-            if (!PanelOrigin.isAllowedWifi(url.scheme, url.host, url.port, wifi.host, wifi.port)) return ""
-            return prefs.wifi?.takeIf { it.fingerprint == wifi.fingerprint }?.token ?: ""
+        /** The target when the main frame is the pinned origin (checked on every call), else null. */
+        private fun pinnedTarget(): PanelTarget? {
+            val t = target ?: return null
+            val url = pageUrl?.let(android.net.Uri::parse) ?: return null
+            return t.takeIf { it.allows(url.scheme, url.host, url.port) }
         }
 
-        /** The PC refused the token (device revoked): forget it so the pairing screen can be run again. */
+        /**
+         * The device token, only while the page is the pinned https origin, in both modes; empty for anything else.
+         * The panel keeps it in memory only.
+         */
+        @JavascriptInterface
+        fun getToken(): String = pinnedTarget()?.token ?: ""
+
+        /** The PC refused the token (device revoked): forget it and ask for a new pairing natively. */
         @JavascriptInterface
         fun tokenRejected() {
-            val url = pageUrl?.let(android.net.Uri::parse) ?: return
-            val wifi = currentWifi ?: return
-            if (!PanelOrigin.isAllowedWifi(url.scheme, url.host, url.port, wifi.host, wifi.port)) return
-            val stored = prefs.wifi ?: return
-            if (stored.host == wifi.host && stored.fingerprint == wifi.fingerprint) {
-                prefs.wifi = null
+            val t = pinnedTarget() ?: return
+            if (t.usb) {
+                if (prefs.usb?.fingerprint == t.fingerprint) prefs.usb = null
+            } else {
+                val stored = prefs.wifi
+                if (stored != null && stored.host == t.host && stored.fingerprint == t.fingerprint) prefs.wifi = null
             }
+            runOnUiThread { loadPanel() }
         }
 
         @JavascriptInterface
