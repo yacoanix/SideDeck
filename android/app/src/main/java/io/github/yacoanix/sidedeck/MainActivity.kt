@@ -110,6 +110,10 @@ class MainActivity : Activity() {
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
 
+        // The WebView costs roughly a fixed amount of CPU per rendered frame on weak SoCs, whatever the page draws.
+        // Asking for a lower render rate makes the system throttle our vsync (also on 60 Hz-only displays).
+        window.attributes = window.attributes.apply { preferredRefreshRate = MAX_FRAME_RATE }
+
         WebView.setWebContentsDebuggingEnabled(applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
         web.settings.apply {
             javaScriptEnabled = true // the panel is a JS app
@@ -441,6 +445,7 @@ class MainActivity : Activity() {
 
     private companion object {
         const val KEY_SETUP = "setup"
+        const val MAX_FRAME_RATE = 30f
         const val RETRY_MIN_MS = 1_000L
         const val RETRY_MAX_MS = 15_000L
         const val LONG_PRESS_MS = 2_000L

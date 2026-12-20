@@ -29,3 +29,14 @@ Compare the printed fingerprint with the one the tablet shows before trusting it
 
 The repository has no `local.properties`, so Gradle needs the SDK location from the environment:
 set `ANDROID_HOME` to your Android SDK folder before running `./gradlew` in `android/`.
+
+## Render cost on the tablet (Galaxy Tab A7 Lite, WebView 159)
+
+Measured with a bare WebView showing one 60 px square moving with a CSS transform, and the same page in
+Chrome: both cost about 100% of one core at 55 fps (about 2% per frame per second), whatever the host app
+does. Rendering at half resolution, software or hardware layers, RGB_565 or dropping the window background
+changed nothing, so the cost is per frame, not per pixel. The only host-side lever is the frame rate: the
+activity asks for a 30 fps render rate (`WindowManager.LayoutParams.preferredRefreshRate`), which the system
+enforces even on a 60 Hz-only display. On the real panel with continuous 1 s transitions this took the CPU
+from about 165% to about 100%. A page that is not animating produces no frames, so the cap costs nothing
+when idle.
