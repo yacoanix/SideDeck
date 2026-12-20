@@ -65,6 +65,11 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// The TLS identity when it was already loaded (never touches the disk).
+    pub fn loaded_identity(&self) -> Option<TlsIdentity> {
+        self.identity.get().cloned()
+    }
+
     /// The TLS identity (certificate and fingerprint), created in the data folder when missing.
     /// Blocking file access: call it from a blocking context or at startup.
     pub fn tls_identity(&self) -> Result<TlsIdentity> {

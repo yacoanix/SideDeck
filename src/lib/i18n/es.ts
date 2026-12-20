@@ -148,7 +148,10 @@ export const es: Record<MessageKey, string> = {
   "status.unavailable": "no detectado",
   "status.paired": "Dispositivos emparejados: {count}",
   "pairing.title": "Emparejar un dispositivo",
-  "pairing.hint": "Abre el panel en el dispositivo e introduce este código.",
+  "pairing.hint":
+    "Abre la app SideDeck en el dispositivo (Ajustes, Emparejar por USB o Configurar Wi-Fi) e introduce allí este código. El emparejamiento se hace en la app, nunca en una página web.",
+  "pairing.fingerprint":
+    "Huella del certificado de este PC. El dispositivo la muestra antes de emparejar: continúa solo si coinciden.",
   "pairing.generate": "Nuevo código de emparejamiento",
   "pairing.expires": "Caduca en {seconds} s",
   "pairing.expired": "Código caducado",

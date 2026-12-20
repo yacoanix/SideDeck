@@ -177,6 +177,10 @@ async fn reconcile(
     running: &mut HashMap<Ipv4Addr, (Settings, Listener)>,
 ) {
     let config = state.config();
+    if identity.is_none() {
+        // The USB listener normally loaded it already; the editor shows its fingerprint either way.
+        *identity = state.loaded_identity();
+    }
     if !config.lan_enabled {
         running.clear();
         let fingerprint = identity
