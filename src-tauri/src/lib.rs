@@ -5,6 +5,8 @@ pub mod adb;
 pub mod assets;
 pub mod commands;
 pub mod config;
+#[cfg(debug_assertions)]
+mod devpair;
 pub mod editor;
 pub mod error;
 pub mod lan;
@@ -58,6 +60,8 @@ pub fn run() {
             tauri::async_runtime::spawn(server::run(state.clone()));
             tauri::async_runtime::spawn(lan::run(state.clone()));
             tauri::async_runtime::spawn(adb::run_monitor(state.clone()));
+            #[cfg(debug_assertions)]
+            devpair::run_from_env(&state);
             app.manage(state);
             tray::setup(app.handle())?;
             if !tray::started_minimized() {
