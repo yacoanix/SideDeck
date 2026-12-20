@@ -101,9 +101,9 @@ async fn start_server(adb: &Path) {
     }
 }
 
-fn panel_url(port: u16) -> String {
-    format!("http://localhost:{port}/")
-}
+/// The SideDeck app's launcher activity. Auto-open starts the app (which pins the PC's
+/// certificate itself) instead of a browser: a browser could not pin it and holds no token.
+const APP_ACTIVITY: &str = "io.github.yacoanix.sidedeck/.MainActivity";
 
 /// Polls `adb devices` every three seconds and keeps the shared status up to date.
 pub async fn run_monitor(state: Arc<AppState>) {
@@ -155,20 +155,9 @@ pub async fn run_monitor(state: Arc<AppState>) {
                         .await
                         .is_some();
                         if reversed && config.adb_auto_open {
-                            let url = panel_url(port);
                             let _ = run(
                                 &path,
-                                &[
-                                    "-s",
-                                    serial,
-                                    "shell",
-                                    "am",
-                                    "start",
-                                    "-a",
-                                    "android.intent.action.VIEW",
-                                    "-d",
-                                    &url,
-                                ],
+                                &["-s", serial, "shell", "am", "start", "-n", APP_ACTIVITY],
                                 COMMAND_TIMEOUT,
                             )
                             .await;

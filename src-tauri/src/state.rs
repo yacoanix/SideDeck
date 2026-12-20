@@ -2,13 +2,15 @@
 
 use crate::actions::Executor;
 use crate::config::{Config, SensorsConfig};
+use crate::error::Result;
 use crate::lan::LanStatus;
+use crate::lan::tls::{self, TlsIdentity};
 use crate::security::devices::DeviceStore;
 use crate::security::pairing::Pairing;
 use crate::sensors::Snapshot;
 use serde::Serialize;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::{Semaphore, watch};
 
@@ -58,9 +60,21 @@ pub struct AppState {
     pub executor: Arc<dyn Executor>,
     /// `true` while the Windows session is locked (the panel screen goes off).
     pub locked: watch::Receiver<bool>,
+    /// The self-signed TLS identity shared by the USB and the Wi-Fi listeners; loaded on first use.
+    identity: OnceLock<TlsIdentity>,
 }
 
 impl AppState {
+    /// The TLS identity (certificate and fingerprint), created in the data folder when missing.
+    /// Blocking file access: call it from a blocking context or at startup.
+    pub fn tls_identity(&self) -> Result<TlsIdentity> {
+        if let Some(identity) = self.identity.get() {
+            return Ok(identity.clone());
+        }
+        let loaded = tls::load_or_create(&self.data_dir)?;
+        Ok(self.identity.get_or_init(|| loaded).clone())
+    }
+
     /// The config currently in force.
     pub fn config(&self) -> Arc<Config> {
         self.config_tx.borrow().clone()
@@ -89,6 +103,7 @@ impl AppState {
             ws_slots: Arc::new(Semaphore::new(MAX_WS_CLIENTS)),
             executor,
             locked,
+            identity: OnceLock::new(),
         })
     }
 }
