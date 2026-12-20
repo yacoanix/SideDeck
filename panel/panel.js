@@ -312,6 +312,28 @@
     }
   }
 
+  // In Wi-Fi mode the Android app keeps the token it got while pairing natively and hands it over
+  // here; the bridge only answers on the pinned https origin (and returns "" over USB).
+  function bridgeToken() {
+    if (window.SideDeck && typeof window.SideDeck.getToken === "function") {
+      try {
+        return String(window.SideDeck.getToken() || "");
+      } catch (err) {
+        /* ignore */
+      }
+    }
+    return "";
+  }
+  function tokenRejected() {
+    if (window.SideDeck && typeof window.SideDeck.tokenRejected === "function") {
+      try {
+        window.SideDeck.tokenRejected();
+      } catch (err) {
+        /* ignore */
+      }
+    }
+  }
+
   function setMode(next) {
     want = next;
     mode = next === "live" && asleep ? "off" : next;
@@ -608,13 +630,14 @@
   }
 
   function connect() {
-    var token = localStorage.getItem(TOKEN_KEY);
+    var token = localStorage.getItem(TOKEN_KEY) || bridgeToken();
     if (!token) {
       showPairing("");
       return;
     }
     setMode("off");
-    var ws = new WebSocket("ws://" + location.host + "/ws");
+    var scheme = location.protocol === "https:" ? "wss://" : "ws://";
+    var ws = new WebSocket(scheme + location.host + "/ws");
     socket = ws;
     ws.onopen = function () {
       ws.send(JSON.stringify({ type: "hello", token: token }));
@@ -647,6 +670,7 @@
       socket = null;
       if (event.code === CLOSE_POLICY) {
         localStorage.removeItem(TOKEN_KEY);
+        tokenRejected();
         showPairing("");
         return;
       }
