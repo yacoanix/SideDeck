@@ -19,7 +19,52 @@ pub struct Config {
     pub adb_auto_reverse: bool,
     /// Open the panel on the device automatically after `adb reverse`.
     pub adb_auto_open: bool,
+    /// Color theme of the tablet panel.
+    pub theme: Theme,
+    /// Deck pages shown on the panel after the sensor screen.
+    pub pages: Vec<Page>,
 }
+
+/// Color theme of the panel (CSS variables on the device).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    /// Phosphor green on black.
+    Terminal,
+    /// Neutral dark with an amber accent.
+    #[default]
+    Dark,
+}
+
+/// A grid of buttons.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Page {
+    pub id: String,
+    pub name: String,
+    pub columns: u8,
+    pub rows: u8,
+    pub buttons: Vec<Button>,
+}
+
+/// A button as shown on the panel. Actions arrive in a later phase; the device only ever sends
+/// the `id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Button {
+    /// Unique across all pages.
+    pub id: String,
+    pub label: String,
+    /// Short text or emoji drawn above the label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// `#rgb` or `#rrggbb` accent color of the button.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+/// Largest grid dimension accepted for a page.
+const MAX_GRID: u8 = 12;
 
 impl Default for Config {
     fn default() -> Self {
@@ -28,8 +73,36 @@ impl Default for Config {
             lan_enabled: false,
             adb_auto_reverse: true,
             adb_auto_open: false,
+            theme: Theme::default(),
+            pages: vec![example_page()],
         }
     }
+}
+
+fn example_page() -> Page {
+    let button = |n: u8, icon: &str, color: Option<&str>| Button {
+        id: format!("example-{n}"),
+        label: format!("Button {n}"),
+        icon: Some(icon.to_owned()),
+        color: color.map(str::to_owned),
+    };
+    Page {
+        id: "example".to_owned(),
+        name: "Example".to_owned(),
+        columns: 3,
+        rows: 2,
+        buttons: vec![
+            button(1, "1", None),
+            button(2, "2", Some("#e5484d")),
+            button(3, "3", Some("#30a46c")),
+            button(4, "4", None),
+        ],
+    }
+}
+
+fn valid_color(color: &str) -> bool {
+    let digits = color.strip_prefix('#').unwrap_or("");
+    matches!(digits.len(), 3 | 6) && digits.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 impl Config {
@@ -38,7 +111,27 @@ impl Config {
         if self.port < 1024 {
             self.port = DEFAULT_PORT;
         }
+        let mut seen = std::collections::HashSet::new();
+        for page in &mut self.pages {
+            page.columns = page.columns.clamp(1, MAX_GRID);
+            page.rows = page.rows.clamp(1, MAX_GRID);
+            // Button ids must be unique across pages: drop duplicates and empty ids.
+            page.buttons
+                .retain(|b| !b.id.is_empty() && b.id.len() <= 64 && seen.insert(b.id.clone()));
+            for button in &mut page.buttons {
+                if button.color.as_deref().is_some_and(|c| !valid_color(c)) {
+                    button.color = None;
+                }
+            }
+        }
         self
+    }
+
+    /// Whether a button with this id exists in any page. The only thing a device may refer to.
+    pub fn has_button(&self, id: &str) -> bool {
+        self.pages
+            .iter()
+            .any(|p| p.buttons.iter().any(|b| b.id == id))
     }
 }
 
@@ -112,6 +205,39 @@ mod tests {
             std::fs::read_to_string(dir.join("config.json")).unwrap(),
             "not json"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn default_has_example_page_and_dark_theme() {
+        let config = Config::default();
+        assert_eq!(config.theme, Theme::Dark);
+        assert_eq!(config.pages.len(), 1);
+        assert!(config.has_button("example-1"));
+        assert!(!config.has_button("nope"));
+    }
+
+    #[test]
+    fn pages_are_sanitized() {
+        let dir = temp_dir("config-pages");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("config.json"),
+            r##"{"theme":"terminal","pages":[
+              {"id":"a","name":"A","columns":0,"rows":99,"buttons":[
+                {"id":"x","label":"X","color":"red"},
+                {"id":"y","label":"Y","color":"#abc"},
+                {"id":"","label":"empty"}]},
+              {"id":"b","name":"B","columns":2,"rows":2,"buttons":[{"id":"x","label":"dup"}]}]}"##,
+        )
+        .unwrap();
+        let config = load_or_create(&dir).unwrap();
+        assert_eq!(config.theme, Theme::Terminal);
+        assert_eq!((config.pages[0].columns, config.pages[0].rows), (1, 12));
+        assert_eq!(config.pages[0].buttons.len(), 2);
+        assert_eq!(config.pages[0].buttons[0].color, None);
+        assert_eq!(config.pages[0].buttons[1].color.as_deref(), Some("#abc"));
+        assert!(config.pages[1].buttons.is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 
