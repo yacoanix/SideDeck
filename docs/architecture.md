@@ -81,11 +81,11 @@ The device never sends commands, paths or arguments; unknown ids are rejected.
   },
   "ram": { "usedMb": 20667, "totalMb": 32768 },
   "fps": { "value": 143.9, "app": "game.exe" },
-  "sources": { "afterburner": true, "rtss": true }
+  "sources": { "native": true, "lhm": false, "afterburner": true, "rtss": true }
 }
 ```
 
-Every missing value is `null` (no data, source not running). `power` is only taken from a source
+Every missing value is `null` (no data, no source provides it). `power` is only taken from a source
 whose unit is watts. `vramTotal` is the `maxLimit` of the `Memory usage` source.
 
 ## Button actions
@@ -137,7 +137,56 @@ screensaver optional and off by default; a warning only for OLED/AMOLED screens.
 
 ## Data sources
 
-### MSI Afterburner shared memory
+### Native sensors (always on)
+
+SideDeck reads what Windows and the display driver expose without drivers or admin rights:
+
+- **NVIDIA GPU** through NVML. `nvml.dll` is loaded at runtime (not linked) from System32 or
+  `C:\Program Files\NVIDIA Corporation\NVSMI`, never from the search path, so machines without an
+  NVIDIA GPU just report no native GPU. With several GPUs the one with the most VRAM is used. Fields:
+  name, temperature, utilization, graphics/memory clocks, power (mW to W), VRAM used/total, fan %,
+  fan RPM (`nvmlDeviceGetFanSpeedRPM`, only on drivers that have it) and the clock throttle reasons,
+  mapped as `limits.power` = software power cap or hardware power brake, `limits.temp` = software or
+  hardware thermal slowdown, `limits.noLoad` = GPU idle. NVML exposes no voltage limit, so
+  `limits.voltage` stays `null` unless another source provides it. NVML is initialized once; if it
+  stops answering it is re-initialized after a 30 s pause.
+- **AMD GPU:** not read natively. ADLX is a C++ COM-style interface without a C ABI and ADL needs a
+  large unsafe surface that cannot be validated without AMD hardware, so AMD GPUs are covered by
+  LibreHardwareMonitor or Afterburner.
+- **CPU load** (total and per hardware thread) from `NtQuerySystemInformation`
+  (`SystemProcessorPerformanceInformation`): load is the busy share of the time elapsed between two
+  ticks, `(kernel + user - idle) / (kernel + user)`, so the first tick has no load.
+- **CPU clock** from the PDH counters `\Processor Information(_Total)\% Processor Performance` times
+  `\Processor Frequency` (opened with `PdhAddEnglishCounterW`, independent of the Windows language).
+  Per-thread clocks are not available natively.
+- **RAM** from `GlobalMemoryStatusEx`; CPU and GPU names from the registry.
+- CPU temperature and power need a kernel driver and are `null` natively.
+
+### LibreHardwareMonitor (optional)
+
+If LibreHardwareMonitor is running with Options > Remote Web Server enabled, SideDeck reads
+`http://127.0.0.1:<lhmPort>/data.json` (default 8085, `sensors.lhmPort`). Only `127.0.0.1` is
+contacted, with a short timeout, no redirects (anything but `200` is rejected) and a 4 MiB body cap.
+The web server was chosen over WMI because it needs no COM apartment. The tree is
+`hardware > category (Temperatures, Load, Clocks, Powers, Fans, Controls, SmallData...) > sensor`
+with values such as `"45.5 °C"` (decimal comma and thousands separators are handled). A hardware node
+with `GPU ...` sensors is a GPU (the one with the most `GPU Memory Total` wins), one with `CPU ...`
+sensors is the CPU. Mapped: CPU package temperature (`CPU Package`, else `Core (Tctl/Tdie)`, else
+`Core Max`), CPU package power, CPU total load, and every GPU field. A failed attempt is not retried
+for 5 s, so LHM not running costs almost nothing.
+
+### Merging
+
+Each field is taken from the first source that has a value: native, then LibreHardwareMonitor, then
+Afterburner (so CPU temperature/power come from LHM, else Afterburner). Per-thread entries are merged
+by index. The registry names are the last resort. FPS only comes from RTSS. `sources` tells which
+sources currently answer; the optional ones can be disabled in `config.json`:
+
+```json
+"sensors": { "lhmEnabled": true, "lhmPort": 8085, "afterburnerEnabled": true, "rtssEnabled": true }
+```
+
+### MSI Afterburner shared memory (optional)
 
 Map name `MAHMSharedMemory`, opened read-only. All values little-endian.
 

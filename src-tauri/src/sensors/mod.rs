@@ -1,21 +1,29 @@
-//! Sensor snapshot: hardware readings normalized from MSI Afterburner, RTSS and Windows,
-//! sampled once per second.
+//! Sensor snapshot: hardware readings merged per field from SideDeck's own readers (NVML, Windows
+//! counters), the optional LibreHardwareMonitor web server and MSI Afterburner, plus RTSS for the
+//! FPS, sampled once per second.
 
 pub mod afterburner;
+mod cpu;
+pub mod lhm;
+mod nvml;
+mod perf;
 pub mod rtss;
 mod win;
 
-use afterburner::{GPU_INDEX_AGGREGATE, MahmData, MahmError};
+use crate::config::SensorsConfig;
+use afterburner::{GPU_INDEX_AGGREGATE, MahmData};
 use rtss::{AppFps, RtssError};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
 const BYTES_PER_MB: u64 = 1024 * 1024;
 /// GPU readings come from the first GPU of the Afterburner mapping.
 const PRIMARY_GPU: u32 = 0;
+/// Sampling period.
+const TICK: Duration = Duration::from_secs(1);
 
 /// Everything the panel can display, as sent over the WebSocket. Missing values are `null`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -100,6 +108,10 @@ pub struct Fps {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Sources {
+    /// SideDeck's own readers (NVML, Windows counters) deliver data.
+    pub native: bool,
+    /// LibreHardwareMonitor's web server answers.
+    pub lhm: bool,
     pub afterburner: bool,
     pub rtss: bool,
 }
@@ -115,7 +127,7 @@ fn flag(data: &MahmData, name: &str) -> Option<bool> {
     data.value(name, PRIMARY_GPU).map(|v| v > 0.5)
 }
 
-fn normalize_gpu(data: &MahmData, names: &Names) -> Gpu {
+fn normalize_gpu(data: &MahmData) -> Gpu {
     let v = |name: &str| data.value(name, PRIMARY_GPU);
     // Afterburner publishes "Power" in watts; ignore a percentage variant.
     let power = data
@@ -127,7 +139,7 @@ fn normalize_gpu(data: &MahmData, names: &Names) -> Gpu {
         .map(|e| e.max_limit)
         .filter(|m| m.is_finite() && *m > 0.0);
     Gpu {
-        name: data.gpu_name.clone().or_else(|| names.gpu.clone()),
+        name: data.gpu_name.clone(),
         temp: v("GPU temperature"),
         load: v("GPU usage"),
         core_clock: v("Core clock"),
@@ -156,7 +168,7 @@ fn core_metric(name: &str) -> Option<(u32, &str)> {
     Some((digits.parse().ok()?, metric))
 }
 
-fn normalize_cpu(data: &MahmData, names: &Names) -> Cpu {
+fn normalize_cpu(data: &MahmData) -> Cpu {
     let v = |name: &str| data.value(name, GPU_INDEX_AGGREGATE);
     let mut cores: BTreeMap<u32, Core> = BTreeMap::new();
     for entry in &data.entries {
@@ -172,7 +184,7 @@ fn normalize_cpu(data: &MahmData, names: &Names) -> Cpu {
         }
     }
     Cpu {
-        name: names.cpu.clone(),
+        name: None,
         temp: v("CPU temperature"),
         load: v("CPU usage"),
         clock: v("CPU clock"),
@@ -180,28 +192,103 @@ fn normalize_cpu(data: &MahmData, names: &Names) -> Cpu {
         cores: cores.into_values().collect(),
     }
 }
+/// Readings of one source for the GPU and the CPU, every field possibly missing.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Partial {
+    pub gpu: Gpu,
+    pub cpu: Cpu,
+}
+
+impl Partial {
+    fn from_mahm(data: &MahmData) -> Self {
+        Self {
+            gpu: normalize_gpu(data),
+            cpu: normalize_cpu(data),
+        }
+    }
+}
+
+impl Limits {
+    fn fill_from(&mut self, other: &Limits) {
+        self.power = self.power.or(other.power);
+        self.temp = self.temp.or(other.temp);
+        self.voltage = self.voltage.or(other.voltage);
+        self.no_load = self.no_load.or(other.no_load);
+    }
+}
+
+impl Gpu {
+    /// Fills every missing field from `other` (the lower-priority source).
+    fn fill_from(&mut self, other: &Gpu) {
+        self.name = self.name.take().or_else(|| other.name.clone());
+        self.temp = self.temp.or(other.temp);
+        self.load = self.load.or(other.load);
+        self.core_clock = self.core_clock.or(other.core_clock);
+        self.mem_clock = self.mem_clock.or(other.mem_clock);
+        self.power = self.power.or(other.power);
+        self.vram_used = self.vram_used.or(other.vram_used);
+        self.vram_total = self.vram_total.or(other.vram_total);
+        self.fan_pct = self.fan_pct.or(other.fan_pct);
+        self.fan_rpm = self.fan_rpm.or(other.fan_rpm);
+        self.limits.fill_from(&other.limits);
+    }
+}
+
+impl Cpu {
+    /// Fills every missing field from `other`. Threads are matched by index.
+    fn fill_from(&mut self, other: &Cpu) {
+        self.name = self.name.take().or_else(|| other.name.clone());
+        self.temp = self.temp.or(other.temp);
+        self.load = self.load.or(other.load);
+        self.clock = self.clock.or(other.clock);
+        self.power = self.power.or(other.power);
+        if self.cores.len() < other.cores.len() {
+            self.cores.resize(other.cores.len(), Core::default());
+        }
+        for (mine, theirs) in self.cores.iter_mut().zip(&other.cores) {
+            mine.load = mine.load.or(theirs.load);
+            mine.temp = mine.temp.or(theirs.temp);
+            mine.clock = mine.clock.or(theirs.clock);
+        }
+    }
+}
+
+/// Merges the sources per field. `layers` is ordered by priority (native, LibreHardwareMonitor,
+/// Afterburner): the first source that has a value for a field wins. Pure.
+pub fn merge(layers: &[&Partial]) -> Partial {
+    let mut out = Partial::default();
+    for layer in layers {
+        out.gpu.fill_from(&layer.gpu);
+        out.cpu.fill_from(&layer.cpu);
+    }
+    out
+}
+
+/// Raw output of every source for one tick; `None` means the source does not answer or is
+/// disabled.
+pub struct Readings<'a> {
+    pub native: Option<&'a Partial>,
+    pub lhm: Option<&'a Partial>,
+    pub mahm: Option<&'a MahmData>,
+    /// `Err` when RTSS does not answer, `Ok(None)` when it runs without a hooked game.
+    pub fps: Result<Option<AppFps>, RtssError>,
+}
 
 /// Combines the raw readings into a [`Snapshot`]. Pure: all I/O happens in the caller.
-pub fn build_snapshot(
-    mahm: &Result<MahmData, MahmError>,
-    fps: &Result<Option<AppFps>, RtssError>,
-    names: &Names,
-    ram: Option<(u64, u64)>,
-) -> Snapshot {
-    let (gpu, cpu) = match mahm {
-        Ok(data) => (normalize_gpu(data, names), normalize_cpu(data, names)),
-        Err(_) => (
-            Gpu {
-                name: names.gpu.clone(),
-                ..Gpu::default()
-            },
-            Cpu {
-                name: names.cpu.clone(),
-                ..Cpu::default()
-            },
-        ),
-    };
-    let fps_out = match fps {
+pub fn build_snapshot(r: &Readings, names: &Names, ram: Option<(u64, u64)>) -> Snapshot {
+    let mahm = r.mahm.map(Partial::from_mahm);
+    let empty = Partial::default();
+    let layers = [
+        r.native.unwrap_or(&empty),
+        r.lhm.unwrap_or(&empty),
+        mahm.as_ref().unwrap_or(&empty),
+    ];
+    let mut merged = merge(&layers);
+    // The registry names are the last resort, so a GPU that no source names still has one.
+    merged.gpu.name = merged.gpu.name.or_else(|| names.gpu.clone());
+    merged.cpu.name = merged.cpu.name.or_else(|| names.cpu.clone());
+
+    let fps_out = match &r.fps {
         Ok(Some(app)) => Fps {
             value: Some(app.fps),
             app: Some(app.app.clone()),
@@ -209,57 +296,98 @@ pub fn build_snapshot(
         _ => Fps::default(),
     };
     Snapshot {
-        gpu,
-        cpu,
+        gpu: merged.gpu,
+        cpu: merged.cpu,
         ram: Ram {
             used_mb: ram.map(|(total, avail)| total.saturating_sub(avail) / BYTES_PER_MB),
             total_mb: ram.map(|(total, _)| total / BYTES_PER_MB),
         },
         fps: fps_out,
         sources: Sources {
-            afterburner: mahm.is_ok(),
-            rtss: fps.is_ok(),
+            native: r.native.is_some(),
+            lhm: r.lhm.is_some(),
+            afterburner: r.mahm.is_some(),
+            rtss: r.fps.is_ok(),
         },
     }
 }
 
-/// Reads every source once and builds a snapshot.
-pub fn sample(names: &Names) -> Snapshot {
-    build_snapshot(
-        &afterburner::read(),
-        &rtss::read(),
-        names,
-        win::memory_status(),
-    )
+/// Everything that persists between ticks: open handles, previous counters and backoffs.
+struct Sampler {
+    config: SensorsConfig,
+    names: Names,
+    nvml: nvml::Nvml,
+    cpu: cpu::CpuReader,
+    lhm: lhm::Client,
 }
 
-/// Spawns the 1 Hz sampler on the async runtime and returns the receiving side. The value is
-/// `None` until the first reading is ready. The sampler
-/// stops when every receiver is dropped.
-pub fn spawn_sampler() -> watch::Receiver<Option<Arc<Snapshot>>> {
-    let (tx, rx) = watch::channel(None);
-    tauri::async_runtime::spawn(async move {
-        let names = Names {
-            cpu: win::cpu_name(),
-            gpu: win::gpu_name(),
-        };
-        let mut tick = tokio::time::interval(Duration::from_secs(1));
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            tick.tick().await;
-            let names = names.clone();
-            let Ok(snapshot) = tauri::async_runtime::spawn_blocking(move || sample(&names)).await
-            else {
-                continue;
-            };
-            if tx.send(Some(Arc::new(snapshot))).is_err() {
-                break;
-            }
+impl Sampler {
+    fn new(config: SensorsConfig) -> Self {
+        Self {
+            names: Names {
+                cpu: win::cpu_name(),
+                gpu: win::gpu_name(),
+            },
+            nvml: nvml::Nvml::default(),
+            cpu: cpu::CpuReader::default(),
+            lhm: lhm::Client::new(config.lhm_port),
+            config,
         }
-    });
+    }
+
+    /// Reads every enabled source once and builds a snapshot.
+    fn sample(&mut self) -> Snapshot {
+        let gpu = self.nvml.read();
+        let cpu = self.cpu.read();
+        let native = (gpu.is_some() || cpu.is_some()).then(|| Partial {
+            gpu: gpu.unwrap_or_default(),
+            cpu: cpu.unwrap_or_default(),
+        });
+        let lhm = self.config.lhm_enabled.then(|| self.lhm.read()).flatten();
+        let mahm = self
+            .config
+            .afterburner_enabled
+            .then(afterburner::read)
+            .and_then(Result::ok);
+        let fps = if self.config.rtss_enabled {
+            rtss::read()
+        } else {
+            Err(RtssError::Unavailable)
+        };
+        build_snapshot(
+            &Readings {
+                native: native.as_ref(),
+                lhm: lhm.as_ref(),
+                mahm: mahm.as_ref(),
+                fps,
+            },
+            &self.names,
+            win::memory_status(),
+        )
+    }
+}
+
+/// Starts the 1 Hz sampler on its own thread and returns the receiving side. The value is
+/// `None` until the first reading is ready. The thread ends when every receiver is dropped.
+pub fn spawn_sampler(config: SensorsConfig) -> watch::Receiver<Option<Arc<Snapshot>>> {
+    let (tx, rx) = watch::channel(None);
+    let spawned = std::thread::Builder::new()
+        .name("sidedeck-sensors".into())
+        .spawn(move || {
+            let mut sampler = Sampler::new(config);
+            loop {
+                let started = Instant::now();
+                if tx.send(Some(Arc::new(sampler.sample()))).is_err() {
+                    break;
+                }
+                std::thread::sleep(TICK.saturating_sub(started.elapsed()));
+            }
+        });
+    if let Err(e) = spawned {
+        eprintln!("sidedeck: cannot start the sensor thread: {e}");
+    }
     rx
 }
-
 #[cfg(test)]
 mod tests {
     use super::afterburner::tests::build;
@@ -298,15 +426,31 @@ mod tests {
         .unwrap()
     }
 
+    fn readings<'a>(
+        native: Option<&'a Partial>,
+        lhm: Option<&'a Partial>,
+        mahm: Option<&'a MahmData>,
+    ) -> Readings<'a> {
+        Readings {
+            native,
+            lhm,
+            mahm,
+            fps: Err(RtssError::Unavailable),
+        }
+    }
+
     #[test]
-    fn normalizes_a_full_reading() {
-        let fps = Ok(Some(AppFps {
-            fps: 143.9,
-            app: "game.exe".into(),
-        }));
+    fn afterburner_alone_normalizes_a_full_reading() {
+        let data = sample_data();
+        let r = Readings {
+            fps: Ok(Some(AppFps {
+                fps: 143.9,
+                app: "game.exe".into(),
+            })),
+            ..readings(None, None, Some(&data))
+        };
         let snap = build_snapshot(
-            &Ok(sample_data()),
-            &fps,
+            &r,
             &names(),
             Some((32 * 1024 * 1024 * 1024, 12 * 1024 * 1024 * 1024)),
         );
@@ -332,33 +476,35 @@ mod tests {
         assert_eq!(snap.fps.value, Some(143.9));
         assert_eq!(snap.fps.app.as_deref(), Some("game.exe"));
         assert!(snap.sources.afterburner && snap.sources.rtss);
+        assert!(!snap.sources.native && !snap.sources.lhm);
     }
 
     #[test]
     fn missing_sources_yield_nulls_and_flags() {
-        let snap = build_snapshot(
-            &Err(MahmError::Unavailable),
-            &Err(RtssError::Unavailable),
-            &names(),
-            None,
-        );
+        let snap = build_snapshot(&readings(None, None, None), &names(), None);
         assert_eq!(snap.gpu.name.as_deref(), Some("Registry GPU"));
+        assert_eq!(snap.cpu.name.as_deref(), Some("Test CPU"));
         assert_eq!(snap.gpu.temp, None);
         assert!(snap.cpu.cores.is_empty());
         assert_eq!(snap.ram, Ram::default());
-        assert!(!snap.sources.afterburner && !snap.sources.rtss);
+        assert_eq!(snap.sources, Sources::default());
 
         let json = serde_json::to_value(&snap).unwrap();
         assert!(json["gpu"]["temp"].is_null());
         assert!(json["gpu"]["limits"]["noLoad"].is_null());
         assert_eq!(json["sources"]["afterburner"], false);
+        assert_eq!(json["sources"]["native"], false);
+        assert_eq!(json["sources"]["lhm"], false);
         assert!(json["ram"]["usedMb"].is_null());
     }
 
     #[test]
     fn rtss_up_without_hooked_app_is_not_an_error() {
-        let snap = build_snapshot(&Err(MahmError::Closing), &Ok(None), &names(), None);
-        assert!(!snap.sources.afterburner);
+        let r = Readings {
+            fps: Ok(None),
+            ..readings(None, None, None)
+        };
+        let snap = build_snapshot(&r, &names(), None);
         assert!(snap.sources.rtss);
         assert_eq!(snap.fps, Fps::default());
     }
@@ -366,7 +512,7 @@ mod tests {
     #[test]
     fn power_in_percent_is_ignored() {
         let data = afterburner::parse(&build(&[("Power", "%", 80.0, 0)], None)).unwrap();
-        assert_eq!(normalize_gpu(&data, &names()).power, None);
+        assert_eq!(normalize_gpu(&data).power, None);
     }
 
     #[test]
@@ -375,5 +521,141 @@ mod tests {
         assert_eq!(core_metric("CPU usage"), None);
         assert_eq!(core_metric("CPUx usage"), None);
         assert_eq!(core_metric("GPU usage"), None);
+    }
+
+    fn native() -> Partial {
+        Partial {
+            gpu: Gpu {
+                name: Some("Native GPU".into()),
+                temp: Some(50.0),
+                load: Some(20.0),
+                limits: Limits {
+                    power: Some(true),
+                    voltage: None,
+                    ..Limits::default()
+                },
+                ..Gpu::default()
+            },
+            cpu: Cpu {
+                load: Some(11.0),
+                clock: Some(4000.0),
+                cores: vec![
+                    Core {
+                        load: Some(10.0),
+                        ..Core::default()
+                    },
+                    Core {
+                        load: Some(12.0),
+                        ..Core::default()
+                    },
+                ],
+                ..Cpu::default()
+            },
+        }
+    }
+
+    fn lhm_partial() -> Partial {
+        Partial {
+            gpu: Gpu {
+                name: Some("LHM GPU".into()),
+                temp: Some(51.0),
+                fan_rpm: Some(1200.0),
+                limits: Limits {
+                    voltage: Some(false),
+                    power: Some(false),
+                    ..Limits::default()
+                },
+                ..Gpu::default()
+            },
+            cpu: Cpu {
+                temp: Some(61.0),
+                power: Some(47.0),
+                load: Some(99.0),
+                ..Cpu::default()
+            },
+        }
+    }
+
+    #[test]
+    fn native_wins_over_lhm_which_wins_over_afterburner() {
+        let (n, l, data) = (native(), lhm_partial(), sample_data());
+        let snap = build_snapshot(&readings(Some(&n), Some(&l), Some(&data)), &names(), None);
+        // GPU: native > LHM > Afterburner, field by field.
+        assert_eq!(snap.gpu.name.as_deref(), Some("Native GPU"));
+        assert_eq!(snap.gpu.temp, Some(50.0));
+        assert_eq!(snap.gpu.load, Some(20.0));
+        assert_eq!(snap.gpu.fan_rpm, Some(1200.0));
+        assert_eq!(snap.gpu.power, Some(38.5));
+        assert_eq!(snap.gpu.limits.power, Some(true));
+        assert_eq!(snap.gpu.limits.voltage, Some(false));
+        assert_eq!(snap.gpu.limits.no_load, Some(true));
+        // CPU: temperature and power come from LHM (native has none), load stays native.
+        assert_eq!(snap.cpu.temp, Some(61.0));
+        assert_eq!(snap.cpu.power, Some(47.0));
+        assert_eq!(snap.cpu.load, Some(11.0));
+        assert_eq!(snap.cpu.clock, Some(4000.0));
+        // Native threads keep their load, Afterburner adds the per-thread temperature.
+        assert_eq!(snap.cpu.cores.len(), 2);
+        assert_eq!(snap.cpu.cores[0].load, Some(10.0));
+        assert_eq!(snap.cpu.cores[0].temp, Some(59.0));
+        assert_eq!(snap.cpu.cores[1].load, Some(12.0));
+        assert_eq!(snap.cpu.name.as_deref(), Some("Test CPU"));
+        assert!(snap.sources.native && snap.sources.lhm && snap.sources.afterburner);
+    }
+
+    #[test]
+    fn lhm_beats_afterburner_for_cpu_temperature() {
+        let (l, data) = (lhm_partial(), sample_data());
+        let snap = build_snapshot(&readings(None, Some(&l), Some(&data)), &names(), None);
+        assert_eq!(snap.cpu.temp, Some(61.0));
+        assert_eq!(snap.cpu.load, Some(99.0));
+        assert!(!snap.sources.native);
+    }
+
+    #[test]
+    fn merge_fills_threads_beyond_the_first_source() {
+        let mut first = Partial::default();
+        first.cpu.cores = vec![Core {
+            load: Some(1.0),
+            ..Core::default()
+        }];
+        let mut second = Partial::default();
+        second.cpu.cores = vec![
+            Core {
+                load: Some(9.0),
+                temp: Some(40.0),
+                clock: None,
+            },
+            Core {
+                load: Some(2.0),
+                ..Core::default()
+            },
+        ];
+        let merged = merge(&[&first, &second]);
+        assert_eq!(merged.cpu.cores.len(), 2);
+        assert_eq!(merged.cpu.cores[0].load, Some(1.0));
+        assert_eq!(merged.cpu.cores[0].temp, Some(40.0));
+        assert_eq!(merged.cpu.cores[1].load, Some(2.0));
+        assert_eq!(merge(&[]), Partial::default());
+    }
+
+    #[test]
+    fn registry_name_only_fills_a_gap() {
+        let n = native();
+        let snap = build_snapshot(&readings(Some(&n), None, None), &names(), None);
+        assert_eq!(snap.gpu.name.as_deref(), Some("Native GPU"));
+        let snap = build_snapshot(&readings(None, None, None), &names(), None);
+        assert_eq!(snap.gpu.name.as_deref(), Some("Registry GPU"));
+    }
+
+    /// Manual check against the real machine: `cargo test live_snapshot -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "reads the real hardware"]
+    fn live_snapshot() {
+        let mut sampler = Sampler::new(SensorsConfig::default());
+        for _ in 0..4 {
+            std::thread::sleep(Duration::from_secs(1));
+            println!("{}", serde_json::to_string(&sampler.sample()).unwrap());
+        }
     }
 }

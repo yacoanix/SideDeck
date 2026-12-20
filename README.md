@@ -13,8 +13,9 @@ Turn an old Android phone or tablet into a companion for your Windows PC: a **se
 
 ## Planned features
 
-- Sensor screen with GPU / CPU / RAM / FPS, read from MSI Afterburner and RivaTuner shared memory
-  (no kernel drivers, no admin rights).
+- Sensor screen with GPU / CPU / RAM / FPS, read by SideDeck itself (NVML, Windows counters) and
+  optionally completed from LibreHardwareMonitor, MSI Afterburner and RivaTuner (no kernel drivers,
+  no admin rights).
 - Pages of buttons: launch programs, send keyboard shortcuts and media keys, and more.
 - Connect over USB (`adb reverse`) or Wi-Fi (pairing code, TLS with pinning).
 - Tray app plus an editor window on the PC; a thin Android app that just shows the panel.
