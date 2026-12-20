@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 pub const MAX_FOLDER_DEPTH: usize = 3;
 
 /// What a button does when pressed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",

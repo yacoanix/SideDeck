@@ -704,6 +704,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn indicator_ids_are_unknown_to_the_press_path() {
+        let (fake, exec) = fake();
+        let config = Config::default();
+        let button = config.pages[1].buttons[0].id.clone();
+        assert_eq!(press(&config, &exec, &button).await.ack["ok"], true);
+        let before = calls(&fake).len();
+        for indicator in &config.pages[0].indicators {
+            let reply = press(&config, &exec, &indicator.id).await;
+            assert_eq!(reply.ack["ok"], false, "{}", indicator.id);
+            assert_eq!(reply.ack["code"], "unknown", "{}", indicator.id);
+        }
+        assert_eq!(calls(&fake).len(), before, "an indicator ran something");
+    }
+
+    #[tokio::test]
     async fn failures_send_a_short_code_only() {
         let fake = Arc::new(Fake {
             fail: true,

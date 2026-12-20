@@ -52,6 +52,14 @@ from `config.json`. A page is `{"id","name","columns","rows","buttons":[{"id","l
 tree, folders included). The layout sent to the device is a _view_: it never contains launch targets,
 arguments or key combos, only `action` entries of kind `folder` (with its pages), `openPage` and `micMute`.
 
+A page may also carry `indicators`: display-only sensor widgets
+`{"id","style","x","y","w","h","sensor","label","unit","min","max","warnFrom?","redFrom?","color?","orientation?","load?","secondary?","subtitle?"}`
+placed on the same grid as the buttons (buttons then carry `x,y,w,h` too; without them they flow by
+index, one cell each). `sensor` is one of a fixed list (`src-tauri/src/sensors/catalog.rs`). An
+indicator has no action, command, path or argument, and the press path only ever looks at buttons.
+Elements may not overlap or leave the grid; at most 64 per page. `schemaVersion` 0 files get the default
+"Sensors" page inserted first, once, when loaded.
+
 `ack` codes on failure: `unknown` (id not in the config, nothing executed), `invalid`, `failed`,
 `timeout` (action took over 5 s) and `busy` (more than one press per 150 ms on a connection). The
 device never receives OS error text.

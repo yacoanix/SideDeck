@@ -2,6 +2,11 @@
 
 use crate::actions::{Action, MAX_FOLDER_DEPTH, MediaKey, is_valid_leaf};
 use crate::error::{AppError, Result};
+use crate::layout::{
+    Indicator, IndicatorStyle, Load, LoadMode, MAX_ELEMENTS_PER_PAGE, Orientation, Rect,
+    lenient_indicators, valid_color,
+};
+use crate::sensors::catalog::SensorId;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -14,7 +19,7 @@ pub const DEFAULT_LAN_PORT: u16 = 47132;
 pub const DISCOVERY_PORT: u16 = 47131;
 
 /// Persistent settings. Unknown fields in the file are ignored; missing ones get defaults.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Config {
     /// Port of the local server (127.0.0.1).
@@ -33,9 +38,18 @@ pub struct Config {
     pub sensors: SensorsConfig,
     /// Color theme of the tablet panel.
     pub theme: Theme,
-    /// Deck pages shown on the panel after the sensor screen.
+    /// Pages shown on the panel, in order.
     pub pages: Vec<Page>,
+    /// Version of the config layout. Files written before the editable panel have none (0) and
+    /// get the default sensors page once, on load; a page the user deletes later stays deleted.
+    #[serde(default)]
+    pub schema_version: u32,
 }
+
+/// Current [`Config::schema_version`].
+pub const SCHEMA_VERSION: u32 = 1;
+/// Id of the default sensors page.
+pub const SENSORS_PAGE_ID: &str = "sensors";
 
 /// Default port of the LibreHardwareMonitor remote web server.
 pub const DEFAULT_LHM_PORT: u16 = 8085;
@@ -78,19 +92,37 @@ pub enum Theme {
     Dark,
 }
 
-/// A grid of buttons.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Default grid of a page that does not say its size.
+const DEFAULT_COLUMNS: u8 = 12;
+const DEFAULT_ROWS: u8 = 6;
+
+fn default_columns() -> u8 {
+    DEFAULT_COLUMNS
+}
+
+fn default_rows() -> u8 {
+    DEFAULT_ROWS
+}
+
+/// A grid of buttons and display-only indicators.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
     pub id: String,
     pub name: String,
+    #[serde(default = "default_columns")]
     pub columns: u8,
+    #[serde(default = "default_rows")]
     pub rows: u8,
+    #[serde(default)]
     pub buttons: Vec<Button>,
+    /// Read-only sensor displays. Absent in files written before the editable panel.
+    #[serde(default, deserialize_with = "lenient_indicators")]
+    pub indicators: Vec<Indicator>,
 }
 
 /// A button. The device only ever sends the `id`; the `action` never leaves the PC.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Button {
     /// Unique across all pages.
@@ -110,6 +142,33 @@ pub struct Button {
         skip_serializing_if = "Option::is_none"
     )]
     pub action: Option<Action>,
+    /// Grid position and size in cells. All four or none: without them the button sits in the
+    /// next free cell by index, one cell big.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub w: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub h: Option<u8>,
+}
+
+impl Button {
+    /// The explicit placement, when all four values are given.
+    fn placement(&self) -> Option<Rect> {
+        Some(Rect {
+            x: self.x?,
+            y: self.y?,
+            w: self.w?,
+            h: self.h?,
+        })
+    }
+
+    fn partly_placed(&self) -> bool {
+        let set = [self.x, self.y, self.w, self.h].map(|v| v.is_some());
+        set.contains(&true) && set.contains(&false)
+    }
 }
 
 fn lenient_action<'de, D: Deserializer<'de>>(
@@ -139,7 +198,8 @@ impl Default for Config {
             adb_auto_open: false,
             sensors: SensorsConfig::default(),
             theme: Theme::default(),
-            pages: vec![example_page()],
+            pages: vec![sensors_page(), example_page()],
+            schema_version: SCHEMA_VERSION,
         }
     }
 }
@@ -151,6 +211,10 @@ fn example_page() -> Page {
         icon: Some(icon.to_owned()),
         color: color.map(str::to_owned),
         action: Some(action),
+        x: None,
+        y: None,
+        w: None,
+        h: None,
     };
     Page {
         id: "example".to_owned(),
@@ -197,12 +261,120 @@ fn example_page() -> Page {
                 },
             ),
         ],
+        indicators: Vec::new(),
     }
 }
 
-fn valid_color(color: &str) -> bool {
-    let digits = color.strip_prefix('#').unwrap_or("");
-    matches!(digits.len(), 3 | 6) && digits.chars().all(|c| c.is_ascii_hexdigit())
+/// The default "Sensors" page (12x6): GPU and CPU dials with the FPS counter between them, the
+/// GPU limit badges, per-thread CPU load, six readouts, and the RAM and VRAM bars.
+pub fn sensors_page() -> Page {
+    use IndicatorStyle::{Bar, Cores, Limits, Needle, Number, Text};
+    let info = |s: SensorId| s.info();
+    let base = |id: &str, style, sensor: SensorId, (x, y, w, h): (u8, u8, u8, u8), label: &str| {
+        let i = info(sensor);
+        Indicator {
+            id: format!("sensors-{id}"),
+            style,
+            x,
+            y,
+            w,
+            h,
+            sensor,
+            label: label.to_owned(),
+            unit: i.unit.to_owned(),
+            min: i.min,
+            max: i.max,
+            warn_from: None,
+            red_from: None,
+            color: None,
+            orientation: None,
+            load: None,
+            secondary: None,
+            subtitle: None,
+            unreadable: false,
+        }
+    };
+    let dial = |id: &str, sensor, x, load, name, red: f64, label: &str| Indicator {
+        red_from: Some(red),
+        load: Some(Load {
+            mode: LoadMode::Bar,
+            sensor: load,
+        }),
+        subtitle: Some(name),
+        ..base(id, Needle, sensor, (x, 0, 4, 3), label)
+    };
+    let readout = |id: &str, sensor, x, label: &str, secondary| Indicator {
+        secondary,
+        ..base(id, Text, sensor, (x, 4, 2, 1), label)
+    };
+    let bar = |id: &str, sensor, x, label: &str| Indicator {
+        orientation: Some(Orientation::Horizontal),
+        ..base(id, Bar, sensor, (x, 5, 6, 1), label)
+    };
+    Page {
+        id: SENSORS_PAGE_ID.to_owned(),
+        name: "Sensors".to_owned(),
+        columns: DEFAULT_COLUMNS,
+        rows: DEFAULT_ROWS,
+        buttons: Vec::new(),
+        indicators: vec![
+            dial(
+                "gpu",
+                SensorId::GpuTemp,
+                0,
+                SensorId::GpuLoad,
+                SensorId::GpuName,
+                85.0,
+                "GPU",
+            ),
+            Indicator {
+                secondary: Some(SensorId::FpsLow),
+                subtitle: Some(SensorId::FpsApp),
+                ..base("fps", Number, SensorId::Fps, (4, 0, 4, 2), "FPS")
+            },
+            base(
+                "limits",
+                Limits,
+                SensorId::GpuLimits,
+                (4, 2, 4, 1),
+                "GPU limits",
+            ),
+            dial(
+                "cpu",
+                SensorId::CpuTemp,
+                8,
+                SensorId::CpuLoad,
+                SensorId::CpuName,
+                90.0,
+                "CPU",
+            ),
+            Indicator {
+                warn_from: Some(70.0),
+                red_from: Some(90.0),
+                ..base(
+                    "cores",
+                    Cores,
+                    SensorId::CpuCores,
+                    (0, 3, 12, 1),
+                    "CPU cores",
+                )
+            },
+            readout("gpu-clock", SensorId::GpuClock, 0, "GPU MHz", None),
+            readout("gpu-memclock", SensorId::GpuMemClock, 2, "MEM MHz", None),
+            readout("gpu-power", SensorId::GpuPower, 4, "GPU W", None),
+            readout(
+                "gpu-fan",
+                SensorId::GpuFan,
+                6,
+                "FAN",
+                Some(SensorId::GpuFanRpm),
+            ),
+            readout("cpu-clock", SensorId::CpuClock, 8, "CPU MHz", None),
+            readout("cpu-power", SensorId::CpuPower, 10, "CPU W", None),
+            bar("ram", SensorId::Ram, 0, "RAM"),
+            bar("vram", SensorId::GpuVram, 6, "VRAM"),
+        ],
+    }
 }
 
 /// Walks the pages and nested folder pages depth first.
@@ -274,7 +446,86 @@ impl Sanitizer {
                 .into_iter()
                 .filter_map(|b| self.button(b, depth))
                 .collect();
+            let indicators = std::mem::take(&mut page.indicators);
+            page.indicators = indicators
+                .into_iter()
+                .filter_map(|i| self.indicator(i))
+                .collect();
+            self.layout(page);
         }
+    }
+
+    /// Checks one indicator on its own; its place in the grid is checked by [`Self::layout`].
+    fn indicator(&mut self, mut indicator: Indicator) -> Option<Indicator> {
+        if indicator.unreadable {
+            self.issues.push(format!(
+                "indicator \"{}\": unreadable entry (unknown style or sensor, or a missing field)",
+                indicator.id
+            ));
+            return None;
+        }
+        if indicator.id.is_empty() || indicator.id.len() > 64 {
+            self.issues
+                .push("an indicator has an empty or too long id".into());
+            return None;
+        }
+        if !self.button_ids.insert(indicator.id.clone()) {
+            self.issues
+                .push(format!("indicator \"{}\": duplicate id", indicator.id));
+            return None;
+        }
+        indicator.sanitize(&mut self.issues).then_some(indicator)
+    }
+
+    /// Caps the element count (laid-out pages only) and drops every button or indicator that falls outside the grid
+    /// or overlaps an earlier one. Pages that never used the editable layout (no indicators, no
+    /// button placement) keep the plain index-based button grid untouched.
+    fn layout(&mut self, page: &mut Page) {
+        let placed = page.buttons.iter().any(|b| b.placement().is_some());
+        if !placed && page.indicators.is_empty() {
+            return;
+        }
+        let mut over =
+            (page.buttons.len() + page.indicators.len()).saturating_sub(MAX_ELEMENTS_PER_PAGE);
+        if over > 0 {
+            self.issues.push(format!(
+                "page \"{}\": too many elements (the limit is {MAX_ELEMENTS_PER_PAGE})",
+                page.id
+            ));
+            let from_indicators = over.min(page.indicators.len());
+            page.indicators
+                .truncate(page.indicators.len() - from_indicators);
+            over -= from_indicators;
+            page.buttons.truncate(page.buttons.len() - over);
+        }
+        let (columns, rows) = (page.columns, page.rows);
+        let mut taken: Vec<Rect> = Vec::new();
+        let mut claim = |rect: Rect, issues: &mut Vec<String>, what: String| -> bool {
+            if !rect.fits(columns, rows) {
+                issues.push(format!("{what}: does not fit in the {columns}x{rows} grid"));
+                false
+            } else if taken.iter().any(|t| t.overlaps(rect)) {
+                issues.push(format!("{what}: overlaps another element"));
+                false
+            } else {
+                taken.push(rect);
+                true
+            }
+        };
+        let issues = &mut self.issues;
+        let mut index = 0usize;
+        page.buttons.retain(|b| {
+            let rect = b.placement().unwrap_or(Rect {
+                x: (index % usize::from(columns)) as u8,
+                y: (index / usize::from(columns)).min(255) as u8,
+                w: 1,
+                h: 1,
+            });
+            index += 1;
+            claim(rect, issues, format!("button \"{}\"", b.id))
+        });
+        page.indicators
+            .retain(|i| claim(i.rect(), issues, format!("indicator \"{}\"", i.id)));
     }
 
     fn page_fields(&mut self, page: &mut Page) {
@@ -299,6 +550,9 @@ impl Sanitizer {
         }
         if !self.button_ids.insert(button.id.clone()) {
             return self.reject(&button.id, "duplicate id");
+        }
+        if button.partly_placed() {
+            return self.reject(&button.id, "x, y, w and h must be given together");
         }
         if button.color.as_deref().is_some_and(|c| !valid_color(c)) {
             self.issues.push(format!(
@@ -365,6 +619,21 @@ fn drop_dangling_links(pages: &mut [Page], ids: &HashSet<String>, issues: &mut V
 }
 
 impl Config {
+    /// Brings an older file up to [`SCHEMA_VERSION`]. Before the editable panel the sensor
+    /// screen was always the first page of the panel, so the default sensors page is inserted
+    /// at position 0 (once: the version is bumped, and a page deleted later is not brought
+    /// back). Only the load path calls this, never the editor's save.
+    fn migrated(mut self) -> Self {
+        if self.schema_version < SCHEMA_VERSION {
+            let has_it = self.pages.iter().any(|p| p.id == SENSORS_PAGE_ID);
+            if !has_it && self.pages.len() < MAX_PAGES {
+                self.pages.insert(0, sensors_page());
+            }
+            self.schema_version = SCHEMA_VERSION;
+        }
+        self
+    }
+
     /// Replaces values that cannot work (privileged or zero port) with the defaults and drops
     /// invalid pages, buttons and actions.
     fn sanitized(self) -> Self {
@@ -452,6 +721,7 @@ fn panel_pages(pages: &[Page]) -> serde_json::Value {
                 "columns": p.columns,
                 "rows": p.rows,
                 "buttons": p.buttons.iter().map(panel_button).collect::<Vec<_>>(),
+                "indicators": p.indicators,
             })
         })
         .collect()
@@ -459,6 +729,12 @@ fn panel_pages(pages: &[Page]) -> serde_json::Value {
 
 fn panel_button(b: &Button) -> serde_json::Value {
     let mut v = serde_json::json!({ "id": b.id, "label": b.label });
+    if let Some(rect) = b.placement() {
+        v["x"] = rect.x.into();
+        v["y"] = rect.y.into();
+        v["w"] = rect.w.into();
+        v["h"] = rect.h.into();
+    }
     if let Some(icon) = &b.icon {
         v["icon"] = icon.clone().into();
     }
@@ -493,6 +769,7 @@ pub fn load_or_create(dir: &Path) -> Result<Config> {
     match std::fs::read_to_string(&path) {
         Ok(text) => Ok(serde_json::from_str::<Config>(&text)
             .unwrap_or_default()
+            .migrated()
             .sanitized()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             std::fs::create_dir_all(dir)?;
@@ -567,7 +844,7 @@ mod tests {
     fn default_has_example_page_and_dark_theme() {
         let config = Config::default();
         assert_eq!(config.theme, Theme::Dark);
-        assert_eq!(config.pages.len(), 1);
+        assert_eq!(config.pages.len(), 2);
         assert!(config.has_button("example-1"));
         assert!(!config.has_button("nope"));
     }
@@ -588,11 +865,11 @@ mod tests {
         .unwrap();
         let config = load_or_create(&dir).unwrap();
         assert_eq!(config.theme, Theme::Terminal);
-        assert_eq!((config.pages[0].columns, config.pages[0].rows), (1, 12));
-        assert_eq!(config.pages[0].buttons.len(), 2);
-        assert_eq!(config.pages[0].buttons[0].color, None);
-        assert_eq!(config.pages[0].buttons[1].color.as_deref(), Some("#abc"));
-        assert!(config.pages[1].buttons.is_empty());
+        assert_eq!((config.pages[1].columns, config.pages[1].rows), (1, 12));
+        assert_eq!(config.pages[1].buttons.len(), 2);
+        assert_eq!(config.pages[1].buttons[0].color, None);
+        assert_eq!(config.pages[1].buttons[1].color.as_deref(), Some("#abc"));
+        assert!(config.pages[2].buttons.is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -655,7 +932,7 @@ mod tests {
     }
 
     fn ids(config: &Config) -> Vec<String> {
-        config.pages[0]
+        config.pages[1]
             .buttons
             .iter()
             .map(|b| b.id.clone())
@@ -665,7 +942,7 @@ mod tests {
     #[test]
     fn default_examples_use_every_demo_action() {
         let config = Config::default();
-        let kinds: Vec<_> = config.pages[0]
+        let kinds: Vec<_> = config.pages[1]
             .buttons
             .iter()
             .map(|b| b.action.clone().unwrap())
@@ -836,5 +1113,346 @@ mod tests {
         assert!(text.contains(r#""kind":"micMute""#));
         assert!(text.contains(r#""kind":"folder""#));
         assert!(text.contains(r#""id":"m""#));
+    }
+
+    // ---- editable panel: schema, migration and layout validation ----
+
+    const LEGACY_FIXTURE: &str = include_str!("testdata/config-v0.json");
+
+    fn page_by_id<'a>(config: &'a Config, id: &str) -> &'a Page {
+        config.pages.iter().find(|p| p.id == id).unwrap()
+    }
+
+    #[test]
+    fn legacy_config_loads_unchanged_and_gains_the_sensors_page() {
+        let original: Config = serde_json::from_str(LEGACY_FIXTURE).unwrap();
+        assert_eq!(original.schema_version, 0);
+        let config = load_json("config-legacy", LEGACY_FIXTURE);
+        assert_eq!(config.theme, Theme::Terminal);
+        assert_eq!(config.schema_version, SCHEMA_VERSION);
+        // The sensors page goes first (it was the hardcoded first screen); the rest is as it was.
+        assert_eq!(config.pages[0].id, SENSORS_PAGE_ID);
+        assert_eq!(config.pages[1..], original.pages[..]);
+        let example = page_by_id(&config, "example");
+        assert_eq!((example.columns, example.rows), (3, 2));
+        assert!(example.buttons.iter().all(|b| b.placement().is_none()));
+        assert!(example.indicators.is_empty());
+        // Unplaced buttons are written back without placement keys.
+        let text = serde_json::to_string(example).unwrap();
+        assert!(!text.contains("\"x\"") && !text.contains("\"w\""));
+        assert!(config.has_button("back") && config.uses_mic());
+    }
+
+    #[test]
+    fn migration_runs_once_and_never_duplicates_the_page() {
+        let dir = temp_dir("config-migrate");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), LEGACY_FIXTURE).unwrap();
+        let mut config = load_or_create(&dir).unwrap();
+        // The user deletes the sensors page and saves: it must stay deleted.
+        config.pages.retain(|p| p.id != SENSORS_PAGE_ID);
+        save(&dir, &config).unwrap();
+        let again = load_or_create(&dir).unwrap();
+        assert!(again.pages.iter().all(|p| p.id != SENSORS_PAGE_ID));
+        assert_eq!(again.schema_version, SCHEMA_VERSION);
+        let _ = std::fs::remove_dir_all(dir);
+
+        let own = load_json(
+            "config-migrate-own",
+            r#"{"pages":[{"id":"x","name":"X","columns":2,"rows":2,"buttons":[]},
+                         {"id":"sensors","name":"Mine","columns":4,"rows":2,"buttons":[]}]}"#,
+        );
+        assert_eq!(own.pages.len(), 2);
+        assert_eq!(own.pages[0].id, "x");
+        assert_eq!(page_by_id(&own, SENSORS_PAGE_ID).name, "Mine");
+
+        let empty = load_json("config-migrate-empty", r#"{"pages":[]}"#);
+        assert_eq!(empty.pages.len(), 1);
+        assert_eq!(empty.pages[0].id, SENSORS_PAGE_ID);
+    }
+
+    #[test]
+    fn missing_grid_and_indicators_take_defaults() {
+        let config = load_json(
+            "config-defaults",
+            r#"{"schemaVersion":1,"pages":[{"id":"p","name":"P"}]}"#,
+        );
+        let page = &config.pages[0];
+        assert_eq!((page.columns, page.rows), (12, 6));
+        assert!(page.buttons.is_empty() && page.indicators.is_empty());
+    }
+
+    #[test]
+    fn default_sensors_page_is_layout_c() {
+        let page = sensors_page();
+        let find = |id: &str| {
+            let i = page
+                .indicators
+                .iter()
+                .find(|i| i.id == format!("sensors-{id}"))
+                .unwrap();
+            (i.style, i.x, i.y, i.w, i.h)
+        };
+        assert_eq!((page.columns, page.rows), (12, 6));
+        assert_eq!(find("gpu"), (IndicatorStyle::Needle, 0, 0, 4, 3));
+        assert_eq!(find("fps"), (IndicatorStyle::Number, 4, 0, 4, 2));
+        assert_eq!(find("limits"), (IndicatorStyle::Limits, 4, 2, 4, 1));
+        assert_eq!(find("cpu"), (IndicatorStyle::Needle, 8, 0, 4, 3));
+        assert_eq!(find("cores"), (IndicatorStyle::Cores, 0, 3, 12, 1));
+        assert_eq!(find("ram"), (IndicatorStyle::Bar, 0, 5, 6, 1));
+        assert_eq!(find("vram"), (IndicatorStyle::Bar, 6, 5, 6, 1));
+        let readouts = page
+            .indicators
+            .iter()
+            .filter(|i| i.style == IndicatorStyle::Text)
+            .count();
+        assert_eq!((readouts, page.indicators.len()), (6, 13));
+        let gpu = &page.indicators[0];
+        assert_eq!(gpu.sensor, SensorId::GpuTemp);
+        assert_eq!(gpu.red_from, Some(85.0));
+        assert_eq!(
+            gpu.load,
+            Some(Load {
+                mode: LoadMode::Bar,
+                sensor: SensorId::GpuLoad
+            })
+        );
+        // It passes the strict validator untouched, so "reset" can always be saved.
+        let config = Config {
+            pages: vec![page.clone()],
+            ..Config::default()
+        };
+        assert_eq!(config.clone().validated().unwrap(), config);
+    }
+
+    fn page_json(buttons: &str, indicators: &str) -> Config {
+        serde_json::from_str(&format!(
+            r#"{{"schemaVersion":1,"pages":[{{"id":"p","name":"P","columns":4,"rows":3,
+               "buttons":[{buttons}],"indicators":[{indicators}]}}]}}"#
+        ))
+        .unwrap()
+    }
+
+    fn ind(id: &str, x: u8, y: u8, w: u8, h: u8) -> String {
+        format!(
+            r#"{{"id":"{id}","style":"ring","x":{x},"y":{y},"w":{w},"h":{h},"sensor":"gpu.temp"}}"#
+        )
+    }
+
+    fn btn(id: &str, x: u8, y: u8, w: u8, h: u8) -> String {
+        format!(r#"{{"id":"{id}","label":"B","x":{x},"y":{y},"w":{w},"h":{h}}}"#)
+    }
+
+    fn strict_error(config: Config) -> String {
+        config.validated().unwrap_err().to_string()
+    }
+
+    #[test]
+    fn placed_buttons_and_indicators_share_the_grid() {
+        let config = page_json(&btn("b", 0, 0, 2, 1), &ind("i", 2, 0, 2, 2));
+        let ok = config.clone().validated().unwrap();
+        assert_eq!(ok, config);
+        assert!(ok.has_button("b") && !ok.has_button("i"));
+    }
+
+    #[test]
+    fn overlaps_and_out_of_grid_elements_are_refused() {
+        let msg = strict_error(page_json(&btn("b", 0, 0, 2, 2), &ind("i", 1, 1, 2, 2)));
+        assert!(
+            msg.contains("indicator \"i\"") && msg.contains("overlaps"),
+            "{msg}"
+        );
+        let msg = strict_error(page_json(
+            "",
+            &format!("{},{}", ind("a", 0, 0, 2, 2), ind("b", 1, 0, 1, 1)),
+        ));
+        assert!(
+            msg.contains("indicator \"b\"") && msg.contains("overlaps"),
+            "{msg}"
+        );
+        let msg = strict_error(page_json("", &ind("i", 3, 0, 2, 1)));
+        assert!(msg.contains("does not fit"), "{msg}");
+        let msg = strict_error(page_json(&btn("b", 0, 2, 1, 2), ""));
+        assert!(msg.contains("does not fit"), "{msg}");
+        let msg = strict_error(page_json(&btn("b", 0, 0, 0, 1), ""));
+        assert!(msg.contains("does not fit"), "{msg}");
+        // u8 arithmetic cannot wrap around.
+        let msg = strict_error(page_json(&btn("b", 250, 0, 250, 1), ""));
+        assert!(msg.contains("does not fit"), "{msg}");
+    }
+
+    #[test]
+    fn partial_placement_and_duplicate_ids_are_refused() {
+        let msg = strict_error(page_json(r#"{"id":"b","label":"B","x":1,"y":1}"#, ""));
+        assert!(msg.contains("given together"), "{msg}");
+        // Buttons and indicators share one id space.
+        let msg = strict_error(page_json(
+            &btn("same", 0, 0, 1, 1),
+            &ind("same", 2, 0, 1, 1),
+        ));
+        assert!(msg.contains("duplicate id"), "{msg}");
+        let msg = strict_error(page_json("", &ind("", 0, 0, 1, 1)));
+        assert!(msg.contains("empty or too long id"), "{msg}");
+    }
+
+    #[test]
+    fn unreadable_or_unsafe_indicators_never_reset_the_config() {
+        let bad_sensor = ind("x", 0, 0, 1, 1).replace("gpu.temp", "gpu.nuke");
+        let with_action = ind("y", 1, 0, 1, 1)
+            .replace("}", r#","action":{"kind":"launch","target":"calc.exe"}}"#);
+        let config = page_json(
+            &btn("keep", 3, 2, 1, 1),
+            &format!("{bad_sensor},{with_action},{}", ind("z", 2, 0, 1, 1)),
+        );
+        assert_eq!(config.pages[0].indicators.len(), 3);
+        let msg = strict_error(config.clone());
+        assert!(msg.contains("unreadable"), "{msg}");
+        assert!(!msg.contains("calc.exe"), "{msg}");
+        // Loading from disk keeps everything that is valid and drops the bad entries.
+        let loaded = load_json(
+            "config-bad-indicators",
+            &serde_json::to_string(&serde_json::json!({
+                "schemaVersion": 1,
+                "theme": "terminal",
+                "pages": [{"id":"p","name":"P","columns":4,"rows":3,
+                  "buttons":[{"id":"keep","label":"B","x":3,"y":2,"w":1,"h":1}],
+                  "indicators":[{"id":"x","style":"ring","x":0,"y":0,"w":1,"h":1,"sensor":"gpu.nuke"},
+                                {"id":"z","style":"ring","x":2,"y":0,"w":1,"h":1,"sensor":"gpu.temp"}]}]
+            }))
+            .unwrap(),
+        );
+        assert_eq!(loaded.theme, Theme::Terminal);
+        assert!(loaded.has_button("keep"));
+        assert_eq!(loaded.pages[0].indicators.len(), 1);
+        assert_eq!(loaded.pages[0].indicators[0].id, "z");
+    }
+
+    #[test]
+    fn style_minimums_ranges_and_sensor_kinds_are_enforced() {
+        let msg = strict_error(page_json(
+            "",
+            r#"{"id":"n","style":"needle","x":0,"y":0,"w":1,"h":1,"sensor":"gpu.temp"}"#,
+        ));
+        assert!(msg.contains("too small"), "{msg}");
+        let msg = strict_error(page_json(
+            "",
+            r#"{"id":"n","style":"bar","x":0,"y":0,"w":1,"h":1,"sensor":"gpu.temp","min":5,"max":5}"#,
+        ));
+        assert!(msg.contains("minimum must be lower"), "{msg}");
+        let msg = strict_error(page_json(
+            "",
+            r#"{"id":"n","style":"cores","x":0,"y":0,"w":2,"h":1,"sensor":"gpu.temp"}"#,
+        ));
+        assert!(msg.contains("cannot be drawn"), "{msg}");
+        let msg = strict_error(page_json(
+            "",
+            r#"{"id":"n","style":"ring","x":0,"y":0,"w":1,"h":1,"sensor":"gpu.temp","redFrom":500,"color":"red"}"#,
+        ));
+        assert!(msg.contains("red zone") && msg.contains("#rgb"), "{msg}");
+    }
+
+    #[test]
+    fn elements_per_page_are_capped() {
+        let mut config = page_json("", "");
+        config.pages[0].columns = 12;
+        config.pages[0].rows = 12;
+        config.pages[0].indicators = (0..MAX_ELEMENTS_PER_PAGE as u8 + 1)
+            .map(|n| serde_json::from_str(&ind(&format!("i{n}"), n % 12, n / 12, 1, 1)).unwrap())
+            .collect();
+        let msg = strict_error(config.clone());
+        assert!(msg.contains("too many elements"), "{msg}");
+        let loaded = config.sanitized();
+        assert_eq!(loaded.pages[0].indicators.len(), MAX_ELEMENTS_PER_PAGE);
+    }
+
+    #[test]
+    fn legacy_pages_keep_their_index_grid_without_layout_checks() {
+        // Three buttons in a 1x1 grid is odd but it is how old configs behave; nothing is dropped.
+        let config = load_json(
+            "config-legacy-grid",
+            r#"{"schemaVersion":1,"pages":[{"id":"p","name":"P","columns":1,"rows":1,
+               "buttons":[{"id":"a","label":"a"},{"id":"b","label":"b"},{"id":"c","label":"c"}]}]}"#,
+        );
+        assert_eq!(config.pages[0].buttons.len(), 3);
+    }
+
+    #[test]
+    fn unplaced_buttons_on_a_laid_out_page_use_their_index_cell() {
+        // Index 0 -> (0,0), 1 -> (1,0), 2 -> (2,0) on a 4x3 grid.
+        let buttons = r#"{"id":"a","label":"a"},{"id":"b","label":"b"},{"id":"c","label":"c"}"#;
+        let ok = page_json(buttons, &ind("i", 3, 0, 1, 3));
+        assert!(ok.validated().is_ok());
+        let msg = strict_error(page_json(buttons, &ind("i", 1, 0, 1, 1)));
+        assert!(
+            msg.contains("indicator \"i\"") && msg.contains("overlaps"),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn indicators_never_resolve_as_buttons() {
+        let config = Config::default();
+        assert!(!config.pages[0].indicators.is_empty());
+        for indicator in &config.pages[0].indicators {
+            assert!(!config.has_button(&indicator.id), "{}", indicator.id);
+            assert!(config.find_button(&indicator.id).is_none());
+        }
+        assert!(config.has_button("example-1"));
+    }
+
+    #[test]
+    fn panel_layout_carries_indicators_and_placement_but_nothing_executable() {
+        let config = Config::default();
+        let view = config.panel_pages();
+        let sensors = &view[0];
+        assert_eq!(sensors["id"], SENSORS_PAGE_ID);
+        assert_eq!(sensors["indicators"].as_array().unwrap().len(), 13);
+        assert_eq!(sensors["indicators"][0]["sensor"], "gpu.temp");
+        assert_eq!(sensors["indicators"][0]["load"]["sensor"], "gpu.load");
+        assert!(view[1]["indicators"].as_array().unwrap().is_empty());
+        assert!(view[1]["buttons"][0].get("x").is_none());
+
+        let placed = page_json(&btn("b", 1, 1, 2, 1), "");
+        let button = &placed.panel_pages()[0]["buttons"][0];
+        assert_eq!(
+            (button["x"].clone(), button["w"].clone()),
+            (1.into(), 2.into())
+        );
+        let text = view.to_string();
+        for forbidden in ["\"action\":{\"kind\":\"launch\"", "target", "combo", "args"] {
+            assert!(!text.contains(forbidden), "{forbidden} leaked");
+        }
+    }
+
+    #[test]
+    fn the_element_cap_never_touches_legacy_pages() {
+        let buttons = (0..70)
+            .map(|n| format!(r#"{{"id":"b{n}","label":"b"}}"#))
+            .collect::<Vec<_>>()
+            .join(",");
+        let json = format!(
+            r#"{{"schemaVersion":1,"pages":[{{"id":"p","name":"P","columns":12,"rows":12,"buttons":[{buttons}]}}]}}"#
+        );
+        let loaded = load_json("config-legacy-70", &json);
+        assert_eq!(loaded.pages[0].buttons.len(), 70);
+        // Once the page uses the layout the cap applies.
+        let mut laid_out: Config = serde_json::from_str(&json).unwrap();
+        laid_out.pages[0].indicators = vec![serde_json::from_str(&ind("i", 11, 11, 1, 1)).unwrap()];
+        assert!(strict_error(laid_out).contains("too many elements"));
+    }
+
+    #[test]
+    fn a_broken_indicators_value_does_not_reset_the_config() {
+        for bad in ["null", "5", r#""x""#, "{}"] {
+            let json = format!(
+                r#"{{"schemaVersion":1,"theme":"terminal","pages":[{{"id":"p","name":"P","columns":3,"rows":2,
+                   "buttons":[{{"id":"keep","label":"K"}}],"indicators":{bad}}}]}}"#
+            );
+            let config: Config = serde_json::from_str(&json).unwrap();
+            assert!(strict_error(config).contains("unreadable"), "{bad}");
+            let loaded = load_json("config-bad-list", &json);
+            assert_eq!(loaded.theme, Theme::Terminal, "{bad}");
+            assert!(loaded.has_button("keep"), "{bad}");
+        }
     }
 }

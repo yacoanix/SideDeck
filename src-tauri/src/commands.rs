@@ -1,11 +1,12 @@
 //! Tauri commands exposed to the editor window.
 
-use crate::config::Config;
+use crate::config::{Config, Page};
 use crate::editor::{self, DeviceInfo, KeyCheck};
 use crate::error::{AppError, Result};
 use crate::lan::LanStatus;
 use crate::security::pair_tag;
 use crate::sensors::Sources;
+use crate::sensors::catalog::SensorInfo;
 use crate::state::{AdbDevice, AppState, lock};
 use crate::tray::{self, TrayState};
 use serde::Serialize;
@@ -130,6 +131,19 @@ pub fn key_names() -> Vec<String> {
 #[tauri::command]
 pub fn validate_keys(combo: Vec<String>) -> KeyCheck {
     editor::validate_keys(&combo)
+}
+
+/// Every sensor an indicator may use, with unit, range and whether it is delivered yet.
+#[tauri::command]
+pub fn sensor_catalog() -> &'static [SensorInfo] {
+    crate::sensors::catalog::SENSORS
+}
+
+/// A fresh default "Sensors" page. Nothing is saved: the editor swaps it into its draft, so the
+/// user can still discard the change.
+#[tauri::command]
+pub fn reset_default_page() -> Page {
+    crate::config::sensors_page()
 }
 
 /// Whether SideDeck starts with Windows.

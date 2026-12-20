@@ -1,14 +1,17 @@
 //! Sensor snapshot: hardware readings merged per field from SideDeck's own readers (NVML, Windows
 //! counters), the optional LibreHardwareMonitor web server and MSI Afterburner, plus RTSS for the
-//! FPS, sampled once per second.
+//! FPS and the driverless system readings (disk, network, uptime), sampled once per second.
 
 pub mod afterburner;
+pub mod catalog;
 mod cpu;
 pub mod lhm;
 mod nvml;
 mod perf;
 pub mod rtss;
+pub mod system;
 mod win;
+mod winsys;
 
 use crate::config::SensorsConfig;
 use afterburner::{GPU_INDEX_AGGREGATE, MahmData};
@@ -33,6 +36,7 @@ pub struct Snapshot {
     pub cpu: Cpu,
     pub ram: Ram,
     pub fps: Fps,
+    pub system: system::System,
     pub sources: Sources,
 }
 
@@ -272,6 +276,8 @@ pub struct Readings<'a> {
     pub mahm: Option<&'a MahmData>,
     /// `Err` when RTSS does not answer, `Ok(None)` when it runs without a hooked game.
     pub fps: Result<Option<AppFps>, RtssError>,
+    /// Disk, network and uptime readings of this tick.
+    pub system: system::System,
 }
 
 /// Combines the raw readings into a [`Snapshot`]. Pure: all I/O happens in the caller.
@@ -303,6 +309,7 @@ pub fn build_snapshot(r: &Readings, names: &Names, ram: Option<(u64, u64)>) -> S
             total_mb: ram.map(|(total, _)| total / BYTES_PER_MB),
         },
         fps: fps_out,
+        system: r.system.clone(),
         sources: Sources {
             native: r.native.is_some(),
             lhm: r.lhm.is_some(),
@@ -319,6 +326,7 @@ struct Sampler {
     nvml: nvml::Nvml,
     cpu: cpu::CpuReader,
     lhm: lhm::Client,
+    system: system::SystemReader,
 }
 
 impl Sampler {
@@ -331,6 +339,7 @@ impl Sampler {
             nvml: nvml::Nvml::default(),
             cpu: cpu::CpuReader::default(),
             lhm: lhm::Client::new(config.lhm_port),
+            system: system::SystemReader::default(),
             config,
         }
     }
@@ -368,6 +377,7 @@ impl Sampler {
                 lhm: lhm.as_ref(),
                 mahm: mahm.as_ref(),
                 fps,
+                system: self.system.read(),
             },
             &self.names,
             win::memory_status(),
@@ -450,6 +460,7 @@ mod tests {
             lhm,
             mahm,
             fps: Err(RtssError::Unavailable),
+            system: system::System::default(),
         }
     }
 
@@ -510,6 +521,37 @@ mod tests {
         assert_eq!(json["sources"]["native"], false);
         assert_eq!(json["sources"]["lhm"], false);
         assert!(json["ram"]["usedMb"].is_null());
+    }
+
+    #[test]
+    fn system_readings_reach_the_snapshot() {
+        let r = Readings {
+            system: system::System {
+                disk_read: Some(12.5),
+                net_down: Some(80.0),
+                uptime_hours: Some(3.5),
+                disks: vec![system::Disk {
+                    drive: "C:".into(),
+                    free_gb: 100.0,
+                    total_gb: 500.0,
+                    system: true,
+                }],
+                ..system::System::default()
+            },
+            ..readings(None, None, None)
+        };
+        let json = serde_json::to_value(build_snapshot(&r, &names(), None)).unwrap();
+        assert_eq!(json["system"]["diskRead"], 12.5);
+        assert!(json["system"]["diskWrite"].is_null());
+        assert_eq!(json["system"]["netDown"], 80.0);
+        assert_eq!(json["system"]["uptimeHours"], 3.5);
+        assert_eq!(json["system"]["disks"][0]["drive"], "C:");
+        assert_eq!(json["system"]["disks"][0]["freeGb"], 100.0);
+        // Present even when nothing could be read.
+        let empty =
+            serde_json::to_value(build_snapshot(&readings(None, None, None), &names(), None))
+                .unwrap();
+        assert_eq!(empty["system"]["disks"], serde_json::json!([]));
     }
 
     #[test]

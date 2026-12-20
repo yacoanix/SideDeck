@@ -45,7 +45,7 @@ export function newId(prefix: string): string {
 }
 
 export function newPage(name: string): Page {
-  return { id: newId("p"), name, columns: 4, rows: 3, buttons: [] };
+  return { id: newId("p"), name, columns: 4, rows: 3, buttons: [], indicators: [] };
 }
 
 export function newButton(): Button {
