@@ -12,7 +12,28 @@
     rolling: true, // numbers count from the old to the new value instead of jumping
     numFps: 30, // cap of the shared counter loop
     emaAlpha: 0.5, // data smoothing of numeric sensors (1 = off)
+    ease: "linear", // "linear" or "ease-out", for the transitions and the rolling numbers
   };
+  /* The three animation modes the PC config offers ("animation" in the layout message). */
+  var ANIMATIONS = {
+    continuous: { animMs: 1000, rolling: true, numFps: 30, ease: "linear" },
+    smooth: { animMs: 600, rolling: true, numFps: 15, ease: "ease-out" },
+    off: { animMs: 0, rolling: false, numFps: 30, ease: "linear" },
+  };
+  /* Applies a mode by name; anything unknown means the default. Returns the mode used. */
+  function applyAnimation(settings, name) {
+    var mode = Object.prototype.hasOwnProperty.call(ANIMATIONS, name) ? name : "continuous";
+    var m = ANIMATIONS[mode];
+    settings.animMs = m.animMs;
+    settings.rolling = m.rolling;
+    settings.numFps = m.numFps;
+    settings.ease = m.ease;
+    return mode;
+  }
+  /* Progress 0..1 of an animation at linear progress `p`. */
+  function easeOf(ease, p) {
+    return ease === "ease-out" ? 1 - Math.pow(1 - p, 3) : p;
+  }
   var ND = "--"; // a value that is not available
   var DIGIT_EM = 0.6; // width of a tabular digit, in em (generous for Roboto and friends)
   var MIN_FONT = 10;
@@ -260,9 +281,9 @@
     return Math.max(fmt(min, dec).length, fmt(max, dec).length, ND.length);
   }
   /* Where a counter is `now`, going linearly from `from` to `to` during `dur` ms from `t0`. */
-  function counterAt(from, to, t0, dur, now) {
+  function counterAt(from, to, t0, dur, now, ease) {
     if (!(dur > 0)) return to;
-    return from + (to - from) * clamp((now - t0) / dur, 0, 1);
+    return from + (to - from) * easeOf(ease, clamp((now - t0) / dur, 0, 1));
   }
 
   /* The rolling numbers. A counter owns a text node (anything with `nodeValue`); the manager
@@ -293,7 +314,7 @@
         last = t;
         for (var i = active.length - 1; i >= 0; i--) {
           var c = active[i];
-          c.cur = counterAt(c.from, c.to, c.t0, settings.animMs, t);
+          c.cur = counterAt(c.from, c.to, c.t0, settings.animMs, t, settings.ease);
           if (t - c.t0 >= settings.animMs) {
             c.cur = c.to;
             active.splice(i, 1);
@@ -465,6 +486,8 @@
 
   root.SDCore = {
     SETTINGS: SETTINGS,
+    ANIMATIONS: ANIMATIONS,
+    applyAnimation: applyAnimation,
     STRINGS: STRINGS,
     SECONDARY_NAME: SECONDARY_NAME,
     SENSORS: SENSORS,

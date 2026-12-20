@@ -124,6 +124,15 @@ describe("panel page navigation", () => {
   });
 });
 
+describe("panel reload on update", () => {
+  it("reloads when a later layout comes from a different build", () => {
+    const source = read("panel.js");
+    expect(source).toMatch(/loadedBuild !== layout\.build/);
+    expect(source).toMatch(/location\.reload\(\)/);
+    expect(source).toMatch(/SDInd\.setAnimation\(layout\.animation\)/);
+  });
+});
+
 describe("indicators are display-only", () => {
   it("never send anything, store anything or reach the network", () => {
     for (const file of ["core.js", "indicators.js"]) {

@@ -549,10 +549,14 @@
     setStrings: function (strings) {
       S = strings;
     },
-    /* Applies the animation settings to the stylesheet (the transitions run in CSS). */
-    applySettings: function () {
+    /* Switches the animation mode ("continuous", "smooth" or "off") and applies it to the
+     * stylesheet (the transitions run in CSS). Returns the mode used. */
+    setAnimation: function (name) {
+      var mode = C.applyAnimation(C.SETTINGS, name);
       var st = document.documentElement.style;
       st.setProperty("--td", C.SETTINGS.animMs + "ms");
+      st.setProperty("--te", C.SETTINGS.ease);
+      return mode;
     },
   };
 })(typeof window !== "undefined" ? window : this);

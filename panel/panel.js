@@ -25,7 +25,7 @@
   var S = C.STRINGS[lang];
   document.documentElement.lang = lang;
   SDInd.setStrings(S);
-  SDInd.applySettings();
+  SDInd.setAnimation("continuous");
   document.getElementById("pair-title").textContent = S.pairTitle;
   document.getElementById("back").textContent = S.back;
 
@@ -471,7 +471,19 @@
     showFolder();
   }
 
+  // Files of the PC build this page was loaded from. A different build in a later layout means
+  // the PC app was updated while this page stayed open: reload to get the new files.
+  var loadedBuild = "";
+
   function applyLayout(layout, raw) {
+    if (typeof layout.build === "string" && layout.build) {
+      if (loadedBuild && loadedBuild !== layout.build) {
+        location.reload();
+        return;
+      }
+      loadedBuild = layout.build;
+    }
+    SDInd.setAnimation(layout.animation);
     document.documentElement.setAttribute(
       "data-theme",
       layout.theme === "terminal" ? "terminal" : "dark",

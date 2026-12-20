@@ -23,7 +23,13 @@ interface Manager {
   writes(): number;
 }
 interface Core {
-  SETTINGS: { animMs: number; rolling: boolean; numFps: number; emaAlpha: number };
+  SETTINGS: {
+    animMs: number;
+    rolling: boolean;
+    numFps: number;
+    emaAlpha: number;
+    ease: string;
+  };
   STRINGS: Record<string, Record<string, string>>;
   SENSORS: Record<string, Row>;
   resolve(
@@ -35,7 +41,8 @@ interface Core {
   makeSmoother(alpha: number): (v: Record<string, unknown>) => Record<string, unknown>;
   fmt(v: number | null, dec: number): string;
   widestChars(min: number, max: number, dec: number): number;
-  counterAt(from: number, to: number, t0: number, dur: number, now: number): number;
+  counterAt(from: number, to: number, t0: number, dur: number, now: number, ease?: string): number;
+  applyAnimation(settings: Core["SETTINGS"], name: string): string;
   makeCounters(
     settings: Core["SETTINGS"],
     raf: (f: (t: number) => void) => number,
@@ -474,6 +481,26 @@ describe("geometry helpers", () => {
     expect(C.ledsLit(-1, 12)).toBe(0);
     const d = C.sparkPath([0, 50, null, 100], 0, 100, 120, 40);
     expect(d.startsWith("M0.0 38.0L40.0 20.0L80.0 20.0L120.0 2.0")).toBe(true);
+  });
+});
+
+describe("animation modes", () => {
+  it("apply the three presets and fall back to continuous", () => {
+    const s = { ...C.SETTINGS };
+    expect(C.applyAnimation(s, "smooth")).toBe("smooth");
+    expect(s).toMatchObject({ animMs: 600, rolling: true, numFps: 15, ease: "ease-out" });
+    expect(C.applyAnimation(s, "off")).toBe("off");
+    expect(s).toMatchObject({ animMs: 0, rolling: false });
+    for (const bad of ["bogus", undefined, null, "toString", "__proto__"]) {
+      expect(C.applyAnimation(s, bad as string), String(bad)).toBe("continuous");
+      expect(s).toMatchObject({ animMs: 1000, rolling: true, numFps: 30, ease: "linear" });
+    }
+  });
+
+  it("ease-out moves faster at the start than linear does", () => {
+    expect(C.counterAt(0, 100, 0, 1000, 500, "linear")).toBe(50);
+    expect(C.counterAt(0, 100, 0, 1000, 500, "ease-out")).toBeGreaterThan(80);
+    expect(C.counterAt(0, 100, 0, 1000, 1000, "ease-out")).toBe(100);
   });
 });
 

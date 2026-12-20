@@ -231,18 +231,31 @@ pub async fn run(state: Arc<AppState>) {
     }
 }
 
+/// Panel files are always revalidated (`no-cache`) and carry the build id as ETag, so a device
+/// that already has the current files gets a cheap 304 and one with stale files gets the new ones.
 async fn static_file(req: Request) -> Response {
-    match assets::find(req.uri().path()) {
-        Some(asset) => (
-            [
-                (header::CONTENT_TYPE, asset.mime),
-                (header::CACHE_CONTROL, "no-cache"),
-            ],
-            asset.bytes,
-        )
-            .into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
+    let Some(asset) = assets::find(req.uri().path()) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let etag = format!("\"{}\"", assets::build_id());
+    let fresh = req
+        .headers()
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|t| t.trim() == etag));
+    let headers = [
+        (header::CACHE_CONTROL, "no-cache".to_owned()),
+        (header::ETAG, etag),
+    ];
+    if fresh {
+        return (StatusCode::NOT_MODIFIED, headers).into_response();
     }
+    (
+        [(header::CONTENT_TYPE, asset.mime.to_owned())],
+        headers,
+        asset.bytes,
+    )
+        .into_response()
 }
 
 #[derive(Deserialize)]
@@ -432,6 +445,8 @@ pub fn layout_message(config: &Config) -> serde_json::Value {
     serde_json::json!({
         "type": "layout",
         "theme": config.theme,
+        "animation": config.animation,
+        "build": assets::build_id(),
         "pages": config.panel_pages(),
     })
 }
@@ -881,6 +896,52 @@ mod tests {
         assert!(lower.contains("referrer-policy: no-referrer"));
         assert!(lower.contains("x-frame-options: deny"));
         assert!(res.contains("SideDeck"));
+    }
+
+    #[tokio::test]
+    async fn panel_files_revalidate_with_the_build_id_as_etag() {
+        let (port, _state, _fp) = start().await;
+        let get = |extra: &'static str| {
+            format!(
+                "GET /panel.js HTTP/1.1\r\nHost: localhost:{port}\r\n{extra}Connection: close\r\n\r\n"
+            )
+        };
+        let first = http(port, &get("")).await;
+        let lower = first.to_ascii_lowercase();
+        let etag = format!("etag: \"{}\"", assets::build_id());
+        assert!(first.starts_with("HTTP/1.1 200"), "{first}");
+        assert!(lower.contains("cache-control: no-cache"));
+        assert!(lower.contains(&etag), "{first}");
+        // The security headers (CSP) are still there.
+        assert!(lower.contains("content-security-policy: default-src 'none'"));
+        let cond = format!("If-None-Match: \"{}\"\r\n", assets::build_id());
+        let cond: &'static str = Box::leak(cond.into_boxed_str());
+        let second = http(port, &get(cond)).await;
+        assert!(second.starts_with("HTTP/1.1 304"), "{second}");
+        assert!(
+            second
+                .to_ascii_lowercase()
+                .contains("content-security-policy")
+        );
+        let stale = http(port, &get("If-None-Match: \"old\"\r\n")).await;
+        assert!(stale.starts_with("HTTP/1.1 200"), "{stale}");
+        // A foreign Host is still refused, with or without validators.
+        let evil = http(
+            port,
+            "GET /panel.js HTTP/1.1\r\nHost: evil.com\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(evil.starts_with("HTTP/1.1 403"), "{evil}");
+    }
+
+    #[test]
+    fn layout_message_carries_the_animation_and_build_id() {
+        let mut config = Config::default();
+        config.animation = crate::config::Animation::Smooth;
+        let m = layout_message(&config);
+        assert_eq!(m["animation"], "smooth");
+        assert_eq!(m["build"], assets::build_id());
+        assert!(m["pages"].is_array());
     }
 
     #[tokio::test]

@@ -10,7 +10,8 @@
   --bar: #1a1713;
   --warn: #ff6b4a;
   --caution: #ffcf40;
-  --td: 1s;
+  --td: 1000ms;
+  --te: linear;
 }
 [data-theme="terminal"] {
   --card: #010901;
@@ -232,7 +233,7 @@ h2 {
 }
 .dial .nd {
   transform-origin: 100px 100px;
-  transition: transform var(--td) linear;
+  transition: transform var(--td) var(--te);
   fill: var(--c, var(--accent));
 }
 .dial .hub {
@@ -268,7 +269,7 @@ h2 {
   stroke-width: 5;
   stroke-dasharray: 100 100;
   stroke-dashoffset: 100;
-  transition: stroke-dashoffset var(--td) linear;
+  transition: stroke-dashoffset var(--td) var(--te);
 }
 .dial .mt {
   fill: var(--value);
@@ -302,7 +303,7 @@ h2 {
   bottom: 0;
   left: 0;
   background: var(--c, var(--fill));
-  transition: transform var(--td) linear;
+  transition: transform var(--td) var(--te);
 }
 .side .vb i {
   transform-origin: bottom;
@@ -340,7 +341,7 @@ h2 {
   stroke: var(--c, var(--accent));
   stroke-dasharray: 100 100;
   stroke-dashoffset: 100;
-  transition: stroke-dashoffset var(--td) linear;
+  transition: stroke-dashoffset var(--td) var(--te);
 }
 .ring .fl.hot {
   stroke: var(--warn);

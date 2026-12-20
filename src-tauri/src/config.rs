@@ -38,6 +38,8 @@ pub struct Config {
     pub sensors: SensorsConfig,
     /// Color theme of the tablet panel.
     pub theme: Theme,
+    /// How the panel animates value changes (display only).
+    pub animation: Animation,
     /// Pages shown on the panel, in order.
     pub pages: Vec<Page>,
     /// Version of the config layout. Files written before the editable panel have none (0) and
@@ -90,6 +92,21 @@ pub enum Theme {
     /// Neutral dark with an amber accent.
     #[default]
     Dark,
+}
+
+/// How the tablet panel animates value changes. It only changes how the panel draws: the PC
+/// sends this word and nothing else about it. An unknown value in the file reads as the default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Animation {
+    /// Short ease-out transitions and rolling numbers at 15 fps.
+    Smooth,
+    /// No transitions, numbers jump.
+    Off,
+    /// Linear 1 s transitions and rolling numbers (30 fps).
+    #[default]
+    #[serde(other)]
+    Continuous,
 }
 
 /// Default grid of a page that does not say its size.
@@ -198,6 +215,7 @@ impl Default for Config {
             adb_auto_open: false,
             sensors: SensorsConfig::default(),
             theme: Theme::default(),
+            animation: Animation::default(),
             pages: vec![sensors_page(), example_page()],
             schema_version: SCHEMA_VERSION,
         }
@@ -1439,6 +1457,37 @@ mod tests {
         let mut laid_out: Config = serde_json::from_str(&json).unwrap();
         laid_out.pages[0].indicators = vec![serde_json::from_str(&ind("i", 11, 11, 1, 1)).unwrap()];
         assert!(strict_error(laid_out).contains("too many elements"));
+    }
+
+    #[test]
+    fn animation_defaults_to_continuous_and_old_files_still_load() {
+        assert_eq!(Config::default().animation, Animation::Continuous);
+        // A file written before the setting existed.
+        let old: Config = serde_json::from_str(r#"{"theme":"terminal","pages":[]}"#).unwrap();
+        assert_eq!(old.animation, Animation::Continuous);
+        assert_eq!(old.theme, Theme::Terminal);
+        for (word, want) in [
+            ("continuous", Animation::Continuous),
+            ("smooth", Animation::Smooth),
+            ("off", Animation::Off),
+            ("bogus", Animation::Continuous),
+        ] {
+            let json = format!(r#"{{"animation":"{word}","pages":[]}}"#);
+            let c: Config = serde_json::from_str(&json).unwrap();
+            assert_eq!(c.animation, want, "{word}");
+        }
+        assert_eq!(
+            serde_json::to_value(Animation::Smooth).unwrap(),
+            serde_json::json!("smooth")
+        );
+        // It survives a save and load, and the strict validator accepts it.
+        let c = Config {
+            animation: Animation::Off,
+            ..Config::default()
+        };
+        assert_eq!(c.clone().validated().unwrap().animation, Animation::Off);
+        let back: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back.animation, Animation::Off);
     }
 
     #[test]
