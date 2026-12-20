@@ -91,8 +91,8 @@ certificate fingerprint bytes)`, as four Crockford base32 characters (`security:
   case and with spaces (Crockford aliases I/L = 1, O = 0).
   _Strength, honestly:_ the tag is 20 bits. An impostor never learns the code (it is not sent to it), so it cannot
   compute the tag for its own certificate and can only hope to present a certificate whose tag happens to equal
-  the typed one: about one chance in a million per attempt, and every attempt needs the user to type a fresh code
-  into the tablet. The code itself is single use, expires after 120 s and is locked out after 5 failures, so the
+  the typed one: about one chance in a million (2^-20) per attempt. A mismatch is detected locally on the tablet, so the
+  user may retry with the same code and nothing leaks. The code itself is single use, expires after 120 s and is locked out after 5 failures, so the
   captured-code attack (a hostile tablet app on the loopback port, or an impostor on the LAN, harvesting the code to
   redeem it on the real PC) no longer works. Over TLS the response also carries `certProof =
 base64url(HMAC-SHA256(key = code, msg = fingerprint))` (vector in `cert_proof_known_vector`), which the tablet

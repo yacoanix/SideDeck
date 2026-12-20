@@ -41,7 +41,7 @@ network and other local programs may be hostile.
   4-character tag derived from the code and the certificate fingerprint (20 bits of an HMAC). The tablet
   checks the tag against the certificate it sees and sends nothing on a mismatch, so a hostile app or an
   impostor on the network never receives a usable code. The tag is short: an impostor needs a certificate whose
-  tag matches by luck (about 1 in a million per attempt, each needing a fresh code typed by the user), and the
+  tag matches by luck (about 1 in a million per attempt; a mismatch is detected locally on the tablet, so retries leak nothing), and the
   code is single use, valid for 120 s and locked after 5 wrong tries. See `docs/architecture.md`.
 - **`Origin` and `Host` are checked** on every request and WebSocket upgrade (DNS rebinding and
   cross-site WebSocket hijacking protection).
