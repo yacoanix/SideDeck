@@ -1,0 +1,74 @@
+//! State shared by the Tauri commands, the HTTP/WebSocket server and the background tasks.
+
+use crate::config::Config;
+use crate::security::devices::DeviceStore;
+use crate::security::pairing::Pairing;
+use crate::sensors::Snapshot;
+use serde::Serialize;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::{Semaphore, watch};
+
+/// Maximum simultaneous WebSocket clients (the server is meant for one or two devices).
+pub const MAX_WS_CLIENTS: usize = 8;
+
+/// Connected Android device as seen by `adb devices`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdbDevice {
+    pub serial: String,
+    /// `device`, `unauthorized`, `offline`, ...
+    pub state: String,
+    /// `adb reverse` was applied for this device.
+    pub reversed: bool,
+}
+
+/// Runtime facts shown in the status window.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeStatus {
+    pub server_running: bool,
+    pub server_error: Option<String>,
+    pub adb_available: bool,
+    pub adb_devices: Vec<AdbDevice>,
+}
+
+/// Everything the server and commands need, shared behind an `Arc`.
+pub struct AppState {
+    pub config: Config,
+    pub pairing: Mutex<Pairing>,
+    pub devices: Mutex<DeviceStore>,
+    pub sensors: watch::Receiver<Option<Arc<Snapshot>>>,
+    pub runtime: Mutex<RuntimeStatus>,
+    pub ws_slots: Arc<Semaphore>,
+}
+
+impl AppState {
+    /// Builds the shared state.
+    pub fn new(
+        config: Config,
+        devices: DeviceStore,
+        sensors: watch::Receiver<Option<Arc<Snapshot>>>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            config,
+            pairing: Mutex::new(Pairing::default()),
+            devices: Mutex::new(devices),
+            sensors,
+            runtime: Mutex::new(RuntimeStatus::default()),
+            ws_slots: Arc::new(Semaphore::new(MAX_WS_CLIENTS)),
+        })
+    }
+}
+
+/// Locks a mutex, recovering the data if another thread panicked while holding it.
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Current Unix time in seconds.
+pub fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}

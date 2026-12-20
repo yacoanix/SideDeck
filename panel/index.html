@@ -8,23 +8,20 @@
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
     <link rel="manifest" href="manifest.webmanifest" />
     <meta name="theme-color" content="#0b0f0d" />
-    <style>
-      html,
-      body {
-        margin: 0;
-        height: 100%;
-        background: #000;
-        color: #39ff88;
-        font-family: sans-serif;
-      }
-      body {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      }
-    </style>
+    <link rel="stylesheet" href="panel.css" />
   </head>
   <body>
-    <p>SideDeck panel (placeholder)</p>
+    <h1>SideDeck</h1>
+    <p id="status"></p>
+    <form id="pair" hidden>
+      <label id="code-label" for="code"></label>
+      <input id="code" inputmode="numeric" autocomplete="off" maxlength="6" size="8" />
+      <label id="name-label" for="name"></label>
+      <input id="name" autocomplete="off" maxlength="64" />
+      <p id="pair-error"></p>
+      <button id="pair-button" type="submit"></button>
+    </form>
+    <dl id="sensors" hidden></dl>
+    <script src="panel.js"></script>
   </body>
 </html>

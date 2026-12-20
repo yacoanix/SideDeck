@@ -1,0 +1,13 @@
+:root,
+[data-theme="dark"] {
+  --color-bg: #0b0f0d;
+  --color-surface: #121916;
+  --color-border: #22302a;
+  --color-text: #d8f5e4;
+  --color-muted: #7d9a8a;
+  --color-accent: #39ff88;
+  --color-warn: #ffb347;
+  --color-danger: #ff6b6b;
+  --font-sans: system-ui, sans-serif;
+  --font-mono: ui-monospace, Consolas, monospace;
+}

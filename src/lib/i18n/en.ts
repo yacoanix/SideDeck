@@ -1,0 +1,27 @@
+export const en = {
+  "app.title": "SideDeck",
+  "status.title": "Status",
+  "status.server": "Local server",
+  "status.running": "Running on 127.0.0.1:{port}",
+  "status.stopped": "Stopped",
+  "status.adb": "ADB",
+  "status.adbMissing": "adb not found",
+  "status.adbReady": "adb ready",
+  "status.adbDevice": "{serial}: {state}{reversed}",
+  "status.reversed": " (reverse active)",
+  "status.noDevices": "No Android devices connected over USB",
+  "status.sources": "Sensor sources",
+  "status.afterburner": "MSI Afterburner",
+  "status.rtss": "RTSS",
+  "status.available": "available",
+  "status.unavailable": "not detected",
+  "status.paired": "Paired devices: {count}",
+  "pairing.title": "Pair a device",
+  "pairing.hint": "Open the panel on the device and enter this code.",
+  "pairing.generate": "New pairing code",
+  "pairing.expires": "Expires in {seconds} s",
+  "pairing.expired": "Code expired",
+  "error.generic": "Something went wrong: {message}",
+} as const;
+
+export type MessageKey = keyof typeof en;

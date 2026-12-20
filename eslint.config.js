@@ -18,4 +18,9 @@ export default ts.config(
   {
     rules: { "@typescript-eslint/no-explicit-any": "error" },
   },
+  {
+    // The panel targets old Android WebViews: no optional catch binding, so allow unused ones.
+    files: ["panel/**/*.js"],
+    rules: { "@typescript-eslint/no-unused-vars": ["error", { caughtErrors: "none" }] },
+  },
 );

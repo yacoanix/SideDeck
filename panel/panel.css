@@ -1,0 +1,72 @@
+:root {
+  --bg: #000;
+  --fg: #d8f5e4;
+  --accent: #39ff88;
+  --muted: #7d9a8a;
+  --warn: #ffb347;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: sans-serif;
+}
+body {
+  padding: 16px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+[hidden] {
+  display: none !important;
+}
+h1 {
+  margin: 0 0 12px;
+  font-size: 20px;
+  color: var(--accent);
+}
+#status {
+  margin: 0 0 12px;
+  font-size: 14px;
+  color: var(--muted);
+}
+#status.warn {
+  color: var(--warn);
+}
+#pair label {
+  display: block;
+  margin: 12px 0 4px;
+  color: var(--muted);
+}
+#pair input,
+#pair button {
+  font-size: 22px;
+  padding: 8px 12px;
+  border: 1px solid var(--muted);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+}
+#pair button {
+  margin-top: 16px;
+  color: var(--accent);
+  border-color: var(--accent);
+}
+#pair-error {
+  color: var(--warn);
+}
+#sensors {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 24px;
+  font-size: 20px;
+}
+#sensors dt {
+  color: var(--muted);
+}
+#sensors dd {
+  margin: 0;
+  color: var(--accent);
+}

@@ -1,0 +1,52 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export interface AdbDevice {
+  serial: string;
+  state: string;
+  reversed: boolean;
+}
+
+export interface Sources {
+  afterburner: boolean;
+  rtss: boolean;
+}
+
+export interface Status {
+  port: number;
+  serverRunning: boolean;
+  serverError: string | null;
+  adbAvailable: boolean;
+  adbDevices: AdbDevice[];
+  pairedDevices: number;
+  pairingCodeActive: boolean;
+  sources: Sources;
+}
+
+export interface PairingCode {
+  code: string;
+  expiresInSecs: number;
+}
+
+/** Error shape serialized by the Rust `AppError`. */
+export interface AppError {
+  kind: string;
+  message: string;
+}
+
+/** Server, adb, pairing and sensor-source overview. */
+export function getStatus(): Promise<Status> {
+  return invoke<Status>("get_status");
+}
+
+/** Issues a new six-digit pairing code (valid for two minutes). */
+export function newPairingCode(): Promise<PairingCode> {
+  return invoke<PairingCode>("new_pairing_code");
+}
+
+/** Best-effort text of whatever `invoke` rejected with. */
+export function errorMessage(error: unknown): string {
+  if (typeof error === "object" && error !== null && "message" in error) {
+    return String((error as AppError).message);
+  }
+  return String(error);
+}

@@ -1,0 +1,27 @@
+import type { MessageKey } from "./en";
+
+export const es: Record<MessageKey, string> = {
+  "app.title": "SideDeck",
+  "status.title": "Estado",
+  "status.server": "Servidor local",
+  "status.running": "Activo en 127.0.0.1:{port}",
+  "status.stopped": "Detenido",
+  "status.adb": "ADB",
+  "status.adbMissing": "adb no encontrado",
+  "status.adbReady": "adb listo",
+  "status.adbDevice": "{serial}: {state}{reversed}",
+  "status.reversed": " (reverse activo)",
+  "status.noDevices": "Ningún dispositivo Android conectado por USB",
+  "status.sources": "Fuentes de sensores",
+  "status.afterburner": "MSI Afterburner",
+  "status.rtss": "RTSS",
+  "status.available": "disponible",
+  "status.unavailable": "no detectado",
+  "status.paired": "Dispositivos emparejados: {count}",
+  "pairing.title": "Emparejar un dispositivo",
+  "pairing.hint": "Abre el panel en el dispositivo e introduce este código.",
+  "pairing.generate": "Nuevo código de emparejamiento",
+  "pairing.expires": "Caduca en {seconds} s",
+  "pairing.expired": "Código caducado",
+  "error.generic": "Algo salió mal: {message}",
+};
