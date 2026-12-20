@@ -32,14 +32,19 @@ The server listens on `127.0.0.1:<port>` only (default 47130). Every request nee
 
 JSON messages over the WebSocket:
 
-| Direction | Message                                                              |
-| --------- | -------------------------------------------------------------------- |
-| dev -> PC | `{"type":"hello","token":"<token>"}` first message, authenticates    |
-| PC -> dev | `{"type":"layout","pages":[...]}` pages and buttons (empty for now)  |
-| PC -> dev | `{"type":"sensors","data":{...}}` snapshot, once per second          |
-| dev -> PC | `{"type":"press","id":"<button-id>"}` the only action request (todo) |
-| PC -> dev | `{"type":"ack","id":"<button-id>","ok":true}` (todo)                 |
-| PC -> dev | `{"type":"power","screen":"on"\|"off"}` burn-in protection (todo)    |
+| Direction | Message                                                                            |
+| --------- | ---------------------------------------------------------------------------------- |
+| dev -> PC | `{"type":"hello","token":"<token>"}` first message, authenticates                  |
+| PC -> dev | `{"type":"layout","theme":"dark","pages":[...]}` theme and deck pages, after hello |
+| PC -> dev | `{"type":"sensors","data":{...}}` snapshot, once per second                        |
+| dev -> PC | `{"type":"press","id":"<button-id>"}` the only action request                      |
+| PC -> dev | `{"type":"ack","id":"<button-id>","ok":true}` `ok` is false for unknown ids        |
+| PC -> dev | `{"type":"power","screen":"on"\|"off"}` burn-in protection (todo)                  |
+
+`theme` is `"terminal"` (phosphor green on black) or `"dark"` (neutral dark, amber accent; default),
+from `config.json`. A page is `{"id","name","columns","rows","buttons":[{"id","label","icon?","color?"}]}`
+(`columns`/`rows` 1-12, `color` is `#rgb` or `#rrggbb`, button ids are unique across pages). The
+server answers a `press` with an `ack` and, for now, executes nothing (actions arrive in phase 3).
 
 The device never sends commands, paths or arguments; unknown ids are rejected.
 
@@ -85,7 +90,9 @@ checks, no drivers, no admin rights. See [SECURITY.md](../SECURITY.md).
 
 ## Burn-in protection
 
-Pixel shift always on; screen off when the PC is off, locked or the device is disconnected;
+Pixel shift always on (3 px every minute); the panel goes fully black while the WebSocket is
+disconnected (tap to see the reason) and releases its wake lock; labels and frames are dim, only
+changing values are bright, never pure white; screen off when the PC is off, locked or the device is disconnected;
 screensaver optional and off by default; a warning only for OLED/AMOLED screens.
 
 ## Data sources
