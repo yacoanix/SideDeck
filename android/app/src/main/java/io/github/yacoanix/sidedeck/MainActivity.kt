@@ -59,6 +59,10 @@ class MainActivity : Activity() {
     /** USB mode only: the last attempt used the Wi-Fi pairing as a fallback. */
     private var fallbackWifi = false
 
+    /** The panel asked the device to sleep (PC locked or disconnected): the backlight is dimmed meanwhile. */
+    private var panelAsleep = false
+    private var resumed = false
+
     private var failed = false
     private var retryDelay = RETRY_MIN_MS
     private var retryPending = false
@@ -143,6 +147,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
+        applyBrightness()
         hideSystemUi()
         handler.removeCallbacks(shift)
         handler.postDelayed(shift, SHIFT_INTERVAL_MS)
@@ -158,6 +164,8 @@ class MainActivity : Activity() {
         handler.removeCallbacks(retry)
         handler.removeCallbacks(openSettings)
         retryPending = false
+        resumed = false
+        applyBrightness()
         super.onPause()
     }
 
@@ -229,6 +237,7 @@ class MainActivity : Activity() {
 
     private fun loadPanel() {
         failed = false
+        panelAsleep = false // a fresh page decides again
         loadedKey = desiredKey()
         val t = pickTarget()
         page = PageState(t, null)
@@ -253,11 +262,23 @@ class MainActivity : Activity() {
         waiting.visibility = View.VISIBLE
         pairButton.visibility = View.GONE
         web.visibility = View.INVISIBLE
+        applyBrightness()
+    }
+
+    /** Must run on the UI thread. */
+    private fun applyBrightness() {
+        val level = ScreenBrightness.target(panelAsleep, web.visibility == View.VISIBLE, resumed)
+        val attrs = window.attributes
+        if (attrs.screenBrightness != level) {
+            attrs.screenBrightness = level
+            window.attributes = attrs
+        }
     }
 
     private fun showPanel() {
         web.visibility = View.VISIBLE
         waiting.visibility = View.GONE
+        applyBrightness()
     }
 
     private fun retryNow() {
@@ -412,6 +433,8 @@ class MainActivity : Activity() {
                 } else {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
+                panelAsleep = !on
+                applyBrightness()
             }
         }
     }
