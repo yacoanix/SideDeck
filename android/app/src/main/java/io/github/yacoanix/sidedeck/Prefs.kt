@@ -86,13 +86,19 @@ class Prefs(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_LEGACY_CLEARED, value).apply()
 
     /**
-     * The token stored under [key]. A value written in the clear by an older version is sealed in place; it was
-     * only ever in this app-private file, so keeping it is safe. A value that cannot be opened counts as no pairing.
+     * The token stored under [key]. A value written in the clear by an older version is sealed in place (or deleted
+     * if sealing fails); it was only ever in this app-private file. A value that cannot be opened counts as no pairing.
      */
     private fun readToken(slot: String, key: String): String? {
         val stored = prefs.getString(key, null)?.takeIf { it.isNotEmpty() } ?: return null
         if (TokenCodec.isSealed(stored)) return TokenVault.open(slot, stored)
-        TokenVault.seal(slot, stored)?.let { prefs.edit().putString(key, it).apply() }
+        val sealed = TokenVault.seal(slot, stored)
+        if (sealed == null) {
+            // Sealing is unavailable: never leave the legacy cleartext token behind; the device counts as unpaired.
+            prefs.edit().remove(key).apply()
+            return null
+        }
+        prefs.edit().putString(key, sealed).apply()
         return stored
     }
 

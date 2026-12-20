@@ -34,7 +34,7 @@ class PanelTarget private constructor(
 
     companion object {
         fun usb(port: Int, fingerprint: String, token: String) =
-            PanelTarget(true, "localhost", port, fingerprint, token)
+            PanelTarget(true, PanelOrigin.USB_HOST, port, fingerprint, token)
 
         fun wifi(host: String, port: Int, fingerprint: String, token: String) =
             PanelTarget(false, host, port, fingerprint, token)

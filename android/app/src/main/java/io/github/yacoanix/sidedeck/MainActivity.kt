@@ -48,15 +48,17 @@ class MainActivity : Activity() {
     /** What the WebView was last told to load: `usb:...`, `wifi:...` or `setup`. */
     private var loadedKey = ""
 
-    /** The pinned PC the current page belongs to; null while nothing is paired (setup screen). */
-    private var target: PanelTarget? = null
+    /** Immutable (target, page URL) pair swapped atomically, so the bridge thread never sees a mixed state. */
+    private class PageState(val target: PanelTarget?, val url: String?)
+
+    /** The pinned PC (null while nothing is paired) and the URL being shown. Written on the UI thread only. */
+    @Volatile
+    private var page = PageState(null, null)
+    private val target: PanelTarget? get() = page.target
 
     /** USB mode only: the last attempt used the Wi-Fi pairing as a fallback. */
     private var fallbackWifi = false
 
-    /** URL of the page being shown, readable from the bridge thread. Only panel origins are ever loaded. */
-    @Volatile
-    private var pageUrl: String? = null
     private var failed = false
     private var retryDelay = RETRY_MIN_MS
     private var retryPending = false
@@ -228,9 +230,8 @@ class MainActivity : Activity() {
     private fun loadPanel() {
         failed = false
         loadedKey = desiredKey()
-        target = pickTarget()
-        pageUrl = null
-        val t = target
+        val t = pickTarget()
+        page = PageState(t, null)
         if (t == null) {
             // Nothing is paired, so no certificate is pinned: load nothing and ask for a pairing natively.
             web.loadUrl("about:blank")
@@ -327,7 +328,7 @@ class MainActivity : Activity() {
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             failed = false
-            pageUrl = url
+            page = PageState(page.target, url)
         }
 
         /**
@@ -375,8 +376,9 @@ class MainActivity : Activity() {
     private inner class Bridge {
         /** The target when the main frame is the pinned origin (checked on every call), else null. */
         private fun pinnedTarget(): PanelTarget? {
-            val t = target ?: return null
-            val url = pageUrl?.let(android.net.Uri::parse) ?: return null
+            val snapshot = page
+            val t = snapshot.target ?: return null
+            val url = snapshot.url?.let(android.net.Uri::parse) ?: return null
             return t.takeIf { it.allows(url.scheme, url.host, url.port) }
         }
 

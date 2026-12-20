@@ -12,11 +12,11 @@ class PanelTargetTest {
     @Test
     fun usbTargetAllowsOnlyHttpsLoopbackOnItsPort() {
         val t = PanelTarget.usb(47130, pin, "tok")
-        assertEquals("https://localhost:47130/", t.url)
-        assertTrue(t.allows("https", "localhost", 47130))
+        assertEquals("https://127.0.0.1:47130/", t.url)
         assertTrue(t.allows("https", "127.0.0.1", 47130))
-        assertFalse(t.allows("http", "localhost", 47130))
-        assertFalse(t.allows("https", "localhost", 47131))
+        assertFalse(t.allows("https", "localhost", 47130))
+        assertFalse(t.allows("http", "127.0.0.1", 47130))
+        assertFalse(t.allows("https", "127.0.0.1", 47131))
         assertFalse(t.allows("https", "192.168.1.20", 47130))
     }
 
@@ -25,7 +25,7 @@ class PanelTargetTest {
         val t = PanelTarget.wifi("192.168.1.20", 47132, pin, "tok")
         assertEquals("https://192.168.1.20:47132/", t.url)
         assertTrue(t.allows("https", "192.168.1.20", 47132))
-        assertFalse(t.allows("https", "localhost", 47132))
+        assertFalse(t.allows("https", "127.0.0.1", 47132))
         assertFalse(t.allows("https", "192.168.1.21", 47132))
         assertFalse(t.allows("http", "192.168.1.20", 47132))
     }

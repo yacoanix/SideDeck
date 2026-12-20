@@ -7,15 +7,16 @@ object PanelOrigin {
     const val MIN_PORT = 1024
     const val MAX_PORT = 65535
 
-    private val hosts = setOf("localhost", "127.0.0.1")
+    /** The one USB host: an IPv4 literal, so another app on [::1] can never answer instead of the PC. */
+    const val USB_HOST = "127.0.0.1"
 
     fun isValidPort(port: Int): Boolean = port in MIN_PORT..MAX_PORT
 
     /** The URL the panel is loaded from in USB mode: TLS on loopback, the PC side runs `adb reverse`. */
-    fun url(port: Int): String = "https://localhost:$port/"
+    fun url(port: Int): String = "https://127.0.0.1:$port/"
 
-    /** True for the loopback host names the PC accepts. */
-    fun isLoopback(host: String?): Boolean = host != null && host.lowercase() in hosts
+    /** True only for the USB loopback host. */
+    fun isLoopback(host: String?): Boolean = host != null && host == USB_HOST
 
     /** True only for https on loopback and [port]; anything else (plain http included) is blocked. */
     fun isAllowed(scheme: String?, host: String?, urlPort: Int, port: Int): Boolean =
