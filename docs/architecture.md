@@ -15,19 +15,67 @@
 - **Wi-Fi:** pairing code, then TLS with certificate pinning.
 - A token is required in both cases. `Origin` and `Host` are validated.
 
-## WebSocket protocol (sketch)
+## HTTP and WebSocket protocol
 
-JSON messages over a single WebSocket, device to PC and PC to device:
+The server listens on `127.0.0.1:<port>` only (default 47130). Every request needs a `Host` of
+`localhost:<port>` or `127.0.0.1:<port>`; when an `Origin` header is present it must be
+`http://localhost:<port>` or `http://127.0.0.1:<port>`. Anything else gets `403`.
 
-| Direction | Message                                                     |
-| --------- | ----------------------------------------------------------- |
-| PC -> dev | `{"t":"layout", "pages":[...]}` pages and buttons to draw   |
-| PC -> dev | `{"t":"sensors", "v":{...}}` sensor values (about 1 Hz)     |
-| dev -> PC | `{"t":"press", "id":"<button-id>"}` the only action request |
-| PC -> dev | `{"t":"ack", "id":"<button-id>", "ok":true}`                |
-| PC -> dev | `{"t":"power", "screen":"on"\|"off"}` burn-in protection    |
+- `GET /` and the other panel files: the embedded `panel/` with `Content-Security-Policy`,
+  `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `X-Frame-Options: DENY`.
+- `POST /api/pair`: `{"code":"123456","deviceName":"Tablet"}` returns
+  `{"token":"...","deviceId":"..."}` (body limit 4 KB). `401` for a wrong or expired code,
+  `429` plus `Retry-After` during the lockout (5 failures lock pairing for 30 s and invalidate the code).
+  Only the SHA-256 of the token is stored (`%APPDATA%\SideDeck\devices.json`).
+- `GET /ws`: the first message must be `{"type":"hello","token":"..."}` within 5 s (the token is never
+  in the URL). Failure closes the socket with code 1008. At most 8 concurrent clients.
+
+JSON messages over the WebSocket:
+
+| Direction | Message                                                              |
+| --------- | -------------------------------------------------------------------- |
+| dev -> PC | `{"type":"hello","token":"<token>"}` first message, authenticates    |
+| PC -> dev | `{"type":"layout","pages":[...]}` pages and buttons (empty for now)  |
+| PC -> dev | `{"type":"sensors","data":{...}}` snapshot, once per second          |
+| dev -> PC | `{"type":"press","id":"<button-id>"}` the only action request (todo) |
+| PC -> dev | `{"type":"ack","id":"<button-id>","ok":true}` (todo)                 |
+| PC -> dev | `{"type":"power","screen":"on"\|"off"}` burn-in protection (todo)    |
 
 The device never sends commands, paths or arguments; unknown ids are rejected.
+
+### Sensor snapshot
+
+```json
+{
+  "gpu": {
+    "name": "...",
+    "temp": 45,
+    "load": 1,
+    "coreClock": 210,
+    "memClock": 405,
+    "power": 38.5,
+    "vramUsed": 2579,
+    "vramTotal": 10240,
+    "fanPct": 53,
+    "fanRpm": 1001,
+    "limits": { "power": false, "temp": false, "voltage": false, "noLoad": true }
+  },
+  "cpu": {
+    "name": "...",
+    "temp": 59.6,
+    "load": 5.4,
+    "clock": 4300,
+    "power": 49,
+    "cores": [{ "load": 13.6, "temp": 59.6, "clock": 3600 }]
+  },
+  "ram": { "usedMb": 20667, "totalMb": 32768 },
+  "fps": { "value": 143.9, "app": "game.exe" },
+  "sources": { "afterburner": true, "rtss": true }
+}
+```
+
+Every missing value is `null` (no data, source not running). `power` is only taken from a source
+whose unit is watts. `vramTotal` is the `maxLimit` of the `Memory usage` source.
 
 ## Security model (summary)
 
@@ -75,6 +123,16 @@ Entry `i` starts at `headerSize + i * entrySize`:
 | 1316   | u32       | gpu index (`0xFFFFFFFF` for aggregate CPU entries) |
 | 1320   | u32       | srcId                                              |
 
+After the entries, `numGpuEntries` GPU entries of `gpuEntrySize` bytes follow (offset
+`headerSize + numEntries * entryHeaderSize`). Each starts with five `char[260]` strings: `gpuId`,
+`family`, `device` (marketing name, e.g. `NVIDIA GeForce RTX 3080`), `driver`, `BIOS`, followed by
+`u32 memAmount` (seen as 0). SideDeck uses `device` as the GPU name and falls back to the display
+adapter `DriverDesc` in the registry.
+
+Entries named `CPU<n> temperature|usage|clock|power` are per hardware thread; their `gpu index` field is
+the thread index (0-15), not a GPU. Aggregate CPU entries use `0xFFFFFFFF`. Only the entries whose
+`gpu index` is 0 and whose name has no `CPU` prefix are GPU readings.
+
 Source names seen: `GPU temperature`, `GPU usage`, `FB usage`, `VID usage`, `BUS usage`,
 `Memory usage` (VRAM, MB), `Core clock`, `Memory clock`, `Power` (W), `Fan speed`, `Fan speed 2`,
 `Fan tachometer`, `Fan tachometer 2`, `Temp limit`, `Power limit`, `Voltage limit`, `No load limit`
@@ -83,7 +141,36 @@ Source names seen: `GPU temperature`, `GPU usage`, `FB usage`, `VID usage`, `BUS
 
 ### RivaTuner Statistics Server
 
-FPS comes from the RTSS shared memory (read-only), alongside Afterburner.
+FPS comes from the RTSS shared memory `RTSSSharedMemoryV2` (opened read-only and re-opened on every
+read, like Afterburner's). All values little-endian. SideDeck relies on this part of the layout of the
+RTSS SDK (`RTSSSharedMemory.h`); anything else in the structures is ignored:
+
+Header:
+
+| Offset | Type | Field                                                             |
+| ------ | ---- | ----------------------------------------------------------------- |
+| 0      | u32  | signature `0x52545353` ('RTSS'); `0xDEAD` = RTSS is shutting down |
+| 4      | u32  | version (`0x00020000` or newer)                                   |
+| 8      | u32  | `dwAppEntrySize`, size of one application entry                   |
+| 12     | u32  | `dwAppArrOffset`, offset of the application array                 |
+| 16     | u32  | `dwAppArrSize`, number of application entries (256 typical)       |
+
+Application entry `i` starts at `dwAppArrOffset + i * dwAppEntrySize` (minimum size 284):
+
+| Offset | Type      | Field                                                        |
+| ------ | --------- | ------------------------------------------------------------ |
+| 0      | u32       | `dwProcessID` (0 = unused slot)                              |
+| 4      | char[260] | `szName`, full path of the executable (ANSI)                 |
+| 268    | u32       | `dwTime0`, start of the sampling window (ms, `GetTickCount`) |
+| 272    | u32       | `dwTime1`, end of the sampling window (ms)                   |
+| 276    | u32       | `dwFrames`, frames rendered inside the window                |
+| 280    | u32       | `dwFrameTime`, last frame time in microseconds               |
+
+FPS = `dwFrames * 1000 / (dwTime1 - dwTime0)`; if the window is empty it falls back to
+`1000000 / dwFrameTime`. The foreground application comes from `GetForegroundWindow` +
+`GetWindowThreadProcessId` and is matched against `dwProcessID`. An entry whose `dwTime1` is more than
+3 s older than `GetTickCount()` is considered idle (no FPS). The layout above comes from the public SDK
+headers; it could not be verified against a live RTSS yet (RTSS was not running while it was written).
 
 ## Keyboard actions (SendInput notes)
 
