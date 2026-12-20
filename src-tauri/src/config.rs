@@ -1,7 +1,9 @@
 //! User configuration stored in `%APPDATA%\SideDeck\config.json`.
 
+use crate::actions::{Action, MAX_FOLDER_DEPTH, MediaKey, is_valid_leaf};
 use crate::error::Result;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// Default TCP port of the local panel server.
@@ -47,8 +49,7 @@ pub struct Page {
     pub buttons: Vec<Button>,
 }
 
-/// A button as shown on the panel. Actions arrive in a later phase; the device only ever sends
-/// the `id`.
+/// A button. The device only ever sends the `id`; the `action` never leaves the PC.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Button {
@@ -61,6 +62,21 @@ pub struct Button {
     /// `#rgb` or `#rrggbb` accent color of the button.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// What pressing the button does; `None` is a no-op. An unreadable action is kept as
+    /// [`Action::Invalid`] until the sanitizer drops the button.
+    #[serde(
+        default,
+        deserialize_with = "lenient_action",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub action: Option<Action>,
+}
+
+fn lenient_action<'de, D: Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Action>, D::Error> {
+    let value = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(value.map(|v| serde_json::from_value(v).unwrap_or(Action::Invalid)))
 }
 
 /// Largest grid dimension accepted for a page.
@@ -80,11 +96,12 @@ impl Default for Config {
 }
 
 fn example_page() -> Page {
-    let button = |n: u8, icon: &str, color: Option<&str>| Button {
+    let button = |n: u8, icon: &str, label: &str, color: Option<&str>, action: Action| Button {
         id: format!("example-{n}"),
-        label: format!("Button {n}"),
+        label: label.to_owned(),
         icon: Some(icon.to_owned()),
         color: color.map(str::to_owned),
+        action: Some(action),
     };
     Page {
         id: "example".to_owned(),
@@ -92,10 +109,44 @@ fn example_page() -> Page {
         columns: 3,
         rows: 2,
         buttons: vec![
-            button(1, "1", None),
-            button(2, "2", Some("#e5484d")),
-            button(3, "3", Some("#30a46c")),
-            button(4, "4", None),
+            button(
+                1,
+                "\u{23EF}",
+                "Play/Pause",
+                None,
+                Action::Media {
+                    key: MediaKey::PlayPause,
+                },
+            ),
+            button(
+                2,
+                "\u{1F507}",
+                "Mute",
+                Some("#e5484d"),
+                Action::Media {
+                    key: MediaKey::Mute,
+                },
+            ),
+            button(
+                3,
+                "\u{2699}",
+                "Task Manager",
+                Some("#30a46c"),
+                Action::Keys {
+                    combo: ["ctrl", "shift", "esc"].map(str::to_owned).to_vec(),
+                },
+            ),
+            button(
+                4,
+                "\u{1F310}",
+                "GitHub",
+                None,
+                Action::Launch {
+                    target: "https://github.com/yacoanix/SideDeck".to_owned(),
+                    args: Vec::new(),
+                    cwd: None,
+                },
+            ),
         ],
     }
 }
@@ -105,34 +156,185 @@ fn valid_color(color: &str) -> bool {
     matches!(digits.len(), 3 | 6) && digits.chars().all(|c| c.is_ascii_hexdigit())
 }
 
+/// Walks the pages and nested folder pages depth first.
+fn walk_buttons<'a>(pages: &'a [Page], visit: &mut impl FnMut(&'a Button)) {
+    for page in pages {
+        for button in &page.buttons {
+            visit(button);
+            if let Some(Action::Folder { pages }) = &button.action {
+                walk_buttons(pages, visit);
+            }
+        }
+    }
+}
+
+fn collect_page_ids(pages: &[Page], ids: &mut HashSet<String>) {
+    for page in pages {
+        ids.insert(page.id.clone());
+        for button in &page.buttons {
+            if let Some(Action::Folder { pages }) = &button.action {
+                collect_page_ids(pages, ids);
+            }
+        }
+    }
+}
+
+/// Drops pages and buttons that cannot work. Ids are unique across the whole tree.
+#[derive(Default)]
+struct Sanitizer {
+    button_ids: HashSet<String>,
+    page_ids: HashSet<String>,
+}
+
+impl Sanitizer {
+    fn pages(&mut self, pages: &mut Vec<Page>, depth: usize) {
+        pages
+            .retain(|p| !p.id.is_empty() && p.id.len() <= 64 && self.page_ids.insert(p.id.clone()));
+        for page in pages.iter_mut() {
+            page.columns = page.columns.clamp(1, MAX_GRID);
+            page.rows = page.rows.clamp(1, MAX_GRID);
+            let buttons = std::mem::take(&mut page.buttons);
+            page.buttons = buttons
+                .into_iter()
+                .filter_map(|b| self.button(b, depth))
+                .collect();
+        }
+    }
+
+    fn button(&mut self, mut button: Button, depth: usize) -> Option<Button> {
+        if button.id.is_empty()
+            || button.id.len() > 64
+            || !self.button_ids.insert(button.id.clone())
+        {
+            return None;
+        }
+        if button.color.as_deref().is_some_and(|c| !valid_color(c)) {
+            button.color = None;
+        }
+        if let Some(action) = &mut button.action {
+            if let Action::Folder { pages } = action {
+                if depth >= MAX_FOLDER_DEPTH {
+                    return Self::reject(&button.id);
+                }
+                self.pages(pages, depth + 1);
+                if pages.is_empty() {
+                    return Self::reject(&button.id);
+                }
+            } else if !is_valid_leaf(action) {
+                return Self::reject(&button.id);
+            }
+        }
+        Some(button)
+    }
+
+    /// Logs once per bad button (the id only, never targets or arguments) and drops it.
+    fn reject(id: &str) -> Option<Button> {
+        eprintln!("sidedeck: button \"{id}\" has an invalid action and was ignored");
+        None
+    }
+}
+
+/// Removes `openPage` buttons whose target page does not exist.
+fn drop_dangling_links(pages: &mut [Page], ids: &HashSet<String>) {
+    for page in pages {
+        page.buttons.retain_mut(|b| match &mut b.action {
+            Some(Action::OpenPage { page_id }) if !ids.contains(page_id.as_str()) => {
+                eprintln!(
+                    "sidedeck: button \"{}\" links to a missing page and was ignored",
+                    b.id
+                );
+                false
+            }
+            Some(Action::Folder { pages }) => {
+                drop_dangling_links(pages, ids);
+                true
+            }
+            _ => true,
+        });
+    }
+}
+
 impl Config {
-    /// Replaces values that cannot work (privileged or zero port) with the defaults.
+    /// Replaces values that cannot work (privileged or zero port) with the defaults and drops
+    /// invalid pages, buttons and actions.
     fn sanitized(mut self) -> Self {
         if self.port < 1024 {
             self.port = DEFAULT_PORT;
         }
-        let mut seen = std::collections::HashSet::new();
-        for page in &mut self.pages {
-            page.columns = page.columns.clamp(1, MAX_GRID);
-            page.rows = page.rows.clamp(1, MAX_GRID);
-            // Button ids must be unique across pages: drop duplicates and empty ids.
-            page.buttons
-                .retain(|b| !b.id.is_empty() && b.id.len() <= 64 && seen.insert(b.id.clone()));
-            for button in &mut page.buttons {
-                if button.color.as_deref().is_some_and(|c| !valid_color(c)) {
-                    button.color = None;
-                }
-            }
-        }
+        Sanitizer::default().pages(&mut self.pages, 0);
+        let mut ids = HashSet::new();
+        collect_page_ids(&self.pages, &mut ids);
+        drop_dangling_links(&mut self.pages, &ids);
         self
     }
 
-    /// Whether a button with this id exists in any page. The only thing a device may refer to.
-    pub fn has_button(&self, id: &str) -> bool {
-        self.pages
-            .iter()
-            .any(|p| p.buttons.iter().any(|b| b.id == id))
+    /// The button with this id in any page, nested folders included. The only thing a device
+    /// may refer to.
+    pub fn find_button(&self, id: &str) -> Option<&Button> {
+        let mut found = None;
+        walk_buttons(&self.pages, &mut |b| {
+            if found.is_none() && b.id == id {
+                found = Some(b);
+            }
+        });
+        found
     }
+
+    /// Whether a button with this id exists in any page.
+    pub fn has_button(&self, id: &str) -> bool {
+        self.find_button(id).is_some()
+    }
+
+    /// Whether any button controls the microphone (the panel then shows its state).
+    pub fn uses_mic(&self) -> bool {
+        let mut any = false;
+        walk_buttons(&self.pages, &mut |b| {
+            any |= matches!(b.action, Some(Action::MicMute { .. }));
+        });
+        any
+    }
+
+    /// The pages as the device sees them: no targets, arguments or key combos, only what is
+    /// needed to draw buttons and navigate folders.
+    pub fn panel_pages(&self) -> serde_json::Value {
+        panel_pages(&self.pages)
+    }
+}
+
+fn panel_pages(pages: &[Page]) -> serde_json::Value {
+    pages
+        .iter()
+        .map(|p| {
+            serde_json::json!({
+                "id": p.id,
+                "name": p.name,
+                "columns": p.columns,
+                "rows": p.rows,
+                "buttons": p.buttons.iter().map(panel_button).collect::<Vec<_>>(),
+            })
+        })
+        .collect()
+}
+
+fn panel_button(b: &Button) -> serde_json::Value {
+    let mut v = serde_json::json!({ "id": b.id, "label": b.label });
+    if let Some(icon) = &b.icon {
+        v["icon"] = icon.clone().into();
+    }
+    if let Some(color) = &b.color {
+        v["color"] = color.clone().into();
+    }
+    match &b.action {
+        Some(Action::Folder { pages }) => {
+            v["action"] = serde_json::json!({ "kind": "folder", "pages": panel_pages(pages) });
+        }
+        Some(Action::OpenPage { page_id }) => {
+            v["action"] = serde_json::json!({ "kind": "openPage", "pageId": page_id });
+        }
+        Some(Action::MicMute { .. }) => v["action"] = serde_json::json!({ "kind": "micMute" }),
+        _ => {}
+    }
+    v
 }
 
 /// Returns `%APPDATA%\SideDeck`, falling back to a local `SideDeck` folder when unset.
@@ -248,5 +450,160 @@ mod tests {
         std::fs::write(dir.join("config.json"), r#"{"port": 80}"#).unwrap();
         assert_eq!(load_or_create(&dir).unwrap().port, DEFAULT_PORT);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn load_json(name: &str, json: &str) -> Config {
+        let dir = temp_dir(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), json).unwrap();
+        let config = load_or_create(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+        config
+    }
+
+    fn ids(config: &Config) -> Vec<String> {
+        config.pages[0]
+            .buttons
+            .iter()
+            .map(|b| b.id.clone())
+            .collect()
+    }
+
+    #[test]
+    fn default_examples_use_every_demo_action() {
+        let config = Config::default();
+        let kinds: Vec<_> = config.pages[0]
+            .buttons
+            .iter()
+            .map(|b| b.action.clone().unwrap())
+            .collect();
+        assert!(matches!(
+            kinds[0],
+            Action::Media {
+                key: MediaKey::PlayPause
+            }
+        ));
+        assert!(matches!(
+            kinds[1],
+            Action::Media {
+                key: MediaKey::Mute
+            }
+        ));
+        assert!(matches!(&kinds[2], Action::Keys { combo } if combo == &["ctrl", "shift", "esc"]));
+        assert!(
+            matches!(&kinds[3], Action::Launch { target, .. } if target.starts_with("https://"))
+        );
+        // The example config survives its own sanitizer.
+        assert_eq!(config.clone().sanitized(), config);
+    }
+
+    #[test]
+    fn parses_every_action_kind() {
+        let config = load_json(
+            "config-kinds",
+            r#"{"pages":[{"id":"p","name":"P","columns":3,"rows":3,"buttons":[
+              {"id":"l","label":"L","action":{"kind":"launch","target":"notepad.exe","args":["a b"],"cwd":"C:\\"}},
+              {"id":"k","label":"K","action":{"kind":"keys","combo":["ctrl","alt","delete"]}},
+              {"id":"m","label":"M","action":{"kind":"media","key":"next"}},
+              {"id":"c","label":"C","action":{"kind":"micMute","mode":"mute"}},
+              {"id":"f","label":"F","action":{"kind":"folder","pages":[
+                {"id":"fp","name":"FP","columns":2,"rows":2,"buttons":[
+                  {"id":"inner","label":"I","action":{"kind":"openPage","pageId":"p"}}]}]}},
+              {"id":"o","label":"O","action":{"kind":"openPage","pageId":"fp"}},
+              {"id":"n","label":"no action"}]}]}"#,
+        );
+        assert_eq!(ids(&config), ["l", "k", "m", "c", "f", "o", "n"]);
+        assert!(config.has_button("inner"));
+        assert!(config.uses_mic());
+        assert!(matches!(
+            config.find_button("l").unwrap().action,
+            Some(Action::Launch { ref args, ref cwd, .. }) if args == &["a b"] && cwd.as_deref() == Some("C:\\")
+        ));
+        assert!(config.find_button("n").unwrap().action.is_none());
+    }
+
+    #[test]
+    fn invalid_actions_drop_the_button_only() {
+        let config = load_json(
+            "config-invalid",
+            r#"{"pages":[{"id":"p","name":"P","columns":3,"rows":3,"buttons":[
+              {"id":"ok","label":"ok","action":{"kind":"keys","combo":["ctrl","c"]}},
+              {"id":"badkey","label":"x","action":{"kind":"keys","combo":["ctrl","nope"]}},
+              {"id":"nokeys","label":"x","action":{"kind":"keys","combo":[]}},
+              {"id":"file","label":"x","action":{"kind":"launch","target":"file:///C:/x.exe"}},
+              {"id":"js","label":"x","action":{"kind":"launch","target":"javascript:alert(1)"}},
+              {"id":"urlargs","label":"x","action":{"kind":"launch","target":"https://a.org/","args":["x"]}},
+              {"id":"badmedia","label":"x","action":{"kind":"media","key":"explode"}},
+              {"id":"badkind","label":"x","action":{"kind":"format","drive":"C"}},
+              {"id":"badmode","label":"x","action":{"kind":"micMute","mode":"maybe"}},
+              {"id":"dangling","label":"x","action":{"kind":"openPage","pageId":"ghost"}},
+              {"id":"emptyfolder","label":"x","action":{"kind":"folder","pages":[]}},
+              {"id":"after","label":"after"}]}]}"#,
+        );
+        assert_eq!(ids(&config), ["ok", "after"]);
+    }
+
+    #[test]
+    fn ids_are_unique_across_nested_folders() {
+        let config = load_json(
+            "config-nested-dups",
+            r#"{"pages":[
+              {"id":"p","name":"P","columns":2,"rows":2,"buttons":[
+                {"id":"x","label":"x"},
+                {"id":"f","label":"f","action":{"kind":"folder","pages":[
+                  {"id":"p","name":"dup page","columns":1,"rows":1,"buttons":[{"id":"y","label":"y"}]},
+                  {"id":"q","name":"Q","columns":1,"rows":1,"buttons":[
+                    {"id":"x","label":"dup button"},{"id":"z","label":"z"}]}]}}]}]}"#,
+        );
+        assert!(config.has_button("z"));
+        assert!(!config.has_button("y"));
+        let Some(Action::Folder { pages }) = &config.find_button("f").unwrap().action else {
+            panic!("folder expected");
+        };
+        assert_eq!(pages.len(), 1);
+        assert_eq!(pages[0].id, "q");
+        assert_eq!(pages[0].buttons.len(), 1);
+    }
+
+    #[test]
+    fn folders_nest_to_a_limited_depth() {
+        let mut json = String::from(r#"{"id":"leaf","label":"leaf"}"#);
+        for n in (0..6).rev() {
+            json = format!(
+                r#"{{"id":"f{n}","label":"f","action":{{"kind":"folder","pages":[{{"id":"pg{n}","name":"n","columns":1,"rows":1,"buttons":[{json}]}}]}}}}"#
+            );
+        }
+        let config = load_json(
+            "config-depth",
+            &format!(
+                r#"{{"pages":[{{"id":"root","name":"r","columns":1,"rows":1,"buttons":[{json}]}}]}}"#
+            ),
+        );
+        assert!(config.has_button("f0"));
+        assert!(config.has_button("f2"));
+        // The folder at depth 3 would exceed the limit, so it and everything inside it go.
+        assert!(!config.has_button("f3"));
+        assert!(!config.has_button("leaf"));
+    }
+
+    #[test]
+    fn panel_layout_hides_everything_executable() {
+        let config = load_json(
+            "config-panel-view",
+            r#"{"pages":[{"id":"p","name":"P","columns":2,"rows":2,"buttons":[
+              {"id":"l","label":"L","action":{"kind":"launch","target":"secret.exe","args":["--token"]}},
+              {"id":"k","label":"K","action":{"kind":"keys","combo":["ctrl","c"]}},
+              {"id":"c","label":"C","action":{"kind":"micMute","mode":"toggle"}},
+              {"id":"f","label":"F","action":{"kind":"folder","pages":[
+                {"id":"fp","name":"FP","columns":1,"rows":1,"buttons":[
+                  {"id":"m","label":"M","action":{"kind":"media","key":"mute"}}]}]}}]}]}"#,
+        );
+        let text = config.panel_pages().to_string();
+        for secret in ["secret.exe", "--token", "ctrl", "toggle", "mute\""] {
+            assert!(!text.contains(secret), "{secret} leaked: {text}");
+        }
+        assert!(text.contains(r#""kind":"micMute""#));
+        assert!(text.contains(r#""kind":"folder""#));
+        assert!(text.contains(r#""id":"m""#));
     }
 }

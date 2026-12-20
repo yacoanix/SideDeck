@@ -10,7 +10,9 @@
 //! origin on one of those hosts. Requests without `Origin` come from non-browser clients and
 //! still need a valid token or pairing code.
 
+use crate::actions::{self, Executor};
 use crate::assets;
+use crate::config::Config;
 use crate::error::{AppError, Result};
 use crate::security::devices::clean_name;
 use crate::security::pairing::PairError;
@@ -34,6 +36,10 @@ use tokio::sync::OwnedSemaphorePermit;
 const MAX_BODY: usize = 4096;
 /// Time a new WebSocket has to authenticate.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
+/// Longest an action may run before the device is told it timed out.
+const ACTION_TIMEOUT: Duration = Duration::from_secs(5);
+/// Minimum time between two presses of the same connection.
+const PRESS_GAP: Duration = Duration::from_millis(150);
 /// WebSocket close code "policy violation", used for authentication failures.
 const CLOSE_POLICY: u16 = 1008;
 
@@ -243,15 +249,82 @@ struct Press {
     id: String,
 }
 
-/// Validates a device message. A `press` yields an `ack` whose `ok` tells whether the id exists
-/// in the local config; nothing else is accepted from the device and nothing is executed yet.
-fn handle_press(config: &crate::config::Config, text: &str) -> Option<serde_json::Value> {
+/// Extracts the button id of a well-formed `press` message; anything else from the device is
+/// ignored.
+fn parse_press(text: &str) -> Option<String> {
     let press: Press = serde_json::from_str(text).ok()?;
-    if press.kind != "press" {
-        return None;
+    (press.kind == "press").then_some(press.id)
+}
+
+/// Result of a press: the `ack` for the device and the microphone state when it changed.
+pub struct PressReply {
+    pub ack: serde_json::Value,
+    pub mic_muted: Option<bool>,
+}
+
+fn ack(id: &str, error: Option<&str>) -> serde_json::Value {
+    match error {
+        None => serde_json::json!({ "type": "ack", "id": id, "ok": true }),
+        Some(code) => serde_json::json!({ "type": "ack", "id": id, "ok": false, "code": code }),
     }
-    let ok = config.has_button(&press.id);
-    Some(serde_json::json!({ "type": "ack", "id": press.id, "ok": ok }))
+}
+
+/// Looks the button up in the local config and runs its action. Unknown ids execute nothing.
+/// Only a short code reaches the device on failure, never an OS error.
+pub async fn press(config: &Config, executor: &Arc<dyn Executor>, id: &str) -> PressReply {
+    let Some(button) = config.find_button(id) else {
+        return PressReply {
+            ack: ack(id, Some("unknown")),
+            mic_muted: None,
+        };
+    };
+    let Some(action) = button.action.clone() else {
+        return PressReply {
+            ack: ack(id, None),
+            mic_muted: None,
+        };
+    };
+    let exec = executor.clone();
+    let run = tokio::task::spawn_blocking(move || actions::execute(exec.as_ref(), &action));
+    match tokio::time::timeout(ACTION_TIMEOUT, run).await {
+        Ok(Ok(Ok(outcome))) => PressReply {
+            ack: ack(id, None),
+            mic_muted: outcome.mic_muted,
+        },
+        Ok(Ok(Err(e))) => PressReply {
+            ack: ack(id, Some(e.code())),
+            mic_muted: None,
+        },
+        Ok(Err(_)) => PressReply {
+            ack: ack(id, Some("failed")),
+            mic_muted: None,
+        },
+        Err(_) => PressReply {
+            ack: ack(id, Some("timeout")),
+            mic_muted: None,
+        },
+    }
+}
+
+fn power_message(locked: bool) -> serde_json::Value {
+    serde_json::json!({ "type": "power", "screen": if locked { "off" } else { "on" } })
+}
+
+async fn read_mic(state: &Arc<AppState>) -> Option<bool> {
+    let exec = state.executor.clone();
+    tokio::task::spawn_blocking(move || exec.mic_muted())
+        .await
+        .ok()
+        .flatten()
+}
+
+async fn close_revoked(socket: &mut WebSocket) {
+    let _ = socket
+        .send(Message::Close(Some(CloseFrame {
+            code: CLOSE_POLICY,
+            reason: "revoked".into(),
+        })))
+        .await;
 }
 
 async fn client(state: Arc<AppState>, mut socket: WebSocket, _permit: OwnedSemaphorePermit) {
@@ -265,62 +338,109 @@ async fn client(state: Arc<AppState>, mut socket: WebSocket, _permit: OwnedSemap
         return;
     };
 
-    if !send_json(
-        &mut socket,
-        &serde_json::json!({
-            "type": "layout",
-            "theme": state.config.theme,
-            "pages": state.config.pages,
-        }),
-    )
-    .await
+    let layout = serde_json::json!({
+        "type": "layout",
+        "theme": state.config.theme,
+        "pages": state.config.panel_pages(),
+    });
+    if !send_json(&mut socket, &layout).await {
+        return;
+    }
+    let mut power = state.locked.clone();
+    let locked = *power.borrow_and_update();
+    if !send_json(&mut socket, &power_message(locked)).await {
+        return;
+    }
+    let tracks_mic = state.config.uses_mic();
+    let mut last_mic = None;
+    if tracks_mic && let Some(muted) = read_mic(&state).await {
+        last_mic = Some(muted);
+        if !send_json(
+            &mut socket,
+            &serde_json::json!({ "type": "state", "micMuted": muted }),
+        )
+        .await
+        {
+            return;
+        }
+    }
+
+    let mut sensors = state.sensors.clone();
+    let first = sensors.borrow_and_update().clone();
+    if let Some(snapshot) = first
+        && !send_json(
+            &mut socket,
+            &serde_json::json!({ "type": "sensors", "data": &*snapshot }),
+        )
+        .await
     {
         return;
     }
-    let mut sensors = state.sensors.clone();
+    let mut last_press: Option<Instant> = None;
     loop {
-        // Wait for the sampler's first reading instead of sending an empty placeholder.
-        let current = sensors.borrow_and_update().clone();
-        let Some(snapshot) = current else {
-            if sensors.changed().await.is_err() {
-                return;
-            }
-            continue;
-        };
-        let message = serde_json::json!({ "type": "sensors", "data": &*snapshot });
-        if !send_json(&mut socket, &message).await {
-            return;
-        }
-        loop {
-            tokio::select! {
-                changed = sensors.changed() => {
-                    if changed.is_err() {
+        tokio::select! {
+            changed = sensors.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                let current = sensors.borrow_and_update().clone();
+                if let Some(snapshot) = current {
+                    let message = serde_json::json!({ "type": "sensors", "data": &*snapshot });
+                    if !send_json(&mut socket, &message).await {
                         return;
                     }
-                    break;
                 }
-                incoming = socket.recv() => match incoming {
-                    Some(Ok(Message::Close(_)) | Err(_)) | None => return,
-                    Some(Ok(Message::Text(text))) => {
-                        if let Some(ack) = handle_press(&state.config, text.as_str())
-                            && !send_json(&mut socket, &ack).await
-                        {
+                // The microphone can be muted from elsewhere; follow it once a second.
+                if tracks_mic
+                    && let Some(muted) = read_mic(&state).await
+                    && last_mic != Some(muted)
+                {
+                    last_mic = Some(muted);
+                    let message = serde_json::json!({ "type": "state", "micMuted": muted });
+                    if !send_json(&mut socket, &message).await {
+                        return;
+                    }
+                }
+                // A revoked device is disconnected at the next sensor tick.
+                if !lock(&state.devices).contains(&device_id) {
+                    close_revoked(&mut socket).await;
+                    return;
+                }
+            }
+            changed = power.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                let locked = *power.borrow_and_update();
+                if !send_json(&mut socket, &power_message(locked)).await {
+                    return;
+                }
+            }
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return,
+                Some(Ok(Message::Text(text))) => {
+                    let Some(id) = parse_press(text.as_str()) else { continue };
+                    // Presses are handled one at a time and rate limited per connection.
+                    let now = Instant::now();
+                    let reply = if last_press.is_some_and(|t| now.duration_since(t) < PRESS_GAP) {
+                        PressReply { ack: ack(&id, Some("busy")), mic_muted: None }
+                    } else {
+                        last_press = Some(now);
+                        press(&state.config, &state.executor, &id).await
+                    };
+                    if !send_json(&mut socket, &reply.ack).await {
+                        return;
+                    }
+                    if let Some(muted) = reply.mic_muted {
+                        last_mic = Some(muted);
+                        let message = serde_json::json!({ "type": "state", "micMuted": muted });
+                        if !send_json(&mut socket, &message).await {
                             return;
                         }
                     }
-                    Some(Ok(_)) => {}
-                },
-            }
-        }
-        // A revoked device is disconnected at the next sensor tick.
-        if !lock(&state.devices).contains(&device_id) {
-            let _ = socket
-                .send(Message::Close(Some(CloseFrame {
-                    code: CLOSE_POLICY,
-                    reason: "revoked".into(),
-                })))
-                .await;
-            return;
+                }
+                Some(Ok(_)) => {}
+            },
         }
     }
 }
@@ -335,20 +455,96 @@ mod tests {
     use tokio::net::TcpStream;
     use tokio::sync::watch;
 
+    use crate::actions::tests::Fake;
+
+    fn fake() -> (Arc<Fake>, Arc<dyn Executor>) {
+        let fake = Arc::new(Fake::default());
+        (fake.clone(), fake)
+    }
+
+    fn calls(fake: &Fake) -> Vec<String> {
+        fake.calls.lock().unwrap().clone()
+    }
+
+    fn nested_config() -> Config {
+        serde_json::from_str::<Config>(
+            r#"{"pages":[{"id":"p","name":"P","columns":2,"rows":2,"buttons":[
+              {"id":"vol","label":"v","action":{"kind":"media","key":"volumeUp"}},
+              {"id":"idle","label":"i"},
+              {"id":"dir","label":"d","action":{"kind":"folder","pages":[
+                {"id":"sub","name":"S","columns":1,"rows":1,"buttons":[
+                  {"id":"deep","label":"x","action":{"kind":"keys","combo":["ctrl","c"]}}]}]}}]}]}"#,
+        )
+        .unwrap()
+    }
+
     #[test]
-    fn press_acks_only_known_button_ids() {
-        let config = Config::default();
-        let ack = handle_press(&config, r#"{"type":"press","id":"example-1"}"#).unwrap();
-        assert_eq!(ack["type"], "ack");
-        assert_eq!(ack["id"], "example-1");
-        assert_eq!(ack["ok"], true);
-        let ack = handle_press(&config, r#"{"type":"press","id":"rm -rf"}"#).unwrap();
-        assert_eq!(ack["ok"], false);
-        // Anything that is not a well-formed press is ignored.
-        assert!(handle_press(&config, r#"{"type":"press"}"#).is_none());
-        assert!(handle_press(&config, r#"{"type":"run","id":"example-1"}"#).is_none());
-        assert!(handle_press(&config, r#"{"type":"press","id":5}"#).is_none());
-        assert!(handle_press(&config, "garbage").is_none());
+    fn parse_press_only_accepts_well_formed_presses() {
+        assert_eq!(
+            parse_press(r#"{"type":"press","id":"example-1"}"#).as_deref(),
+            Some("example-1")
+        );
+        assert!(parse_press(r#"{"type":"press"}"#).is_none());
+        assert!(parse_press(r#"{"type":"run","id":"example-1"}"#).is_none());
+        assert!(parse_press(r#"{"type":"press","id":5}"#).is_none());
+        assert!(parse_press("garbage").is_none());
+        // Extra fields (a smuggled command, say) are never read.
+        assert_eq!(
+            parse_press(r#"{"type":"press","id":"a","cmd":"calc.exe","args":["x"]}"#).as_deref(),
+            Some("a")
+        );
+    }
+
+    #[tokio::test]
+    async fn unknown_ids_execute_nothing() {
+        let (fake, exec) = fake();
+        let config = nested_config();
+        for id in ["rm -rf", "", "sub", "VOL", "ctrl"] {
+            let reply = press(&config, &exec, id).await;
+            assert_eq!(reply.ack["ok"], false, "{id}");
+            assert_eq!(reply.ack["code"], "unknown");
+        }
+        assert!(calls(&fake).is_empty());
+    }
+
+    #[tokio::test]
+    async fn known_ids_run_their_action_including_nested_ones() {
+        let (fake, exec) = fake();
+        let config = nested_config();
+        let reply = press(&config, &exec, "vol").await;
+        assert_eq!(reply.ack["ok"], true);
+        assert!(reply.ack.get("code").is_none());
+        // A folder button and a button without action run nothing and succeed.
+        assert_eq!(press(&config, &exec, "dir").await.ack["ok"], true);
+        assert_eq!(press(&config, &exec, "idle").await.ack["ok"], true);
+        assert_eq!(calls(&fake), ["keys afv,af^"]);
+        let reply = press(&config, &exec, "deep").await;
+        assert_eq!(reply.ack["ok"], true);
+        assert_eq!(calls(&fake).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn failures_send_a_short_code_only() {
+        let fake = Arc::new(Fake {
+            fail: true,
+            ..Fake::default()
+        });
+        let exec: Arc<dyn Executor> = fake;
+        let reply = press(&nested_config(), &exec, "vol").await;
+        assert_eq!(reply.ack["ok"], false);
+        assert_eq!(reply.ack["code"], "failed");
+    }
+
+    #[tokio::test]
+    async fn mic_press_reports_the_new_state() {
+        let (_fake, exec) = fake();
+        let config: Config = serde_json::from_str(
+            r#"{"pages":[{"id":"p","name":"P","columns":1,"rows":1,"buttons":[
+              {"id":"mic","label":"m","action":{"kind":"micMute","mode":"toggle"}}]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(press(&config, &exec, "mic").await.mic_muted, Some(true));
+        assert_eq!(press(&config, &exec, "mic").await.mic_muted, Some(false));
     }
 
     #[test]
@@ -386,7 +582,8 @@ mod tests {
             port,
             ..Config::default()
         };
-        let state = AppState::new(config, devices, rx);
+        let (_lock_tx, lock_rx) = watch::channel(false);
+        let state = AppState::new(config, devices, rx, Arc::new(Fake::default()), lock_rx);
         tokio::spawn(serve(listener, state.clone()));
         (port, state)
     }

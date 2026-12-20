@@ -1,5 +1,6 @@
 //! SideDeck desktop app: tray, editor window and the local panel server.
 
+pub mod actions;
 pub mod adb;
 pub mod assets;
 pub mod commands;
@@ -8,10 +9,12 @@ pub mod error;
 pub mod security;
 pub mod sensors;
 pub mod server;
+pub mod session;
 pub mod state;
 
 use security::devices::DeviceStore;
 use state::AppState;
+use std::sync::Arc;
 use tauri::Manager;
 
 /// Starts the Tauri application.
@@ -24,7 +27,13 @@ pub fn run() {
             let dir = config::data_dir();
             let config = config::load_or_create(&dir)?;
             let devices = DeviceStore::open(dir.join("devices.json"))?;
-            let state = AppState::new(config, devices, sensors::spawn_sampler());
+            let state = AppState::new(
+                config,
+                devices,
+                sensors::spawn_sampler(),
+                Arc::new(actions::win::WinExecutor::default()),
+                session::spawn_lock_monitor(),
+            );
             tauri::async_runtime::spawn(server::run(state.clone()));
             tauri::async_runtime::spawn(adb::run_monitor(state.clone()));
             app.manage(state);
