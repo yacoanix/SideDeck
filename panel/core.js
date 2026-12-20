@@ -1,0 +1,494 @@
+/* SideDeck panel core: the pure logic of the sensor indicators (no DOM, no network).
+ * Plain JavaScript with conservative syntax on purpose (old Android WebViews, no build step).
+ * Everything here is display-only: it turns the sensor snapshot the PC sends into numbers and
+ * strings, smooths them, places elements on the grid and drives the rolling counters. The tests
+ * in src/lib/panel load this file as is. */
+(function (root) {
+  "use strict";
+
+  /* Display settings. Constants for now; they are the knobs a settings screen would turn. */
+  var SETTINGS = {
+    animMs: 1000, // duration of every CSS transition and of the rolling numbers ("continuous")
+    rolling: true, // numbers count from the old to the new value instead of jumping
+    numFps: 30, // cap of the shared counter loop
+    emaAlpha: 0.5, // data smoothing of numeric sensors (1 = off)
+  };
+  var ND = "--"; // a value that is not available
+  var DIGIT_EM = 0.6; // width of a tabular digit, in em (generous for Roboto and friends)
+  var MIN_FONT = 10;
+  var MAX_FONT = 220;
+
+  function clamp(v, lo, hi) {
+    return v < lo ? lo : v > hi ? hi : v;
+  }
+  function isNum(v) {
+    return typeof v === "number" && isFinite(v);
+  }
+  function clean(v) {
+    return isNum(v) ? v : null;
+  }
+
+  /* ---- i18n ------------------------------------------------------------------------------ */
+
+  var STRINGS = {
+    en: {
+      connecting: "Connecting...",
+      reconnecting: "Disconnected. Retrying...",
+      pairTitle: "This device is not paired. Open the SideDeck app and pair it with the PC.",
+      load: "Load",
+      avg: "avg",
+      limPower: "PWR",
+      limTemp: "TEMP",
+      limVolt: "VOLT",
+      limIdle: "IDLE",
+      back: "\u2039 Back",
+      low1: "1% low",
+      low01: "0.1% low",
+      frametime: "Frametime",
+    },
+    es: {
+      connecting: "Conectando...",
+      reconnecting: "Desconectado. Reintentando...",
+      pairTitle:
+        "Este dispositivo no est\u00e1 emparejado. Abre la app SideDeck y empar\u00e9jalo con el PC.",
+      load: "Carga",
+      avg: "media",
+      limPower: "PWR",
+      limTemp: "TEMP",
+      limVolt: "VOLT",
+      limIdle: "REPOSO",
+      back: "\u2039 Atr\u00e1s",
+      low1: "1% bajo",
+      low01: "0,1% bajo",
+      frametime: "Frametime",
+    },
+  };
+  /* Sensors whose name is worth printing next to a secondary value (the others read well alone). */
+  var SECONDARY_NAME = { "fps.low": "low1", "fps.low01": "low01", "fps.ft": "frametime" };
+
+  /* ---- sensors: catalogue id -> snapshot value ------------------------------------------ */
+
+  /* One row per catalogue id (src-tauri/src/sensors/catalog.rs; a test keeps them in sync).
+   * `get` reads the snapshot the PC sends; `null` means "not available". */
+  var SENSORS = {};
+  function def(id, kind, dec, unit, get) {
+    SENSORS[id] = { kind: kind, dec: dec, unit: unit, get: get || none };
+  }
+  function none() {
+    return null;
+  }
+  function field(a, b) {
+    return function (s) {
+      var o = s && s[a];
+      return o ? clean(o[b]) : null;
+    };
+  }
+  function scaled(a, b, div) {
+    return function (s) {
+      var v = field(a, b)(s);
+      return v === null ? null : v / div;
+    };
+  }
+  function perCore(key) {
+    return function (s) {
+      var cores = s && s.cpu && s.cpu.cores;
+      if (!Array.isArray(cores)) return null;
+      var out = [];
+      for (var i = 0; i < cores.length && i < 64; i++) out.push(clean(cores[i] && cores[i][key]));
+      return out;
+    };
+  }
+  function text(a, b) {
+    return function (s) {
+      var o = s && s[a];
+      var v = o ? o[b] : null;
+      return typeof v === "string" && v ? v : null;
+    };
+  }
+  function limits(s) {
+    var l = s && s.gpu && s.gpu.limits;
+    if (!l || (l.power == null && l.temp == null && l.voltage == null && l.noLoad == null)) {
+      return null;
+    }
+    var any = l.power === true || l.temp === true || l.voltage === true;
+    return {
+      power: l.power === true,
+      temp: l.temp === true,
+      volt: l.voltage === true,
+      idle: !any && l.noLoad === true, // "idle" only explains an otherwise empty list
+    };
+  }
+  function disks(s) {
+    return s && s.system && Array.isArray(s.system.disks) ? s.system.disks : [];
+  }
+  function mainDisk(s) {
+    var list = disks(s);
+    for (var i = 0; i < list.length; i++) if (list[i] && list[i].system) return list[i];
+    return list.length ? list[0] : null;
+  }
+
+  def("gpu.temp", "num", 0, "\u00b0C", field("gpu", "temp"));
+  def("gpu.load", "num", 0, "%", field("gpu", "load"));
+  def("gpu.clock", "num", 0, "MHz", field("gpu", "coreClock"));
+  def("gpu.memclock", "num", 0, "MHz", field("gpu", "memClock"));
+  def("gpu.power", "num", 0, "W", field("gpu", "power"));
+  def("gpu.fan", "num", 0, "%", field("gpu", "fanPct"));
+  def("gpu.fanrpm", "num", 0, "rpm", field("gpu", "fanRpm"));
+  def("gpu.vram", "num", 1, "GB", scaled("gpu", "vramUsed", 1024));
+  def("gpu.limits", "flags", 0, "", limits);
+  def("gpu.name", "text", 0, "", text("gpu", "name"));
+  def("gpu.hot", "num", 0, "\u00b0C");
+  def("gpu.memtemp", "num", 0, "\u00b0C");
+  def("cpu.temp", "num", 0, "\u00b0C", field("cpu", "temp"));
+  def("cpu.load", "num", 0, "%", field("cpu", "load"));
+  def("cpu.clock", "num", 0, "MHz", field("cpu", "clock"));
+  def("cpu.power", "num", 0, "W", field("cpu", "power"));
+  def("cpu.cores", "multi", 0, "%", perCore("load"));
+  def("cpu.cores.temp", "multi", 0, "\u00b0C", perCore("temp"));
+  def("cpu.cores.clock", "multi", 0, "MHz", perCore("clock"));
+  def("cpu.name", "text", 0, "", text("cpu", "name"));
+  def("cpu.pkg", "num", 0, "\u00b0C");
+  def("cpu.ccdp", "num", 0, "W");
+  def("ram", "num", 1, "GB", scaled("ram", "usedMb", 1024));
+  def("fps", "num", 0, "FPS", field("fps", "value"));
+  def("fps.app", "text", 0, "", text("fps", "app"));
+  def("fps.low", "num", 0, "FPS");
+  def("fps.low01", "num", 0, "FPS");
+  def("fps.ft", "num", 1, "ms");
+  def("sys.dr", "num", 0, "MB/s", field("system", "diskRead"));
+  def("sys.dw", "num", 0, "MB/s", field("system", "diskWrite"));
+  def("sys.free", "num", 0, "GB", function (s) {
+    var d = mainDisk(s);
+    return d ? clean(d.freeGb) : null;
+  });
+  def("sys.disks", "multi", 0, "%", function (s) {
+    var out = [];
+    var list = disks(s);
+    for (var i = 0; i < list.length && i < 64; i++) {
+      var d = list[i] || {};
+      out.push(
+        isNum(d.totalGb) && d.totalGb > 0 && isNum(d.freeGb)
+          ? clamp(((d.totalGb - d.freeGb) / d.totalGb) * 100, 0, 100)
+          : null,
+      );
+    }
+    return out;
+  });
+  def("sys.nd", "num", 0, "Mb/s", field("system", "netDown"));
+  def("sys.nu", "num", 0, "Mb/s", field("system", "netUp"));
+  def("sys.up", "num", 0, "h", field("system", "uptimeHours"));
+  def("sys.clock", "text", 0, ""); // filled from the tablet's own clock, see resolve()
+
+  /* Real totals that replace an indicator's configured maximum (GB). */
+  var TOTALS = {
+    ram: scaled("ram", "totalMb", 1024),
+    "gpu.vram": scaled("gpu", "vramTotal", 1024),
+  };
+
+  function pad2(n) {
+    return (n < 10 ? "0" : "") + n;
+  }
+  /* "HH:MM" of the tablet's own clock. */
+  function clockText(date) {
+    return pad2(date.getHours()) + ":" + pad2(date.getMinutes());
+  }
+
+  /* Every catalogue sensor of one snapshot: `{ v: { id: value }, max: { id: total } }`.
+   * `snap` may be missing or partial (an older PC build); then the values are `null`. */
+  function resolve(snap, now) {
+    var v = {};
+    var max = {};
+    for (var id in SENSORS) {
+      if (Object.prototype.hasOwnProperty.call(SENSORS, id)) v[id] = SENSORS[id].get(snap || null);
+    }
+    v["sys.clock"] = clockText(now || new Date());
+    for (var t in TOTALS) {
+      if (Object.prototype.hasOwnProperty.call(TOTALS, t)) {
+        var total = TOTALS[t](snap || null);
+        max[t] = total !== null && total > 0 ? total : null;
+      }
+    }
+    return { v: v, max: max };
+  }
+
+  /* ---- data smoothing --------------------------------------------------------------------- */
+
+  /* Exponential moving average. `prev` null (first value, or after a gap) starts at `next`. */
+  function ema(prev, next, alpha) {
+    if (!isNum(next)) return null;
+    if (!isNum(prev)) return next;
+    return prev + (next - prev) * alpha;
+  }
+  /* Sensors that must show the raw reading: the flags, and the 1% / 0.1% lows (already averages
+   * of many frames). Text sensors are not numbers and pass through. */
+  function noSmoothing(id) {
+    return id === "gpu.limits" || id.indexOf("fps.low") === 0;
+  }
+  /* A stateful filter over `resolve().v` maps. */
+  function makeSmoother(alpha) {
+    var prev = {};
+    return function (values) {
+      var out = {};
+      for (var id in values) {
+        if (!Object.prototype.hasOwnProperty.call(values, id)) continue;
+        var row = SENSORS[id];
+        var raw = values[id];
+        if (!row || noSmoothing(id) || (row.kind !== "num" && row.kind !== "multi")) {
+          out[id] = raw;
+        } else if (row.kind === "num") {
+          out[id] = prev[id] = ema(prev[id], raw, alpha);
+        } else if (Array.isArray(raw)) {
+          var old = Array.isArray(prev[id]) && prev[id].length === raw.length ? prev[id] : [];
+          var list = [];
+          for (var i = 0; i < raw.length; i++) list.push(ema(old[i], raw[i], alpha));
+          out[id] = prev[id] = list;
+        } else {
+          out[id] = prev[id] = null;
+        }
+      }
+      return out;
+    };
+  }
+
+  /* ---- number formatting and rolling counters -------------------------------------------- */
+
+  function fmt(v, dec) {
+    return isNum(v) ? v.toFixed(dec) : ND;
+  }
+  /* Characters of the widest value a sensor range can show (used to reserve width). */
+  function widestChars(min, max, dec) {
+    return Math.max(fmt(min, dec).length, fmt(max, dec).length, ND.length);
+  }
+  /* Where a counter is `now`, going linearly from `from` to `to` during `dur` ms from `t0`. */
+  function counterAt(from, to, t0, dur, now) {
+    if (!(dur > 0)) return to;
+    return from + (to - from) * clamp((now - t0) / dur, 0, 1);
+  }
+
+  /* The rolling numbers. A counter owns a text node (anything with `nodeValue`); the manager
+   * owns ONE frame loop that runs only while counters are in flight and is capped at
+   * `settings.numFps`. Text is written only when the shown string changes. `raf` and `clock`
+   * are injected so the tests can drive time by hand. */
+  function makeCounters(settings, raf, clock) {
+    var active = [];
+    var pending = 0;
+    var last = -1e9;
+    var writes = 0;
+
+    function show(c) {
+      var s = c.pre + fmt(c.cur, c.dec) + c.suf;
+      if (s !== c.shown) {
+        c.shown = s;
+        c.tn.nodeValue = s;
+        writes++;
+      }
+    }
+    function stop(c) {
+      var at = active.indexOf(c);
+      if (at >= 0) active.splice(at, 1);
+    }
+    function frame(t) {
+      pending = 0;
+      if (t - last >= 1000 / settings.numFps - 4) {
+        last = t;
+        for (var i = active.length - 1; i >= 0; i--) {
+          var c = active[i];
+          c.cur = counterAt(c.from, c.to, c.t0, settings.animMs, t);
+          if (t - c.t0 >= settings.animMs) {
+            c.cur = c.to;
+            active.splice(i, 1);
+          }
+          show(c);
+        }
+      }
+      if (active.length) pending = raf(frame);
+    }
+
+    return {
+      create: function (tn, dec, pre, suf) {
+        return {
+          tn: tn,
+          dec: dec,
+          pre: pre || "",
+          suf: suf || "",
+          cur: null,
+          from: 0,
+          to: null,
+          t0: 0,
+          shown: null,
+        };
+      },
+      /* Moves counter `c` to `v` (null = not available); `suf` optionally changes its suffix;
+       * `snap` jumps without rolling. */
+      set: function (c, v, suf, snap) {
+        if (suf !== undefined && suf !== null) c.suf = suf;
+        if (!isNum(v)) {
+          stop(c);
+          c.cur = c.to = null;
+          show(c);
+          return;
+        }
+        if (!settings.rolling || snap || !isNum(c.cur) || !(settings.animMs > 0)) {
+          stop(c);
+          c.cur = c.to = v;
+          show(c);
+          return;
+        }
+        if (v === c.to) {
+          if (active.indexOf(c) < 0) show(c); // only the suffix may have changed
+          return;
+        }
+        c.from = c.cur;
+        c.to = v;
+        c.t0 = clock();
+        if (active.indexOf(c) < 0) active.push(c);
+        if (!pending) pending = raf(frame);
+      },
+      /* Forget every counter in flight (the layout was rebuilt). */
+      clear: function () {
+        active.length = 0;
+      },
+      inFlight: function () {
+        return active.length;
+      },
+      writes: function () {
+        return writes;
+      },
+    };
+  }
+
+  /* ---- zones, fractions, geometry -------------------------------------------------------- */
+
+  /* Where a value sits on its scale, 0..1. */
+  function frac(v, min, max) {
+    if (!isNum(v)) return 0;
+    var span = max - min;
+    return clamp((v - min) / (span === 0 ? 1 : span), 0, 1);
+  }
+  /* "hot" at or past `red`, "cau" at or past `warn`, "" otherwise. */
+  function zoneOf(v, warn, red) {
+    if (!isNum(v)) return "";
+    if (isNum(red) && v >= red) return "hot";
+    if (isNum(warn) && v >= warn) return "cau";
+    return "";
+  }
+  function niceStep(range) {
+    var raw = range / 5;
+    var m = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10));
+    var n = raw / m;
+    return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * m;
+  }
+  function polar(cx, cy, r, deg) {
+    var a = (deg * Math.PI) / 180;
+    return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+  }
+  /* SVG path of the arc from angle `a0` to `a1` (degrees, clockwise from 3 o'clock). */
+  function arcPath(r, a0, a1, cx, cy) {
+    var p0 = polar(cx, cy, r, a0);
+    var p1 = polar(cx, cy, r, a1);
+    return (
+      "M" +
+      p0[0].toFixed(2) +
+      " " +
+      p0[1].toFixed(2) +
+      "A" +
+      r +
+      " " +
+      r +
+      " 0 " +
+      (a1 - a0 > 180 ? 1 : 0) +
+      " 1 " +
+      p1[0].toFixed(2) +
+      " " +
+      p1[1].toFixed(2)
+    );
+  }
+  /* Dials sweep 270 degrees, from the lower left (135) over the top to the lower right (405). */
+  function needleAngle(f) {
+    return 135 + 270 * f;
+  }
+  /* Points of a sparkline in a `w` x `h` box (null values repeat the previous one). */
+  function sparkPath(buf, min, max, w, h) {
+    var out = "";
+    var last = min;
+    for (var i = 0; i < buf.length; i++) {
+      var v = isNum(buf[i]) ? buf[i] : last;
+      last = v;
+      var x = buf.length > 1 ? (i * w) / (buf.length - 1) : 0;
+      var y = h - 2 - frac(v, min, max) * (h - 4);
+      out += (i ? "L" : "M") + x.toFixed(1) + " " + y.toFixed(1);
+    }
+    return out;
+  }
+  /* How many of `n` LEDs are lit at fraction `f`. */
+  function ledsLit(f, n) {
+    return Math.round(clamp(f, 0, 1) * n);
+  }
+
+  /* ---- grid placement and number sizing --------------------------------------------------- */
+
+  function isCell(v) {
+    return typeof v === "number" && isFinite(v) && Math.floor(v) === v && v >= 0;
+  }
+  /* Cells covered by element number `index` of a page `columns` wide. An element with all four
+   * of x, y, w, h is placed there; otherwise (legacy buttons) it takes the next cell by index,
+   * exactly like the PC's validator does. */
+  function place(item, index, columns) {
+    if (
+      item &&
+      isCell(item.x) &&
+      isCell(item.y) &&
+      isCell(item.w) &&
+      isCell(item.h) &&
+      item.w > 0 &&
+      item.h > 0
+    ) {
+      return { x: item.x, y: item.y, w: item.w, h: item.h };
+    }
+    var cols = Math.max(1, columns | 0);
+    return { x: index % cols, y: Math.floor(index / cols), w: 1, h: 1 };
+  }
+  /* CSS `grid-column` / `grid-row` values for a placement. */
+  function cssArea(p) {
+    return { column: p.x + 1 + " / span " + p.w, row: p.y + 1 + " / span " + p.h };
+  }
+  /* Largest font size (px) at which `chars` tabular digits plus the unit fit a `w` x `h` box.
+   * `unit` is "inline" (beside the value), "below" or "" (none); `unitChars` its length. */
+  function fitFont(w, h, chars, unit, unitChars) {
+    if (!(w > 0) || !(h > 0)) return MIN_FONT;
+    var wEm = Math.max(1, chars) * DIGIT_EM;
+    var hEm = 1;
+    if (unit === "inline") wEm += (unitChars || 0) * DIGIT_EM * 0.4 + 0.25;
+    else if (unit === "below") hEm += 0.5;
+    return clamp(Math.floor(Math.min(w / wEm, h / hEm)), MIN_FONT, MAX_FONT);
+  }
+
+  root.SDCore = {
+    SETTINGS: SETTINGS,
+    STRINGS: STRINGS,
+    SECONDARY_NAME: SECONDARY_NAME,
+    SENSORS: SENSORS,
+    ND: ND,
+    clamp: clamp,
+    resolve: resolve,
+    clockText: clockText,
+    ema: ema,
+    makeSmoother: makeSmoother,
+    noSmoothing: noSmoothing,
+    fmt: fmt,
+    widestChars: widestChars,
+    counterAt: counterAt,
+    makeCounters: makeCounters,
+    frac: frac,
+    zoneOf: zoneOf,
+    niceStep: niceStep,
+    polar: polar,
+    arcPath: arcPath,
+    needleAngle: needleAngle,
+    sparkPath: sparkPath,
+    ledsLit: ledsLit,
+    place: place,
+    cssArea: cssArea,
+    fitFont: fitFont,
+  };
+})(typeof window !== "undefined" ? window : this);

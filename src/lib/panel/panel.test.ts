@@ -67,12 +67,16 @@ function run(bridge?: { getToken: () => string }): Run {
     setInterval: () => 0,
     clearInterval: () => {},
     requestAnimationFrame: () => 0,
+    performance: { now: () => 0 },
     addEventListener: () => {},
     console,
   };
   if (bridge) sandbox.SideDeck = bridge;
   sandbox.window = sandbox;
-  vm.runInNewContext(read("panel.js"), sandbox);
+  // The panel is three plain scripts sharing `window`, loaded in the order of index.html.
+  for (const file of ["core.js", "indicators.js", "panel.js"]) {
+    vm.runInNewContext(read(file), sandbox, { filename: file });
+  }
   return out;
 }
 
@@ -113,9 +117,27 @@ describe("panel token handling", () => {
 describe("panel page navigation", () => {
   it("opens top-level pages through the id-to-screen map, not the list position", () => {
     const source = read("panel.js");
-    // Indicator-only pages are not built as grids, so list position + 1 would be off by one.
     expect(source).not.toMatch(/go\(top \+ 1/);
+    // Every top-level page (indicator pages included) is a screen of its own.
     expect(source).toMatch(/topDom\[page\.id\] = pages\.length/);
-    expect(source).toMatch(/topDom\[page\.id\] = 0/);
+    expect(source).not.toMatch(/topDom\[page\.id\] = 0/);
+  });
+});
+
+describe("indicators are display-only", () => {
+  it("never send anything, store anything or reach the network", () => {
+    for (const file of ["core.js", "indicators.js"]) {
+      const source = read(file);
+      expect(source, file).not.toMatch(
+        /WebSocket|\.send\(|fetch\(|XMLHttpRequest|localStorage|sessionStorage|addEventListener\(\s*["'](click|touch)/,
+      );
+    }
+  });
+
+  it("only sends the press of a button id", () => {
+    const sends = [...read("panel.js").matchAll(/\.send\(([^;]*)\)/g)].map((m) => m[1]);
+    expect(sends).toHaveLength(2);
+    expect(sends.some((s) => s.includes('"hello"'))).toBe(true);
+    expect(sends.some((s) => s.includes('type: "press", id: id'))).toBe(true);
   });
 });

@@ -21,82 +21,7 @@
 
     <main id="app" hidden>
       <div id="view">
-        <div id="track">
-          <section class="page" id="sensors">
-            <article class="card" id="gpu">
-              <header>
-                <h2 data-s="gpu"></h2>
-                <span class="sub" data-k="gpuName"></span>
-              </header>
-              <div class="hero">
-                <div class="m">
-                  <span class="l" data-s="temp"></span><span class="v big" data-k="gpuTemp"></span>
-                </div>
-                <div class="m">
-                  <span class="l" data-s="load"></span><span class="v big" data-k="gpuLoad"></span>
-                </div>
-              </div>
-              <div class="grid">
-                <div class="m">
-                  <span class="l" data-s="coreClock"></span><span class="v" data-k="gpuCore"></span>
-                </div>
-                <div class="m">
-                  <span class="l" data-s="memClock"></span><span class="v" data-k="gpuMem"></span>
-                </div>
-                <div class="m">
-                  <span class="l" data-s="power"></span><span class="v" data-k="gpuPower"></span>
-                </div>
-                <div class="m">
-                  <span class="l" data-s="fan"></span><span class="v" data-k="gpuFan"></span>
-                </div>
-              </div>
-              <div class="m">
-                <span class="l" data-s="vram"></span><span class="v" data-k="gpuVram"></span>
-                <div class="bar"><i data-b="gpuVram"></i></div>
-              </div>
-              <div class="lim" data-k="gpuLim"></div>
-            </article>
-
-            <article class="card" id="cpu">
-              <header>
-                <h2 data-s="cpu"></h2>
-                <span class="sub" data-k="cpuName"></span>
-              </header>
-              <div class="hero">
-                <div class="m">
-                  <span class="l" data-s="temp"></span><span class="v big" data-k="cpuTemp"></span>
-                </div>
-                <div class="m">
-                  <span class="l" data-s="load"></span><span class="v big" data-k="cpuLoad"></span>
-                </div>
-              </div>
-              <div class="grid">
-                <div class="m">
-                  <span class="l" data-s="clock"></span><span class="v" data-k="cpuClock"></span>
-                </div>
-                <div class="m">
-                  <span class="l" data-s="power"></span><span class="v" data-k="cpuPower"></span>
-                </div>
-              </div>
-              <div class="m">
-                <span class="l" data-s="cores"></span>
-                <div id="cores"></div>
-              </div>
-            </article>
-
-            <article class="card" id="fps">
-              <h2 data-s="fps"></h2>
-              <div class="fpsv" data-k="fpsValue"></div>
-              <div class="sub" data-k="fpsApp"></div>
-            </article>
-
-            <article class="card" id="ram">
-              <h2 data-s="ram"></h2>
-              <div class="v" data-k="ramText"></div>
-              <div class="bar"><i data-b="ram"></i></div>
-            </article>
-          </section>
-        </div>
+        <div id="track"></div>
       </div>
       <nav id="nav"></nav>
       <div id="folder" hidden>
@@ -109,6 +34,8 @@
     </main>
 
     <div id="off" hidden><p id="note"></p></div>
+    <script src="core.js"></script>
+    <script src="indicators.js"></script>
     <script src="panel.js"></script>
   </body>
 </html>

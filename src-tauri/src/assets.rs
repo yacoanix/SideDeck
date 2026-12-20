@@ -20,6 +20,12 @@ macro_rules! asset {
 static ASSETS: &[Asset] = &[
     asset!("/", "text/html; charset=utf-8", "index.html"),
     asset!("/panel.css", "text/css; charset=utf-8", "panel.css"),
+    asset!("/core.js", "text/javascript; charset=utf-8", "core.js"),
+    asset!(
+        "/indicators.js",
+        "text/javascript; charset=utf-8",
+        "indicators.js"
+    ),
     asset!("/panel.js", "text/javascript; charset=utf-8", "panel.js"),
     asset!(
         "/manifest.webmanifest",
