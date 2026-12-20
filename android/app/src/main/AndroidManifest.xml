@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- The WebView talks to the PC app over loopback (adb reverse). No other permission is used. -->
+    <!-- Loopback (adb reverse) in USB mode; TLS to the paired PC and UDP discovery on the local network in Wi-Fi mode. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Reads the broadcast address of the current network for discovery; grants no other access. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
         android:allowBackup="false"
@@ -40,6 +42,11 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity-alias>
+
+        <activity
+            android:name=".WifiSetupActivity"
+            android:exported="false"
+            android:label="@string/wifi_title" />
 
         <activity
             android:name=".SettingsActivity"

@@ -15,7 +15,7 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 
-/** In-app settings: panel port, screen type (burn-in warning), launcher mode. */
+/** In-app settings: panel port, USB or Wi-Fi mode, screen type (burn-in warning), launcher mode. */
 class SettingsActivity : Activity() {
     private lateinit var prefs: Prefs
 
@@ -36,6 +36,8 @@ class SettingsActivity : Activity() {
                 Toast.makeText(this, R.string.port_invalid, Toast.LENGTH_LONG).show()
             }
         }
+
+        setUpConnection()
 
         val warning = findViewById<TextView>(R.id.oled_warning)
         val group = findViewById<RadioGroup>(R.id.oled_group)
@@ -78,6 +80,44 @@ class SettingsActivity : Activity() {
         val versionName = packageManager.getPackageInfo(packageName, 0).versionName
         findViewById<TextView>(R.id.version).text = getString(R.string.version_format, versionName)
         findViewById<Button>(R.id.close).setOnClickListener { finish() }
+    }
+
+    /** Connection mode (USB or Wi-Fi), the USB-to-Wi-Fi fallback and the Wi-Fi pairing. */
+    private fun setUpConnection() {
+        val group = findViewById<RadioGroup>(R.id.mode_group)
+        group.check(if (prefs.mode == Prefs.MODE_WIFI) R.id.mode_wifi else R.id.mode_usb)
+        group.setOnCheckedChangeListener { _, id ->
+            prefs.mode = if (id == R.id.mode_wifi) Prefs.MODE_WIFI else Prefs.MODE_USB
+        }
+        val fallback = findViewById<Switch>(R.id.fallback_switch)
+        fallback.isChecked = prefs.autoFallback
+        fallback.setOnCheckedChangeListener { _, checked -> prefs.autoFallback = checked }
+        findViewById<Button>(R.id.wifi_setup).setOnClickListener {
+            startActivity(Intent(this, WifiSetupActivity::class.java))
+        }
+        findViewById<Button>(R.id.wifi_forget).setOnClickListener {
+            prefs.wifi = null
+            Toast.makeText(this, R.string.wifi_forgotten, Toast.LENGTH_SHORT).show()
+            showWifiStatus()
+        }
+    }
+
+    private fun showWifiStatus() {
+        val paired = prefs.wifi
+        findViewById<TextView>(R.id.wifi_status).text = if (paired == null) {
+            getString(R.string.wifi_status_none)
+        } else {
+            getString(R.string.wifi_status_paired, paired.host, paired.port, Fingerprint.display(paired.fingerprint, 4) + "…")
+        }
+        findViewById<Button>(R.id.wifi_forget).isEnabled = paired != null
+    }
+
+    override fun onResume() {
+        super.onResume()
+        showWifiStatus()
+        // A pairing just completed in the setup screen may have switched the mode.
+        findViewById<RadioGroup>(R.id.mode_group)
+            .check(if (prefs.mode == Prefs.MODE_WIFI) R.id.mode_wifi else R.id.mode_usb)
     }
 
     private fun homeAlias() = ComponentName(this, "$packageName.HomeAlias")

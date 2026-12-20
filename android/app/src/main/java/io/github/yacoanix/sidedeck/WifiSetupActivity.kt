@@ -1,0 +1,179 @@
+package io.github.yacoanix.sidedeck
+
+import android.app.Activity
+import android.os.Build
+import android.os.Bundle
+import android.view.View
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+
+/**
+ * Wi-Fi setup: find the PC (UDP discovery or a typed address), show the fingerprint of its certificate so the
+ * user can compare it with the editor, then pair with the six-digit code over TLS. The certificate is only
+ * accepted after the PC proved with `certProof` that it owns the code and exactly this certificate.
+ */
+class WifiSetupActivity : Activity() {
+    private lateinit var prefs: Prefs
+    private lateinit var searchStatus: TextView
+    private lateinit var results: LinearLayout
+    private lateinit var search: Button
+    private lateinit var pairSection: View
+    private lateinit var target: TextView
+    private lateinit var fingerprintView: TextView
+    private lateinit var pairStatus: TextView
+    private lateinit var pairButton: Button
+
+    /** The PC being paired and the certificate fingerprint the user was shown. */
+    private var host = ""
+    private var port = 0
+    private var shown: ByteArray? = null
+
+    /** Fingerprint announced by discovery for this PC, to cross-check with the certificate actually served. */
+    private var announced: String? = null
+
+    @Volatile
+    private var closed = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        prefs = Prefs(this)
+        setContentView(R.layout.activity_wifi)
+        searchStatus = findViewById(R.id.search_status)
+        results = findViewById(R.id.results)
+        search = findViewById(R.id.search)
+        pairSection = findViewById(R.id.pair_section)
+        target = findViewById(R.id.target)
+        fingerprintView = findViewById(R.id.fingerprint)
+        pairStatus = findViewById(R.id.pair_status)
+        pairButton = findViewById(R.id.pair)
+        findViewById<EditText>(R.id.device_name).setText(Build.MODEL ?: "Tablet")
+
+        search.setOnClickListener { startSearch() }
+        findViewById<Button>(R.id.manual_use).setOnClickListener {
+            val parsed = PanelOrigin.parseHostPort(findViewById<EditText>(R.id.manual).text.toString())
+            if (parsed == null) {
+                Toast.makeText(this, R.string.wifi_address_invalid, Toast.LENGTH_LONG).show()
+            } else {
+                select(parsed.first, parsed.second, null)
+            }
+        }
+        pairButton.setOnClickListener { pair() }
+        findViewById<Button>(R.id.close).setOnClickListener { finish() }
+    }
+
+    override fun onDestroy() {
+        closed = true
+        super.onDestroy()
+    }
+
+    private fun ui(block: () -> Unit) {
+        runOnUiThread { if (!closed) block() }
+    }
+
+    private fun startSearch() {
+        search.isEnabled = false
+        results.removeAllViews()
+        searchStatus.setText(R.string.wifi_searching)
+        Thread {
+            var count = 0
+            try {
+                Discovery.search(this, SEARCH_MS) { pc ->
+                    count++
+                    ui { addResult(pc) }
+                }
+            } catch (_: java.io.IOException) {
+                // No network: reported as "none found" below.
+            }
+            ui {
+                search.isEnabled = true
+                searchStatus.setText(if (count == 0) R.string.wifi_none_found else R.string.wifi_search)
+                if (count > 0) searchStatus.text = ""
+            }
+        }.start()
+    }
+
+    private fun addResult(pc: FoundPc) {
+        val button = Button(this)
+        button.isAllCaps = false
+        button.text = getString(
+            R.string.wifi_found_item, pc.name, pc.host, pc.port, Fingerprint.display(pc.fingerprint, 4),
+        )
+        button.setOnClickListener { select(pc.host, pc.port, pc.fingerprint) }
+        results.addView(button)
+    }
+
+    /** Reads the PC's certificate fingerprint (nothing is sent) and shows it for comparison. */
+    private fun select(host: String, port: Int, announcedFp: String?) {
+        pairSection.visibility = View.GONE
+        pairStatus.setText(R.string.wifi_checking)
+        pairSection.visibility = View.VISIBLE
+        pairButton.isEnabled = false
+        Thread {
+            val fp = WifiPairing.fetchFingerprint(host, port)
+            ui {
+                if (fp == null) {
+                    pairStatus.setText(R.string.wifi_unreachable)
+                } else if (announcedFp != null && Fingerprint.toHex(fp) != announcedFp) {
+                    pairSection.visibility = View.GONE
+                    Toast.makeText(this, R.string.wifi_mismatch_discovery, Toast.LENGTH_LONG).show()
+                } else {
+                    this.host = host
+                    this.port = port
+                    this.shown = fp
+                    this.announced = announcedFp
+                    target.text = getString(R.string.wifi_target, host, port)
+                    fingerprintView.text = Fingerprint.display(Fingerprint.toHex(fp))
+                    pairStatus.text = ""
+                    pairButton.isEnabled = true
+                }
+            }
+        }.start()
+    }
+
+    private fun pair() {
+        val fp = shown ?: return
+        val code = findViewById<EditText>(R.id.code).text.toString().trim()
+        if (code.length != 6 || !code.all { it in '0'..'9' }) {
+            pairStatus.setText(R.string.wifi_code_invalid)
+            return
+        }
+        val name = findViewById<EditText>(R.id.device_name).text.toString().trim().ifEmpty { "Tablet" }
+        pairButton.isEnabled = false
+        pairStatus.setText(R.string.wifi_pairing)
+        val host = host
+        val port = port
+        Thread {
+            val result = WifiPairing.pair(host, port, fp, code, name)
+            ui {
+                pairButton.isEnabled = true
+                when (result) {
+                    is PairResult.Success -> {
+                        prefs.wifi = PairedPc(host, port, Fingerprint.toHex(fp), result.token)
+                        prefs.mode = Prefs.MODE_WIFI
+                        Toast.makeText(this, R.string.wifi_paired, Toast.LENGTH_LONG).show()
+                        finish()
+                    }
+                    PairResult.WrongCode -> pairStatus.setText(R.string.wifi_wrong_code)
+                    is PairResult.Locked -> pairStatus.text = getString(R.string.wifi_locked, result.retryAfterSecs)
+                    PairResult.ProofMismatch -> {
+                        pairSection.visibility = View.GONE
+                        pairStatus.setText(R.string.wifi_proof_failed)
+                        Toast.makeText(this, R.string.wifi_proof_failed, Toast.LENGTH_LONG).show()
+                    }
+                    PairResult.CertificateChanged -> {
+                        pairSection.visibility = View.GONE
+                        Toast.makeText(this, R.string.wifi_cert_changed, Toast.LENGTH_LONG).show()
+                    }
+                    PairResult.Unreachable -> pairStatus.setText(R.string.wifi_unreachable)
+                }
+            }
+        }.start()
+    }
+
+    private companion object {
+        const val SEARCH_MS = 3_000
+    }
+}
