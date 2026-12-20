@@ -451,6 +451,7 @@
   var micMuted = false;
   var folders = []; // open folder pages, innermost last
   var topPages = [];
+  var topDom = {}; // top-level page id -> index in `pages` (indicator-only pages share screen 0)
 
   function setMic(muted) {
     micMuted = muted;
@@ -566,12 +567,11 @@
   }
 
   function openPage(id) {
-    var top = -1;
-    for (var i = 0; i < topPages.length; i++) if (topPages[i].id === id) top = i;
+    var top = Object.prototype.hasOwnProperty.call(topDom, id) ? topDom[id] : -1;
     folders = [];
     if (top >= 0) {
       showFolder();
-      go(top + 1, true);
+      go(top, true);
       return;
     }
     var page = findPage(topPages, id);
@@ -588,6 +588,7 @@
     layoutSig = raw;
     var list = Array.isArray(layout.pages) ? layout.pages : [];
     topPages = list;
+    topDom = {};
     folders = [];
     micEls = [];
     showFolder();
@@ -599,8 +600,15 @@
       var page = list[p];
       // A page of indicators only (the default sensors page) is drawn by the indicator renderer,
       // not as a button grid.
-      if (Array.isArray(page.indicators) && page.indicators.length && !(page.buttons || []).length)
+      if (
+        Array.isArray(page.indicators) &&
+        page.indicators.length &&
+        !(page.buttons || []).length
+      ) {
+        topDom[page.id] = 0; // until the indicator renderer exists, the sensor screen stands in
         continue;
+      }
+      topDom[page.id] = pages.length;
       var grid = document.createElement("section");
       grid.className = "page deck";
       buildGrid(page, grid);

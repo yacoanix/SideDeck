@@ -109,3 +109,13 @@ describe("panel token handling", () => {
     expect(out.sockets).toHaveLength(0);
   });
 });
+
+describe("panel page navigation", () => {
+  it("opens top-level pages through the id-to-screen map, not the list position", () => {
+    const source = read("panel.js");
+    // Indicator-only pages are not built as grids, so list position + 1 would be off by one.
+    expect(source).not.toMatch(/go\(top \+ 1/);
+    expect(source).toMatch(/topDom\[page\.id\] = pages\.length/);
+    expect(source).toMatch(/topDom\[page\.id\] = 0/);
+  });
+});
