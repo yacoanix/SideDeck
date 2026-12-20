@@ -54,9 +54,32 @@ pub(crate) fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
     mac.finalize().into_bytes().into()
 }
 
-/// Proof that the server holding the pairing code also owns the certificate with this
+/// Crockford base32 alphabet (no I, L, O, U).
+const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// Domain separator of [`pair_tag`].
+const PAIR_TAG_DOMAIN: &[u8] = b"sidedeck-pair-tag-v1";
+
+/// Short tag the user types together with the pairing code so the tablet can authenticate the PC
+/// before it sends the code: the first 20 bits of
+/// `HMAC-SHA256(key = code, msg = "sidedeck-pair-tag-v1" || certificate fingerprint)`, as four
+/// Crockford base32 characters. An impostor does not know the code, so it cannot predict the tag
+/// for its own certificate. The Android app implements the same function (`PairTag`).
+pub fn pair_tag(code: &str, fingerprint: &[u8; 32]) -> String {
+    let mut msg = Vec::with_capacity(PAIR_TAG_DOMAIN.len() + 32);
+    msg.extend_from_slice(PAIR_TAG_DOMAIN);
+    msg.extend_from_slice(fingerprint);
+    let mac = hmac_sha256(code.as_bytes(), &msg);
+    let bits = (u32::from(mac[0]) << 12) | (u32::from(mac[1]) << 4) | (u32::from(mac[2]) >> 4);
+    (0..4)
+        .map(|i| CROCKFORD[((bits >> (15 - 5 * i)) & 31) as usize] as char)
+        .collect()
+}
+
+/// Extra proof that the server holding the pairing code also owns the certificate with this
 /// fingerprint: `base64url(HMAC-SHA256(key = pairing code, msg = SHA-256 of the certificate DER))`.
-/// The device recomputes it with the code the user typed and aborts on a mismatch.
+/// It only proves anything to a device that already authenticated the PC with [`pair_tag`]: an
+/// impostor that received the code could compute it for its own certificate.
 pub fn cert_proof(code: &str, fingerprint: &[u8; 32]) -> String {
     URL_SAFE_NO_PAD.encode(hmac_sha256(code.as_bytes(), fingerprint))
 }
@@ -112,6 +135,28 @@ mod tests {
             hex,
             "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
         );
+    }
+
+    /// Shared with the Android unit test (`PairTagTest`): same codes, same fingerprint bytes.
+    #[test]
+    fn pair_tag_known_vectors() {
+        let mut fp = [0u8; 32];
+        for (i, b) in fp.iter_mut().enumerate() {
+            *b = i as u8;
+        }
+        assert_eq!(pair_tag("123456", &fp), "PWN5");
+        assert_eq!(pair_tag("123457", &fp), "KJEB");
+        assert_eq!(pair_tag("000000", &fp), "RCYG");
+        assert_eq!(pair_tag("123456", &[0u8; 32]), "HY6C");
+    }
+
+    #[test]
+    fn pair_tag_is_four_crockford_chars() {
+        for n in 0..200 {
+            let tag = pair_tag(&format!("{n:06}"), &[7u8; 32]);
+            assert_eq!(tag.len(), 4);
+            assert!(tag.bytes().all(|b| CROCKFORD.contains(&b)));
+        }
     }
 
     /// Shared with the Android unit test (`CertProofTest`): same code, same fingerprint bytes.

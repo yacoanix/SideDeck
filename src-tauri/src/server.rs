@@ -257,8 +257,8 @@ struct PairRequest {
 struct PairResponse {
     token: String,
     device_id: String,
-    /// `base64url(HMAC-SHA256(code, certificate fingerprint))`. The device checks it with the
-    /// code the user typed before it pins the certificate.
+    /// `base64url(HMAC-SHA256(code, certificate fingerprint))`, an extra check. The device already
+    /// authenticated this PC with the pairing tag before it sent the code.
     cert_proof: String,
 }
 

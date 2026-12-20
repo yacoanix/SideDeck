@@ -7,6 +7,7 @@
   let { request = 0 }: { request?: number } = $props();
 
   let code = $state<string | null>(null);
+  let tag = $state("");
   let secondsLeft = $state(0);
   let error = $state("");
   /** Fingerprint of this PC's certificate: the tablet shows it too, and the user compares both. */
@@ -24,6 +25,7 @@
     try {
       const issued = await newPairingCode();
       code = issued.code;
+      tag = issued.tag;
       secondsLeft = issued.expiresInSecs;
       error = "";
       void loadFingerprint();
@@ -59,7 +61,7 @@
     <p><code class="fp">{fingerprint}</code></p>
   {/if}
   {#if code}
-    <p class="code">{secondsLeft > 0 ? code : "------"}</p>
+    <p class="code">{secondsLeft > 0 ? `${code}-${tag}` : "------"}</p>
     <p class="muted">
       {secondsLeft > 0 ? t("pairing.expires", { seconds: secondsLeft }) : t("pairing.expired")}
     </p>
@@ -74,8 +76,8 @@
   }
   .code {
     font-family: var(--font-mono);
-    font-size: 2.5rem;
-    letter-spacing: 0.3em;
+    font-size: 2rem;
+    letter-spacing: 0.2em;
     color: var(--color-accent);
     margin: 0.5rem 0;
   }
