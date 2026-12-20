@@ -87,8 +87,9 @@ loopback listener above; Wi-Fi adds a **second listener with TLS** (`src-tauri/s
   minutes of pairing** sees the code (it is sent in the request) and could fake the proof. That is why the
   Android app fetches the fingerprint first and shows it before asking for the code: the user compares it with
   the one in the editor, which defeats the attack. After pairing, pinning makes a man in the middle impossible.
-- **Discovery (UDP 47131, only with Wi-Fi mode and `discovery: true`).** Sockets are bound to the interface
-  address and to its directed-broadcast address, never to `0.0.0.0`. A datagram of at most 128 bytes that is
+- **Discovery (UDP 47131, only with Wi-Fi mode and `discovery: true`).** The socket is bound to the interface
+  address only, never to `0.0.0.0` (Windows delivers subnet and limited broadcasts to a socket bound to a unicast
+  address too; binding to the directed-broadcast address is refused). A datagram of at most 128 bytes that is
   exactly `{"type":"discover","v":1}` from a peer on the same subnet gets a unicast reply
   `{"type":"sidedeck","name":"<PC name>","port":<lanPort>,"fp":"<64 hex>"}`. Everything else is ignored silently;
   replies are limited to 20 per second per socket and never contain a token or a code.

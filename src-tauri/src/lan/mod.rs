@@ -69,7 +69,7 @@ impl Drop for Task {
 /// What serves one address.
 struct Listener {
     _tcp: Task,
-    _udp: Vec<Task>,
+    _udp: Option<Task>,
 }
 
 /// The settings a running listener was started with; any change restarts it.
@@ -145,10 +145,10 @@ async fn start_listener(
             identity.fingerprint,
         )
         .await
-        .map(|tasks| tasks.into_iter().map(Task).collect())
-        .unwrap_or_default()
+        .ok()
+        .map(Task)
     } else {
-        Vec::new()
+        None
     };
     Ok(Listener {
         _tcp: task,

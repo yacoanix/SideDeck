@@ -11,7 +11,7 @@ use super::net::{LanInterface, peer_is_on_lan};
 use super::tls::fingerprint_hex;
 use crate::config::DISCOVERY_PORT;
 use crate::security::devices::clean_name;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::net::UdpSocket;
@@ -55,13 +55,6 @@ pub fn pc_name() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_default()
 }
 
-/// Directed broadcast address of an interface (`192.168.1.255` for `192.168.1.20/24`).
-pub fn broadcast_address(interface: LanInterface) -> Ipv4Addr {
-    let host_bits = 32 - u32::from(interface.prefix.min(32));
-    let mask = u32::MAX.checked_shl(host_bits).unwrap_or(0);
-    Ipv4Addr::from(u32::from(interface.ip) | !mask)
-}
-
 /// Allows a burst of replies per second and drops the rest.
 struct Limiter {
     window_start: Instant,
@@ -79,14 +72,10 @@ impl Limiter {
     }
 }
 
-/// Serves one socket until the task is dropped. Replies always leave through `unicast`, which
-/// is bound to the interface address, so the source address of the answer is right.
-async fn serve_socket(
-    socket: Arc<UdpSocket>,
-    unicast: Arc<UdpSocket>,
-    interface: LanInterface,
-    payload: Arc<Vec<u8>>,
-) {
+/// Serves the socket bound to the interface address until the task is dropped. Windows hands
+/// subnet and limited broadcasts to a socket bound to a unicast address too, so one socket
+/// answers both direct and broadcast requests, and the answer leaves with the right source.
+async fn serve_socket(socket: Arc<UdpSocket>, interface: LanInterface, payload: Arc<Vec<u8>>) {
     let mut limiter = Limiter {
         window_start: Instant::now(),
         count: 0,
@@ -104,42 +93,23 @@ async fn serve_socket(
             continue;
         }
         if limiter.allow(Instant::now()) {
-            let _ = unicast.send_to(&payload, SocketAddr::V4(peer)).await;
+            let _ = socket.send_to(&payload, SocketAddr::V4(peer)).await;
         }
     }
 }
 
-/// Starts answering discovery requests on one interface. Returns the sockets' tasks, which stop
-/// when dropped or aborted.
+/// Starts answering discovery requests on one interface. Returns the task, which stops when
+/// aborted.
 pub async fn spawn(
     interface: LanInterface,
     name: String,
     port: u16,
     fingerprint: [u8; 32],
-) -> std::io::Result<Vec<tokio::task::JoinHandle<()>>> {
+) -> std::io::Result<tokio::task::JoinHandle<()>> {
     let payload = Arc::new(reply(&name, port, &fingerprint));
-    let unicast =
+    let socket =
         Arc::new(UdpSocket::bind(SocketAddr::new(IpAddr::V4(interface.ip), DISCOVERY_PORT)).await?);
-    let mut tasks = vec![tokio::spawn(serve_socket(
-        unicast.clone(),
-        unicast.clone(),
-        interface,
-        payload.clone(),
-    ))];
-    // Windows does not hand broadcasts to a socket bound to a unicast address, so the directed
-    // broadcast address of the subnet gets its own socket (still never 0.0.0.0).
-    let broadcast = broadcast_address(interface);
-    if let Ok(socket) =
-        UdpSocket::bind(SocketAddr::new(IpAddr::V4(broadcast), DISCOVERY_PORT)).await
-    {
-        tasks.push(tokio::spawn(serve_socket(
-            Arc::new(socket),
-            unicast,
-            interface,
-            payload,
-        )));
-    }
-    Ok(tasks)
+    Ok(tokio::spawn(serve_socket(socket, interface, payload)))
 }
 
 #[cfg(test)]
@@ -193,19 +163,6 @@ mod tests {
         assert_eq!(value["name"].as_str().unwrap().len(), 32);
         let value: serde_json::Value = serde_json::from_slice(&reply("", 1, &[0; 32])).unwrap();
         assert_eq!(value["name"], "SideDeck PC");
-    }
-
-    #[test]
-    fn broadcast_follows_the_prefix() {
-        let at = |a, b, c, d, prefix| {
-            broadcast_address(LanInterface {
-                ip: Ipv4Addr::new(a, b, c, d),
-                prefix,
-            })
-        };
-        assert_eq!(at(192, 168, 1, 20, 24), Ipv4Addr::new(192, 168, 1, 255));
-        assert_eq!(at(10, 1, 2, 3, 8), Ipv4Addr::new(10, 255, 255, 255));
-        assert_eq!(at(172, 16, 5, 9, 20), Ipv4Addr::new(172, 16, 15, 255));
     }
 
     #[test]
