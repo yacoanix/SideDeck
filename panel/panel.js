@@ -17,63 +17,17 @@
   var CLOSE_POLICY = 1008;
   var BACKOFF_MIN = 1000;
   var BACKOFF_MAX = 30000;
-  var MAX_CORES = 64;
-  var ND = "\u2014";
 
-  var STRINGS = {
-    en: {
-      connecting: "Connecting...",
-      reconnecting: "Disconnected. Retrying...",
-      pairTitle: "This device is not paired. Open the SideDeck app and pair it with the PC.",
-      sensors: "Sensors",
-      gpu: "GPU",
-      cpu: "CPU",
-      ram: "RAM",
-      fps: "FPS",
-      temp: "Temperature",
-      load: "Load",
-      coreClock: "Core clock",
-      memClock: "Memory clock",
-      clock: "Clock",
-      power: "Power",
-      fan: "Fan",
-      vram: "VRAM",
-      cores: "Cores",
-      limPower: "PWR",
-      limTemp: "TEMP",
-      limVolt: "VOLT",
-      limIdle: "IDLE",
-      back: "\u2039 Back",
-    },
-    es: {
-      connecting: "Conectando...",
-      reconnecting: "Desconectado. Reintentando...",
-      pairTitle:
-        "Este dispositivo no est\u00e1 emparejado. Abre la app SideDeck y empar\u00e9jalo con el PC.",
-      sensors: "Sensores",
-      gpu: "GPU",
-      cpu: "CPU",
-      ram: "RAM",
-      fps: "FPS",
-      temp: "Temperatura",
-      load: "Carga",
-      coreClock: "Reloj del n\u00facleo",
-      memClock: "Reloj de memoria",
-      clock: "Reloj",
-      power: "Consumo",
-      fan: "Ventilador",
-      vram: "VRAM",
-      cores: "N\u00facleos",
-      limPower: "PWR",
-      limTemp: "TEMP",
-      limVolt: "VOLT",
-      limIdle: "REPOSO",
-      back: "\u2039 Atr\u00e1s",
-    },
-  };
+  var C = window.SDCore;
+  var SDInd = window.SDInd;
+
   var lang = (navigator.language || "en").slice(0, 2) === "es" ? "es" : "en";
-  var S = STRINGS[lang];
+  var S = C.STRINGS[lang];
   document.documentElement.lang = lang;
+  SDInd.setStrings(S);
+  SDInd.setAnimation("continuous");
+  document.getElementById("pair-title").textContent = S.pairTitle;
+  document.getElementById("back").textContent = S.back;
 
   function $(id) {
     return document.getElementById(id);
@@ -105,137 +59,49 @@
   var noteKey = "connecting";
   var noteTimer = 0;
 
-  /* ---- cached setters: the DOM is only touched when a value really changed ------------- */
+  /* ---- sensor values: resolved, smoothed and drawn on the page that is on screen ------------- */
 
-  function text(el) {
-    var last = null;
-    return function (s) {
-      if (s !== last) {
-        last = s;
-        el.textContent = s;
-      }
-    };
-  }
-  function bar(el, axis) {
-    var last = -1;
-    return function (pct) {
-      var v = pct === null || pct === undefined ? 0 : clamp(Math.round(pct), 0, 100);
-      if (v !== last) {
-        last = v;
-        el.style.transform = axis + "(" + v / 100 + ")";
-      }
-    };
-  }
-  function flag(el, cls) {
-    var last = false;
-    return function (on) {
-      if (on !== last) {
-        last = on;
-        if (on) el.classList.add(cls);
-        else el.classList.remove(cls);
-      }
-    };
+  // One mutable context for every indicator: values by sensor id, real totals, "jump" flag.
+  var ctx = { v: null, max: {}, snap: false };
+  var smooth = C.makeSmoother(C.SETTINGS.emaAlpha);
+  var graphs = []; // sparklines of the top-level pages keep their history while hidden
+
+  function onSensors(data) {
+    var r = C.resolve(data, new Date());
+    ctx.v = smooth(r.v);
+    ctx.max = r.max;
+    for (var g = 0; g < graphs.length; g++) graphs[g].push(ctx);
+    for (var f = 0; f < folderInds.length; f++) if (folderInds[f].push) folderInds[f].push(ctx);
+    render(false);
   }
 
-  function num(v, digits, unit) {
-    if (v === null || v === undefined) return ND;
-    return v.toFixed(digits) + (unit ? " " + unit : "");
+  function draw(list) {
+    for (var i = 0; i < list.length; i++) list[i].update(ctx);
   }
-  function gb(mb, digits) {
-    return (mb / 1024).toFixed(digits);
-  }
-  function pct(used, total) {
-    return used === null || used === undefined || !total ? null : (used / total) * 100;
-  }
-
-  /* ---- static strings and the setters of the sensor screen ------------------------------ */
-
-  var K = {};
-  var B = {};
-  var coreBars = [];
-  var hot = {};
-
-  (function bind() {
-    var i, els;
-    els = document.querySelectorAll("[data-s]");
-    for (i = 0; i < els.length; i++) els[i].textContent = S[els[i].getAttribute("data-s")];
-    els = document.querySelectorAll("[data-k]");
-    for (i = 0; i < els.length; i++) K[els[i].getAttribute("data-k")] = text(els[i]);
-    els = document.querySelectorAll("[data-b]");
-    for (i = 0; i < els.length; i++) B[els[i].getAttribute("data-b")] = bar(els[i], "scaleX");
-    hot.gpu = flag(document.querySelector('[data-k="gpuTemp"]'), "hot");
-    hot.cpu = flag(document.querySelector('[data-k="cpuTemp"]'), "hot");
-    hot.gpuLim = flag($("gpu").querySelector(".lim"), "idle");
-    $("pair-title").textContent = S.pairTitle;
-    $("back").textContent = S.back;
-  })();
-
-  function setCores(cores) {
-    var n = Math.min(cores.length, MAX_CORES);
-    var holder = $("cores");
-    if (coreBars.length !== n) {
-      holder.textContent = "";
-      coreBars = [];
-      for (var i = 0; i < n; i++) {
-        var cell = document.createElement("div");
-        cell.className = "core";
-        var fill = document.createElement("i");
-        cell.appendChild(fill);
-        holder.appendChild(cell);
-        coreBars.push(bar(fill, "scaleY"));
-      }
-    }
-    for (var j = 0; j < n; j++) coreBars[j](cores[j].load);
+  // Only the page on screen is drawn (a folder covers the page below it); `snap` makes the
+  // numbers jump to their value instead of rolling from a stale one.
+  function render(snap) {
+    if (!ctx.v || app.hidden || document.hidden) return;
+    ctx.snap = snap;
+    draw(folders.length ? folderInds : pageInds[index] || []);
   }
 
-  var latest = null;
-
-  function renderSensors(d) {
-    var g = d.gpu;
-    var c = d.cpu;
-    var r = d.ram;
-    var f = d.fps;
-    var l = g.limits;
-    K.gpuName(g.name || ND);
-    K.gpuTemp(num(g.temp, 0, "\u00b0C"));
-    hot.gpu(g.temp !== null && g.temp >= 80);
-    K.gpuLoad(num(g.load, 0, "%"));
-    K.gpuCore(num(g.coreClock, 0, "MHz"));
-    K.gpuMem(num(g.memClock, 0, "MHz"));
-    K.gpuPower(num(g.power, 0, "W"));
-    var fan = [];
-    if (g.fanPct !== null) fan.push(Math.round(g.fanPct) + "%");
-    if (g.fanRpm !== null) fan.push(Math.round(g.fanRpm) + " rpm");
-    K.gpuFan(fan.length ? fan.join(" \u00b7 ") : ND);
-    K.gpuVram(
-      g.vramUsed === null
-        ? ND
-        : gb(g.vramUsed, 1) + (g.vramTotal ? " / " + gb(g.vramTotal, 1) : "") + " GB",
-    );
-    B.gpuVram(pct(g.vramUsed, g.vramTotal));
-    var lim = [];
-    if (l.power) lim.push(S.limPower);
-    if (l.temp) lim.push(S.limTemp);
-    if (l.voltage) lim.push(S.limVolt);
-    var idleOnly = lim.length === 0 && l.noLoad === true;
-    if (idleOnly) lim.push(S.limIdle);
-    K.gpuLim(lim.join(" \u00b7 "));
-    hot.gpuLim(idleOnly);
-
-    K.cpuName(c.name || ND);
-    K.cpuTemp(num(c.temp, 0, "\u00b0C"));
-    hot.cpu(c.temp !== null && c.temp >= 85);
-    K.cpuLoad(num(c.load, 0, "%"));
-    K.cpuClock(num(c.clock, 0, "MHz"));
-    K.cpuPower(num(c.power, 0, "W"));
-    setCores(c.cores);
-
-    K.ramText(r.usedMb === null ? ND : gb(r.usedMb, 1) + " / " + gb(r.totalMb, 1) + " GB");
-    B.ram(pct(r.usedMb, r.totalMb));
-
-    K.fpsValue(f.value === null ? ND : String(Math.round(f.value)));
-    K.fpsApp(f.app || "");
+  // Font sizes of the big numbers are computed from the box they sit in, once per layout.
+  var needFit = true;
+  function fitAll() {
+    if (app.hidden) return;
+    needFit = false;
+    var lists = pageInds.concat([folderInds]);
+    for (var i = 0; i < lists.length; i++) SDInd.fitAll(lists[i]);
   }
+  var resizeTimer = 0;
+  window.addEventListener("resize", function () {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () {
+      needFit = true;
+      fitAll();
+    }, 200);
+  });
 
   /* ---- screen wake lock (released when disconnected so the device can sleep) ------------ */
 
@@ -260,7 +126,7 @@
   document.addEventListener("visibilitychange", function () {
     if (document.visibilityState === "visible") {
       requestWakeLock();
-      if (index === 0 && latest) renderSensors(latest);
+      render(true);
     }
   });
 
@@ -337,8 +203,10 @@
     app.hidden = next !== "live";
     off.hidden = next !== "off";
     setScreenOn(next !== "off"); // let the device sleep while black (PC locked or disconnected)
-    if (next === "live") requestWakeLock();
-    else releaseWakeLock();
+    if (next === "live") {
+      requestWakeLock();
+      if (needFit) fitAll();
+    } else releaseWakeLock();
   }
 
   // The screen stays black while there is no connection; a tap shows the reason briefly.
@@ -346,13 +214,14 @@
 
   /* ---- navigation: swipe, bottom bar and arrow keys -------------------------------------- */
 
-  var pages = [$("sensors")];
+  var pages = []; // one screen per top-level page, in layout order
+  var pageInds = []; // the indicators of each screen, same order
   var navButtons = [];
   var index = 0;
   var lastDrag = 0;
 
   function go(i, animate) {
-    index = clamp(i, 0, pages.length - 1);
+    index = clamp(i, 0, Math.max(0, pages.length - 1));
     // The track is only promoted to its own layer while it moves (see settle below), so the
     // idle sensor page does not keep a large composited layer that is re-rastered every tick.
     track.style.transition = animate ? "transform 200ms ease-out" : "none";
@@ -363,7 +232,7 @@
     for (var n = 0; n < navButtons.length; n++) {
       navButtons[n].className = n === index ? "on" : "";
     }
-    if (index === 0 && latest) renderSensors(latest);
+    render(true);
   }
 
   track.addEventListener("transitionend", function () {
@@ -451,7 +320,8 @@
   var micMuted = false;
   var folders = []; // open folder pages, innermost last
   var topPages = [];
-  var topDom = {}; // top-level page id -> index in `pages` (indicator-only pages share screen 0)
+  var topDom = Object.create(null); // top-level page id -> index in `pages`
+  var folderInds = []; // the indicators of the open folder
 
   function setMic(muted) {
     micMuted = muted;
@@ -505,21 +375,39 @@
     return el;
   }
 
+  /* Buttons and indicators share the grid. Placed ones (x, y, w, h) take their cells; buttons
+   * without a placement take the next cell by index, as the PC's validator assumes. Returns the
+   * indicators that were built. */
   function buildGrid(page, grid) {
+    var columns = clamp(page.columns | 0, 1, 12);
     grid.style.display = "grid";
-    grid.style.gridTemplateColumns = "repeat(" + clamp(page.columns | 0, 1, 12) + ",1fr)";
-    grid.style.gridTemplateRows = "repeat(" + clamp(page.rows | 0, 1, 12) + ",1fr)";
+    grid.style.gridTemplateColumns = "repeat(" + columns + ",minmax(0,1fr))";
+    grid.style.gridTemplateRows = "repeat(" + clamp(page.rows | 0, 1, 12) + ",minmax(0,1fr))";
+    var made = [];
     var buttons = Array.isArray(page.buttons) ? page.buttons : [];
     for (var k = 0; k < buttons.length; k++) {
       var key = buildKey(buttons[k]);
-      var b = buttons[k];
-      // Placed buttons (editable layout) take their cells; the others flow by index as before.
-      if (typeof b.x === "number" && typeof b.w === "number") {
-        key.style.gridColumn = b.x + 1 + " / span " + b.w;
-        key.style.gridRow = b.y + 1 + " / span " + b.h;
-      }
+      var area = C.cssArea(C.place(buttons[k], k, columns));
+      key.style.gridColumn = area.column;
+      key.style.gridRow = area.row;
       grid.appendChild(key);
     }
+    var items = Array.isArray(page.indicators) ? page.indicators : [];
+    for (var n = 0; n < items.length; n++) {
+      var item = items[n];
+      if (!item || typeof item !== "object") continue;
+      try {
+        var ind = SDInd.build(item);
+        var cells = C.cssArea(C.place(item, n, columns));
+        ind.node.style.gridColumn = cells.column;
+        ind.node.style.gridRow = cells.row;
+        grid.appendChild(ind.node);
+        made.push(ind);
+      } catch (err) {
+        /* one broken indicator must not take the page down */
+      }
+    }
+    return made;
   }
 
   /* Folders are built on demand and thrown away on close, so they cost nothing while closed. */
@@ -532,15 +420,29 @@
       var at = micEls.indexOf(gone[i]);
       if (at >= 0) micEls.splice(at, 1);
     }
+    // ...and the ack targets that point at them.
+    for (var id in keyEls) {
+      if (Object.prototype.hasOwnProperty.call(keyEls, id) && grid.contains(keyEls[id])) {
+        delete keyEls[id];
+      }
+    }
     grid.textContent = "";
+    folderInds = [];
     if (!folders.length) {
       box.hidden = true;
+      render(true);
       return;
     }
     var page = folders[folders.length - 1];
     $("ftitle").textContent = String(page.name || page.id);
-    buildGrid(page, grid);
+    folderInds = buildGrid(page, grid);
+    // A sparkline needs a first point right away (top-level ones collect while hidden).
+    if (ctx.v)
+      for (var g = 0; g < folderInds.length; g++) if (folderInds[g].push) folderInds[g].push(ctx);
     box.hidden = false;
+    needFit = true;
+    fitAll();
+    render(true);
   }
   function openFolder(page) {
     folders.push(page);
@@ -567,7 +469,7 @@
   }
 
   function openPage(id) {
-    var top = Object.prototype.hasOwnProperty.call(topDom, id) ? topDom[id] : -1;
+    var top = id in topDom ? topDom[id] : -1;
     folders = [];
     if (top >= 0) {
       showFolder();
@@ -579,7 +481,19 @@
     showFolder();
   }
 
+  // Files of the PC build this page was loaded from. A different build in a later layout means
+  // the PC app was updated while this page stayed open: reload to get the new files.
+  var loadedBuild = "";
+
   function applyLayout(layout, raw) {
+    if (typeof layout.build === "string" && layout.build) {
+      if (loadedBuild && loadedBuild !== layout.build) {
+        location.reload();
+        return;
+      }
+      loadedBuild = layout.build;
+    }
+    SDInd.setAnimation(layout.animation);
     document.documentElement.setAttribute(
       "data-theme",
       layout.theme === "terminal" ? "terminal" : "dark",
@@ -588,34 +502,30 @@
     layoutSig = raw;
     var list = Array.isArray(layout.pages) ? layout.pages : [];
     topPages = list;
-    topDom = {};
+    topDom = Object.create(null);
     folders = [];
     micEls = [];
-    showFolder();
-    while (pages.length > 1) track.removeChild(pages.pop());
+    pageInds = [];
+    graphs = [];
+    SDInd.counters.clear();
+    while (pages.length) track.removeChild(pages.pop());
     while (navButtons.length) nav.removeChild(navButtons.pop());
     keyEls = {};
-    addNav(S.sensors);
+    showFolder();
     for (var p = 0; p < list.length; p++) {
       var page = list[p];
-      // A page of indicators only (the default sensors page) is drawn by the indicator renderer,
-      // not as a button grid.
-      if (
-        Array.isArray(page.indicators) &&
-        page.indicators.length &&
-        !(page.buttons || []).length
-      ) {
-        topDom[page.id] = 0; // until the indicator renderer exists, the sensor screen stands in
-        continue;
-      }
       topDom[page.id] = pages.length;
       var grid = document.createElement("section");
       grid.className = "page deck";
-      buildGrid(page, grid);
+      var made = buildGrid(page, grid);
+      for (var m = 0; m < made.length; m++) if (made[m].push) graphs.push(made[m]);
       track.appendChild(grid);
       pages.push(grid);
+      pageInds.push(made);
       addNav(String(page.name || page.id));
     }
+    needFit = true;
+    fitAll();
     go(index, false);
   }
 
@@ -668,8 +578,7 @@
           go(index, false);
         }
       } else if (msg.type === "sensors") {
-        latest = msg.data;
-        if (index === 0 && !document.hidden) renderSensors(latest);
+        onSensors(msg.data);
       } else if (msg.type === "ack") {
         ack(msg);
       } else if (msg.type === "power") {
@@ -694,7 +603,6 @@
     };
   }
 
-  addNav(S.sensors);
   go(0, false);
   connect();
   flashNote();

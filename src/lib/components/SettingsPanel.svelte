@@ -84,6 +84,17 @@
   </fieldset>
 
   <fieldset>
+    <legend>{t("settings.animation")}</legend>
+    {#each ["continuous", "smooth", "off"] as const as mode (mode)}
+      <label class="inline">
+        <input type="radio" name="animation" value={mode} bind:group={config.animation} />
+        {t(`settings.animation.${mode}`)}
+      </label>
+    {/each}
+    <p class="muted">{t("settings.animation.hint")}</p>
+  </fieldset>
+
+  <fieldset>
     <legend>{t("settings.connection")}</legend>
     <p>{t("settings.port", { port: config.port })}</p>
     <label class="inline">

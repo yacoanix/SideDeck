@@ -89,6 +89,9 @@ pub struct Load {
     pub sensor: SensorId,
 }
 
+/// Largest absolute value of an indicator's minimum or maximum.
+pub const MAX_RANGE_BOUND: f64 = 1e9;
+
 fn default_max() -> f64 {
     100.0
 }
@@ -197,6 +200,10 @@ impl Indicator {
         }
         if !(self.min.is_finite() && self.max.is_finite() && self.min < self.max) {
             note("the minimum must be lower than the maximum");
+            return false;
+        }
+        if self.min.abs() > MAX_RANGE_BOUND || self.max.abs() > MAX_RANGE_BOUND {
+            note("the range is too large");
             return false;
         }
         let (min, max) = (self.min, self.max);

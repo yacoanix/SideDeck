@@ -123,6 +123,7 @@ describe("editor model", () => {
       adbAutoReverse: true,
       adbAutoOpen: false,
       theme: "dark",
+      animation: "continuous",
       sensors: { lhmEnabled: true, lhmPort: 8085, afterburnerEnabled: true, rtssEnabled: true },
       pages: [top],
       schemaVersion: 1,

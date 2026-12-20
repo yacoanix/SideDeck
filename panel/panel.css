@@ -9,6 +9,9 @@
   --fill: #a8680f;
   --bar: #1a1713;
   --warn: #ff6b4a;
+  --caution: #ffcf40;
+  --td: 1000ms;
+  --te: linear;
 }
 [data-theme="terminal"] {
   --card: #010901;
@@ -28,6 +31,7 @@ body {
   color: var(--value);
   font-family: sans-serif;
   font-size: clamp(12px, 2vmin, 22px);
+  font-variant-numeric: tabular-nums;
   overflow: hidden;
   -webkit-user-select: none;
   user-select: none;
@@ -125,147 +129,445 @@ h2 {
   color: var(--label);
 }
 
-/* Sensors */
-#sensors {
-  display: grid;
-  gap: 0.8rem;
-  grid-template-columns: 1.25fr 1.25fr 0.9fr;
-  grid-template-rows: 1fr 1fr;
-  grid-template-areas: "gpu cpu fps" "gpu cpu ram";
-}
-@media (orientation: portrait) {
-  #sensors {
-    grid-template-columns: 1fr 1fr;
-    grid-template-rows: auto 1fr 1fr;
-    grid-template-areas: "fps ram" "gpu gpu" "cpu cpu";
-  }
-}
-#gpu {
-  grid-area: gpu;
-}
-#cpu {
-  grid-area: cpu;
-}
-#fps {
-  grid-area: fps;
-}
-#ram {
-  grid-area: ram;
-}
-.card {
-  min-height: 0;
+/* Indicators (display-only sensor widgets). Sizes in rem so they scale with the screen. The
+ * animation is plain CSS transitions on transforms and dash offsets (duration set from
+ * SDCore.SETTINGS.animMs through --td). No filters, shadows or gradients. */
+.el {
+  position: relative;
   min-width: 0;
+  min-height: 0;
   overflow: hidden;
   contain: layout style;
   box-sizing: border-box;
-  padding: 0.9rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.6rem 0.8rem;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--card);
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 0.5rem;
 }
-.card header {
+.lb0 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.7rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--label);
+}
+.hd {
+  flex: none;
   display: flex;
   align-items: baseline;
-  gap: 0.8rem;
+  justify-content: space-between;
+  gap: 0.6rem;
 }
-.sub {
+.hd .val {
+  min-width: 7ch;
+  text-align: right;
+  white-space: nowrap;
+  font-size: 1.2rem;
+  color: var(--c, var(--accent));
+}
+.hd .sub,
+.nsub {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.8rem;
+  font-size: 0.75rem;
   color: var(--label);
 }
-.hero,
-.grid {
-  display: grid;
-  gap: 0.5rem 1rem;
+.hot {
+  color: var(--warn) !important;
 }
-.hero {
-  grid-template-columns: 1fr 1fr;
+.cau {
+  color: var(--caution) !important;
 }
-.grid {
-  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
-}
-.m {
-  min-width: 0;
-}
-.l {
-  display: block;
-  font-size: 0.72rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--label);
-}
-.v {
-  display: block;
-  font-size: 1.5rem;
-  white-space: nowrap;
-  color: var(--value);
-}
-.v.big {
-  font-size: 3.2rem;
-  line-height: 1.1;
-  color: var(--accent);
-}
-.v.hot {
-  color: var(--warn);
-}
-.bar {
-  height: 0.5rem;
-  margin-top: 0.3rem;
-  overflow: hidden;
-  background: var(--bar);
-  border-radius: 3px;
-}
-.bar i,
-.core i {
-  display: block;
-  width: 100%;
-  height: 100%;
-  background: var(--fill);
-}
-.bar i {
-  transform-origin: left;
-  transform: scaleX(0);
-}
-.lim {
-  min-height: 1.1em;
-  font-size: 0.85rem;
-  letter-spacing: 0.1em;
-  color: var(--warn);
-}
-.lim.idle {
-  color: var(--label);
-}
-#cores {
+
+/* needle */
+.gbody {
+  flex: 1;
+  min-height: 0;
   display: flex;
-  gap: 2px;
-  height: 2.8rem;
-  margin-top: 0.3rem;
+  gap: 0.8rem;
 }
-.core {
+.dial {
   flex: 1;
   min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+}
+.dial text {
+  font-family: sans-serif;
+}
+.dial .trk,
+.dial .zw,
+.dial .zr {
+  fill: none;
+  stroke-width: 10;
+}
+.dial .trk {
+  stroke: var(--bar);
+}
+.dial .zw {
+  stroke: var(--caution);
+  opacity: 0.85;
+}
+.dial .zr {
+  stroke: var(--warn);
+  opacity: 0.95;
+}
+.dial .tk {
+  fill: none;
+  stroke: var(--label);
+  stroke-width: 1.6;
+}
+.dial .tl {
+  fill: var(--label);
+  font-size: 12px;
+  text-anchor: middle;
+  dominant-baseline: middle;
+}
+.dial .nd {
+  transform-origin: 100px 100px;
+  transition: transform var(--td) var(--te);
+  fill: var(--c, var(--accent));
+}
+.dial .hub {
+  fill: var(--card);
+  stroke: var(--c, var(--accent));
+  stroke-width: 3;
+}
+.dial .vt {
+  fill: var(--value);
+  text-anchor: middle;
+  font-size: 30px;
+}
+.dial .vt .u {
+  font-size: 15px;
+  fill: var(--label);
+}
+.dial .vt.hot {
+  fill: var(--warn) !important;
+}
+.dial .vt.cau {
+  fill: var(--caution) !important;
+}
+.dial .arcb,
+.dial .mb {
+  fill: none;
+  stroke: var(--bar);
+  stroke-width: 5;
+}
+.dial .arcf,
+.dial .mf {
+  fill: none;
+  stroke: var(--c, var(--fill));
+  stroke-width: 5;
+  stroke-dasharray: 100 100;
+  stroke-dashoffset: 100;
+  transition: stroke-dashoffset var(--td) var(--te);
+}
+.dial .mt {
+  fill: var(--value);
+  text-anchor: middle;
+  dominant-baseline: middle;
+  font-size: 12px;
+}
+.side {
+  flex: none;
+  width: 3.6rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0;
+}
+.side .vb {
+  flex: 1;
+  width: 1rem;
+  position: relative;
   overflow: hidden;
+  border-radius: 4px;
   background: var(--bar);
 }
-.core i {
+.side .vb i,
+.tr i,
+.cb i {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: var(--c, var(--fill));
+  transition: transform var(--td) var(--te);
+}
+.side .vb i {
   transform-origin: bottom;
   transform: scaleY(0);
 }
-#fps {
+.side .sv {
+  min-width: 4ch;
   text-align: center;
+  font-size: 1rem;
+  color: var(--value);
+}
+
+/* ring */
+.ringb {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.ringb svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+.ring .trk,
+.ring .fl {
+  fill: none;
+  stroke-width: 9;
+}
+.ring .trk {
+  stroke: var(--bar);
+}
+.ring .fl {
+  stroke: var(--c, var(--accent));
+  stroke-dasharray: 100 100;
+  stroke-dashoffset: 100;
+  transition: stroke-dashoffset var(--td) var(--te);
+}
+.ring .fl.hot {
+  stroke: var(--warn);
+}
+.ring .fl.cau {
+  stroke: var(--caution);
+}
+.ring .vt {
+  fill: var(--value);
+  text-anchor: middle;
+  font-size: 30px;
+  font-family: sans-serif;
+}
+.ring .vt .u {
+  font-size: 13px;
+  fill: var(--label);
+}
+
+/* leds */
+.leds {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 0.3rem;
+  align-items: stretch;
+}
+.leds.v {
+  flex-direction: column-reverse;
+}
+.led {
+  flex: 1;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--bar);
+}
+.led.on {
+  border-color: transparent;
+  background: var(--c, var(--accent));
+}
+.led.on.zw {
+  background: var(--caution);
+}
+.led.on.zr {
+  background: var(--warn);
+}
+
+/* number and text: font sizes are set from JS once per layout */
+.num {
+  align-items: center;
+  text-align: center;
+  gap: 0.1rem;
+}
+.num .nr {
+  align-self: stretch;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.num.tx .nr {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 0.3em;
+}
+.num .nv {
+  display: block;
+  text-align: center;
+  white-space: nowrap;
+  line-height: 1;
+  font-size: 2rem;
+  color: var(--c, var(--accent));
+}
+.num .nv.txt {
+  min-width: 0;
+}
+.num.tx .nv {
+  display: inline-block;
+  text-align: right;
+}
+.num .nu {
+  color: var(--label);
+  white-space: nowrap;
+}
+.num .ns,
+.num .nsub {
+  min-height: 1.2em;
+}
+.num .ns {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  color: var(--label);
+}
+.num .ns span {
+  color: var(--value);
+}
+
+/* cores */
+.cgrid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  gap: 0.25rem;
+}
+.cb {
+  position: relative;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--bar);
+}
+.cb i {
+  transform-origin: bottom;
+  transform: scaleY(0);
+}
+.cb i.hot {
+  background: var(--warn);
+}
+.cb i.cau {
+  background: var(--caution);
+}
+
+/* limits */
+.bds {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.bd {
+  flex: 1;
+  padding: 0.3rem 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  text-align: center;
+  font-size: 0.95rem;
+  letter-spacing: 0.06em;
+  color: var(--label);
+}
+.bd.idle.on {
+  border-color: var(--label);
+  background: transparent;
+  color: var(--value);
+}
+.bd.on {
+  border-color: var(--warn);
+  background: var(--warn);
+  color: #000;
+}
+
+/* bar */
+.bar .tr {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--bar);
+}
+.bar.h {
   justify-content: center;
 }
-.fpsv {
-  font-size: 6.5rem;
-  line-height: 1;
-  color: var(--accent);
+.bar.h .tr {
+  flex: none;
+  height: 0.75rem;
+  margin-top: 0.1rem;
+}
+.bar .tr i {
+  transform-origin: left;
+  transform: scaleX(0);
+}
+.bar.v {
+  align-items: center;
+}
+.bar.v .tr {
+  width: 1.25rem;
+}
+.bar.v .tr i {
+  transform-origin: bottom;
+  transform: scaleY(0);
+}
+.bar .tr i.hot {
+  background: var(--warn);
+}
+.bar .tr i.cau {
+  background: var(--caution);
+}
+.bar .big {
+  white-space: nowrap;
+  text-align: right;
+  font-size: 1.2rem;
+  color: var(--value);
+}
+.bar.h .big {
+  min-width: 13ch;
+}
+
+/* graph */
+.graph svg {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+.graph .ln {
+  fill: none;
+  stroke: var(--c, var(--accent));
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.graph .rl {
+  stroke: var(--warn);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+  opacity: 0.7;
+  vector-effect: non-scaling-stroke;
+}
+.graph .gd {
+  stroke: var(--line);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
 }
 
 /* Deck pages */

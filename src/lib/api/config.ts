@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 export type Theme = "terminal" | "dark";
+/** How the panel animates value changes (display only). */
+export type Animation = "continuous" | "smooth" | "off";
 export type MediaKey =
   "playPause" | "next" | "previous" | "stop" | "volumeUp" | "volumeDown" | "mute";
 export type MicMode = "toggle" | "mute" | "unmute";
@@ -136,6 +138,7 @@ export interface Config {
   adbAutoReverse: boolean;
   adbAutoOpen: boolean;
   theme: Theme;
+  animation: Animation;
   sensors: SensorsConfig;
   pages: Page[];
   schemaVersion: number;

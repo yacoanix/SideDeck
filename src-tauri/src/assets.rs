@@ -20,6 +20,12 @@ macro_rules! asset {
 static ASSETS: &[Asset] = &[
     asset!("/", "text/html; charset=utf-8", "index.html"),
     asset!("/panel.css", "text/css; charset=utf-8", "panel.css"),
+    asset!("/core.js", "text/javascript; charset=utf-8", "core.js"),
+    asset!(
+        "/indicators.js",
+        "text/javascript; charset=utf-8",
+        "indicators.js"
+    ),
     asset!("/panel.js", "text/javascript; charset=utf-8", "panel.js"),
     asset!(
         "/manifest.webmanifest",
@@ -36,6 +42,22 @@ static ASSETS: &[Asset] = &[
     asset!("/icons/icon-512.png", "image/png", "icons/icon-512.png"),
 ];
 
+/// Identifies this exact set of panel files (a hash of every path and byte). It changes whenever
+/// the app is rebuilt with a different panel, so the device can tell its loaded copy went stale
+/// and reload. It is also the ETag of every asset.
+pub fn build_id() -> &'static str {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for asset in ASSETS {
+            asset.path.hash(&mut hasher);
+            asset.bytes.hash(&mut hasher);
+        }
+        format!("{:016x}", hasher.finish())
+    })
+}
+
 /// Looks up an asset by request path (`/index.html` is an alias of `/`).
 pub fn find(path: &str) -> Option<&'static Asset> {
     let path = if path == "/index.html" { "/" } else { path };
@@ -45,6 +67,23 @@ pub fn find(path: &str) -> Option<&'static Asset> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn build_id_is_stable_and_hex() {
+        let id = build_id();
+        assert_eq!(id, build_id());
+        assert_eq!(id.len(), 16);
+        assert!(id.bytes().all(|b| b.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn every_panel_script_the_page_loads_is_embedded() {
+        let html = std::str::from_utf8(find("/").unwrap().bytes).unwrap();
+        for src in html.split("src=\"").skip(1) {
+            let file = src.split('"').next().unwrap();
+            assert!(find(&format!("/{file}")).is_some(), "{file}");
+        }
+    }
 
     #[test]
     fn index_is_embedded_and_aliased() {

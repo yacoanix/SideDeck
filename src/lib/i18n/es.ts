@@ -99,6 +99,12 @@ export const es: Record<MessageKey, string> = {
   "settings.theme.dark": "Oscuro",
   "settings.theme.terminal": "Terminal",
   "settings.theme.hint": "Se aplica al panel de la tablet al guardar.",
+  "settings.animation": "Animación del panel",
+  "settings.animation.continuous": "Continua (1 s, agujas suaves y números rodando)",
+  "settings.animation.smooth": "Suave (corta, más ligera para la tablet)",
+  "settings.animation.off": "Sin animación (los valores saltan, lo más ligero)",
+  "settings.animation.hint":
+    "La continua gasta más batería y CPU de la tablet; sin animación, lo mínimo.",
   "settings.connection": "Conexión",
   "settings.port": "Puerto del servidor local: {port} (cámbialo en config.json y reinicia)",
   "settings.adbAutoReverse": "Conectar dispositivos USB automáticamente (adb reverse)",
