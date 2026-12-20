@@ -150,3 +150,94 @@ describe("indicators are display-only", () => {
     expect(sends.some((s) => s.includes('type: "press", id: id'))).toBe(true);
   });
 });
+
+describe("panel robustness", () => {
+  const source = read("panel.js");
+  it("keeps page ids from touching the prototype and feeds folder sparklines", () => {
+    expect(source).toMatch(/topDom = Object\.create\(null\)/);
+    expect(source).toMatch(/folderInds\[f\]\.push\(ctx\)/);
+    expect(source).toMatch(/delete keyEls\[id\]/);
+  });
+});
+
+/** A DOM just big enough for indicators.js: nodes that record attributes and children. */
+function fakeDom() {
+  const mk = (): Record<string, unknown> => {
+    const node: Record<string, unknown> = {
+      children: [] as unknown[],
+      attrs: {} as Record<string, string>,
+      writes: 0,
+      style: { setProperty() {} },
+      classList: { toggle() {}, add() {}, remove() {} },
+      appendChild(c: unknown) {
+        (node.children as unknown[]).push(c);
+        return c;
+      },
+      setAttribute(k: string, v: string) {
+        (node.attrs as Record<string, string>)[k] = v;
+        node.writes = (node.writes as number) + 1;
+      },
+    };
+    return node;
+  };
+  return {
+    createElement: mk,
+    createElementNS: () => mk(),
+    createTextNode: (t: string) => ({ nodeValue: t }),
+    documentElement: mk(),
+  };
+}
+
+function loadIndicators() {
+  const sandbox: Record<string, unknown> = {
+    document: fakeDom(),
+    requestAnimationFrame: () => 0,
+    performance: { now: () => 0 },
+  };
+  sandbox.window = sandbox;
+  for (const file of ["core.js", "indicators.js"]) {
+    vm.runInNewContext(read(file), sandbox, { filename: file });
+  }
+  return sandbox.SDInd as {
+    build(e: Record<string, unknown>): {
+      node: { children: unknown[] };
+      update(ctx: unknown): void;
+      push?(ctx: unknown): void;
+    };
+  };
+}
+
+const base = { id: "i", x: 0, y: 0, w: 2, h: 2, label: "L", unit: "", sensor: "gpu.temp" };
+
+describe("indicator building", () => {
+  it("draws a bounded number of dial ticks even for a huge range", () => {
+    const ind = loadIndicators();
+    const count = (n: unknown): number =>
+      1 +
+      ((n as { children?: unknown[] }).children ?? []).reduce((a: number, c) => a + count(c), 0);
+    const huge = ind.build({ ...base, style: "needle", min: 1e16, max: 1e16 + 4 });
+    expect(count(huge.node)).toBeLessThan(300);
+  });
+
+  it("builds a secondary value for an unknown sensor id without throwing", () => {
+    const ind = loadIndicators();
+    expect(() =>
+      ind.build({ ...base, style: "number", min: 0, max: 100, secondary: "nope.sensor" }),
+    ).not.toThrow();
+  });
+
+  it("rewrites a sparkline only when its path changed", () => {
+    const ind = loadIndicators();
+    const g = ind.build({ ...base, style: "graph", min: 0, max: 100 });
+    const ctx = { v: { "gpu.temp": 50 }, max: {}, snap: false };
+    g.push?.(ctx);
+    g.update(ctx);
+    const path = (g.node.children as { children: Record<string, unknown>[] }[])[1].children[1];
+    const writes = path.writes as number;
+    g.update(ctx);
+    expect(path.writes).toBe(writes);
+    g.push?.({ ...ctx, v: { "gpu.temp": 80 } });
+    g.update(ctx);
+    expect(path.writes).toBe(writes + 1);
+  });
+});

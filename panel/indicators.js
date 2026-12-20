@@ -12,6 +12,7 @@
   var LEDS = 12;
   var GRAPH_POINTS = 60;
   var MAX_CORES = 64;
+  var MAX_TICKS = 40; // a dial never draws more tick marks than this, whatever its range
 
   var S = C.STRINGS.en;
   var counters = C.makeCounters(
@@ -128,7 +129,7 @@
     var step = C.niceStep(e.max - e.min || 1);
     var ticks = "";
     var i;
-    for (i = 0; e.min + (i * step) / 2 <= e.max + 1e-9; i++) {
+    for (i = 0; i <= MAX_TICKS && e.min + (i * step) / 2 <= e.max + 1e-9; i++) {
       var tv = e.min + (i * step) / 2;
       var tf = C.frac(tv, e.min, e.max);
       var major = i % 2 === 0;
@@ -283,7 +284,14 @@
       var line = html("span", "ns", node);
       var key = C.SECONDARY_NAME[e.secondary];
       if (key) textNode(line, S[key] + " ");
-      second = liveValue(line, "", e, e.secondary, "", suffix(C.SENSORS[e.secondary].unit));
+      second = liveValue(
+        line,
+        "",
+        e,
+        e.secondary,
+        "",
+        suffix(C.SENSORS[e.secondary] ? C.SENSORS[e.secondary].unit : ""),
+      );
     }
     return {
       node: node,
@@ -390,6 +398,7 @@
       svg("line", { class: "rl", x1: "0", x2: "120", y1: y, y2: y }, face);
     }
     var line = svg("path", { class: "ln" }, face);
+    var lastPath = "";
     var buf = [];
     return {
       node: node,
@@ -400,7 +409,11 @@
       },
       update: function (ctx) {
         if (!buf.length) return;
-        line.setAttribute("d", C.sparkPath(buf, e.min, e.max, 120, 40));
+        var d = C.sparkPath(buf, e.min, e.max, 120, 40);
+        if (d !== lastPath) {
+          lastPath = d;
+          line.setAttribute("d", d);
+        }
         counters.set(counter, ctx.v[e.sensor], undefined, ctx.snap);
       },
     };

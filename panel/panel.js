@@ -71,6 +71,7 @@
     ctx.v = smooth(r.v);
     ctx.max = r.max;
     for (var g = 0; g < graphs.length; g++) graphs[g].push(ctx);
+    for (var f = 0; f < folderInds.length; f++) if (folderInds[f].push) folderInds[f].push(ctx);
     render(false);
   }
 
@@ -319,7 +320,7 @@
   var micMuted = false;
   var folders = []; // open folder pages, innermost last
   var topPages = [];
-  var topDom = {}; // top-level page id -> index in `pages`
+  var topDom = Object.create(null); // top-level page id -> index in `pages`
   var folderInds = []; // the indicators of the open folder
 
   function setMic(muted) {
@@ -419,6 +420,12 @@
       var at = micEls.indexOf(gone[i]);
       if (at >= 0) micEls.splice(at, 1);
     }
+    // ...and the ack targets that point at them.
+    for (var id in keyEls) {
+      if (Object.prototype.hasOwnProperty.call(keyEls, id) && grid.contains(keyEls[id])) {
+        delete keyEls[id];
+      }
+    }
     grid.textContent = "";
     folderInds = [];
     if (!folders.length) {
@@ -429,6 +436,9 @@
     var page = folders[folders.length - 1];
     $("ftitle").textContent = String(page.name || page.id);
     folderInds = buildGrid(page, grid);
+    // A sparkline needs a first point right away (top-level ones collect while hidden).
+    if (ctx.v)
+      for (var g = 0; g < folderInds.length; g++) if (folderInds[g].push) folderInds[g].push(ctx);
     box.hidden = false;
     needFit = true;
     fitAll();
@@ -459,7 +469,7 @@
   }
 
   function openPage(id) {
-    var top = Object.prototype.hasOwnProperty.call(topDom, id) ? topDom[id] : -1;
+    var top = id in topDom ? topDom[id] : -1;
     folders = [];
     if (top >= 0) {
       showFolder();
@@ -492,7 +502,7 @@
     layoutSig = raw;
     var list = Array.isArray(layout.pages) ? layout.pages : [];
     topPages = list;
-    topDom = {};
+    topDom = Object.create(null);
     folders = [];
     micEls = [];
     pageInds = [];

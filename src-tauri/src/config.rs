@@ -1460,6 +1460,21 @@ mod tests {
     }
 
     #[test]
+    fn absurd_ranges_are_refused() {
+        let wide = ind("w", 0, 0, 1, 1).replace(r#""sensor""#, r#""min":-2e9,"max":5,"sensor""#);
+        let huge = ind("h", 0, 0, 1, 1).replace(
+            r#""sensor""#,
+            r#""min":1e16,"max":10000000000000004,"sensor""#,
+        );
+        for bad in [wide, huge] {
+            let msg = strict_error(page_json("", &bad));
+            assert!(msg.contains("range is too large"), "{msg}");
+        }
+        let fine = ind("f", 0, 0, 1, 1).replace(r#""sensor""#, r#""min":-1e9,"max":1e9,"sensor""#);
+        assert!(page_json("", &fine).validated().is_ok());
+    }
+
+    #[test]
     fn animation_defaults_to_continuous_and_old_files_still_load() {
         assert_eq!(Config::default().animation, Animation::Continuous);
         // A file written before the setting existed.
