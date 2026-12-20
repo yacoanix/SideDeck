@@ -32,19 +32,25 @@ The server listens on `127.0.0.1:<port>` only (default 47130). Every request nee
 
 JSON messages over the WebSocket:
 
-| Direction | Message                                                                            |
-| --------- | ---------------------------------------------------------------------------------- |
-| dev -> PC | `{"type":"hello","token":"<token>"}` first message, authenticates                  |
-| PC -> dev | `{"type":"layout","theme":"dark","pages":[...]}` theme and deck pages, after hello |
-| PC -> dev | `{"type":"sensors","data":{...}}` snapshot, once per second                        |
-| dev -> PC | `{"type":"press","id":"<button-id>"}` the only action request                      |
-| PC -> dev | `{"type":"ack","id":"<button-id>","ok":true}` `ok` is false for unknown ids        |
-| PC -> dev | `{"type":"power","screen":"on"\|"off"}` burn-in protection (todo)                  |
+| Direction | Message                                                                             |
+| --------- | ----------------------------------------------------------------------------------- |
+| dev -> PC | `{"type":"hello","token":"<token>"}` first message, authenticates                   |
+| PC -> dev | `{"type":"layout","theme":"dark","pages":[...]}` theme and deck pages, after hello  |
+| PC -> dev | `{"type":"sensors","data":{...}}` snapshot, once per second                         |
+| dev -> PC | `{"type":"press","id":"<button-id>"}` the only action request                       |
+| PC -> dev | `{"type":"ack","id":"<button-id>","ok":true}`; on failure `"ok":false,"code":"..."` |
+| PC -> dev | `{"type":"power","screen":"on"\|"off"}` off while the Windows session is locked     |
+| PC -> dev | `{"type":"state","micMuted":true}` only when the config has a `micMute` button      |
 
 `theme` is `"terminal"` (phosphor green on black) or `"dark"` (neutral dark, amber accent; default),
 from `config.json`. A page is `{"id","name","columns","rows","buttons":[{"id","label","icon?","color?"}]}`
-(`columns`/`rows` 1-12, `color` is `#rgb` or `#rrggbb`, button ids are unique across pages). The
-server answers a `press` with an `ack` and, for now, executes nothing (actions arrive in phase 3).
+(`columns`/`rows` 1-12, `color` is `#rgb` or `#rrggbb`, button ids and page ids are unique across the whole
+tree, folders included). The layout sent to the device is a _view_: it never contains launch targets,
+arguments or key combos, only `action` entries of kind `folder` (with its pages), `openPage` and `micMute`.
+
+`ack` codes on failure: `unknown` (id not in the config, nothing executed), `invalid`, `failed`,
+`timeout` (action took over 5 s) and `busy` (more than one press per 150 ms on a connection). The
+device never receives OS error text.
 
 The device never sends commands, paths or arguments; unknown ids are rejected.
 
@@ -81,6 +87,40 @@ The device never sends commands, paths or arguments; unknown ids are rejected.
 
 Every missing value is `null` (no data, source not running). `power` is only taken from a source
 whose unit is watts. `vramTotal` is the `maxLimit` of the `Memory usage` source.
+
+## Button actions
+
+A button in `config.json` may have an `action`, a tagged object (`"kind"`); no action is a no-op that
+still acks `ok`. Everything is defined on the PC; the device only sends the button id.
+
+| kind       | fields                                                               | notes                                                                                                                   |
+| ---------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `launch`   | `target`, `args?` (list), `cwd?`                                     | `ShellExecuteExW` "open", no shell. `http`/`https` URLs, paths, programs; other schemes are refused; URLs take no args  |
+| `keys`     | `combo`: `["ctrl","shift","esc"]`                                    | `SendInput`, 1-6 keys, pressed in order, released in reverse                                                            |
+| `media`    | `key`: `playPause\|next\|previous\|stop\|volumeUp\|volumeDown\|mute` | media virtual keys via `SendInput`                                                                                      |
+| `micMute`  | `mode`: `toggle\|mute\|unmute`                                       | Core Audio `IAudioEndpointVolume` of the default capture devices (communications and console) on a dedicated COM thread |
+| `folder`   | `pages`: list of pages                                               | opens nested pages on the panel (first page), max depth 3                                                               |
+| `openPage` | `pageId`                                                             | jumps to a top-level or folder page by id                                                                               |
+
+Key names (case-insensitive): letters, digits, `f1`-`f24`, `ctrl|shift|alt|win` (plus `l`/`r` variants),
+`esc tab enter space backspace capslock numlock scrolllock printscreen pause insert delete home end pageup pagedown
+left up right down menu`, `num0`-`num9 nummultiply numadd numsubtract numdecimal numdivide`, punctuation (`minus equals comma period
+slash backslash semicolon quote backtick lbracket rbracket` or the character) and `volumeup volumedown volumemute
+medianext mediaprevious mediastop mediaplaypause`. An unknown name, a non-http(s) URL, a bad enum value, a missing
+`openPage` target or an empty folder makes that button invalid: it is dropped at load and logged once (button id
+only, never targets or arguments). Duplicate button or page ids are dropped as well.
+
+**Folders** are nested pages stored inside the `folder` button. The panel builds the folder page on demand, adds a
+`Back` header button automatically and navigates locally; the server only validates ids (nested ones are found by
+`Config::find_button`) and a press on a folder/`openPage` button executes nothing.
+
+The OS layer sits behind the `Executor` trait (`actions/mod.rs`), so press handling is tested with a fake.
+
+## Lock detection
+
+Every 2 s the PC polls `OpenInputDesktop` + `GetUserObjectInformationW(UOI_NAME)` (no admin, no hidden window). While
+the input desktop is not `Default` (lock screen, secure desktop) the `power` message says `off` and the panel
+shows its black overlay.
 
 ## Security model (summary)
 
