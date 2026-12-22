@@ -72,6 +72,10 @@ Windows. Abre el editor, genera un código de emparejamiento y escríbelo en la 
 comprueba la huella del certificado del PC antes de fiarse; compárala con la que muestra el
 editor.
 
+El modo "Todos los usuarios" del instalador crea las reglas necesarias en el Firewall de Windows (solo
+redes Privadas y la subred local). Con una instalación para un solo usuario, Windows pregunta la
+primera vez que se activa el Wi-Fi: permite solo las redes Privadas.
+
 ## Modelo de seguridad (resumen)
 
 - El dispositivo solo puede pedir "pulsar el botón `<id>`". Todo lo que se ejecuta está definido

@@ -69,6 +69,10 @@ No Developer options needed. The PC's network must be set to **Private** in Wind
 editor, generate a pairing code, and type it on the tablet. The tablet checks the certificate
 fingerprint of the PC before trusting it; compare it with the one shown in the editor.
 
+The installer's "All users" mode adds Windows Firewall rules for this (Private networks and the local
+subnet only). With a per-user install, Windows asks the first time Wi-Fi is turned on: allow Private
+networks only.
+
 ## Security model (brief)
 
 - The device can only ask "press button `<id>`". Everything that runs is defined in the PC's local

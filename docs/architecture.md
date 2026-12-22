@@ -112,9 +112,25 @@ base64url(HMAC-SHA256(key = code, msg = fingerprint))` (vector in `cert_proof_kn
   exactly `{"type":"discover","v":1}` from a peer on the same subnet gets a unicast reply
   `{"type":"sidedeck","name":"<PC name>","port":<lanPort>,"fp":"<64 hex>"}`. Everything else is ignored silently;
   replies are limited to 20 per second per socket and never contain a token or a code.
-- **Firewall.** SideDeck creates no firewall rules (no admin rights; the installer of phase 6 will). Windows may
-  ask on the first listen: allow it for Private networks only. If it is blocked, the listener works but the
-  tablet cannot reach it; the editor shows what is listening and the hint.
+- **Firewall.** The app itself never touches the firewall (no admin rights). The NSIS installer
+  (`src-tauri/windows/hooks.nsh`) does, only for an elevated per-machine install, with two inbound allow rules,
+  both bound to the installed `sidedeck.exe`, `profile=private`, `remoteip=localsubnet`:
+  - `SideDeck Wi-Fi panel (TCP)`: local ports `1024-65535`. `lanPort` is a per-user setting that can change after
+    installation, so a single port would break it; the server rejects ports below 1024, and the program, profile
+    and subnet conditions are what restrict the rule.
+  - `SideDeck Wi-Fi discovery (UDP)`: local port `47131`.
+
+  They are deleted by these exact names before being added (no duplicates on reinstall or upgrade). An elevated
+  uninstall removes the ones that allow its own program, after removing the files, except when the uninstaller
+  runs as part of an update. The loopback port needs no rule. A netsh
+  failure is logged in the installer details and does not abort.
+  A per-user install is not elevated and gets no rules (nor does a per-user install run as administrator: the
+  program would be replaceable by the user). In that case Windows asks when Wi-Fi mode first listens: allow
+  Private networks only. A block rule that Windows created from an earlier "Cancel" wins over ours and must be
+  removed by the user (Windows Defender Firewall > inbound rules); the installer never touches rules it did not
+  create. If the port is blocked, the listener works but the tablet cannot reach it; the editor shows what is
+  listening and the hint.
+
 - **Config.** `lanEnabled` (false), `lanPort` (47132, not equal to `port` or 47131), `discovery` (true). The
   editor changes the first and the last through `set_lan(enabled, discovery)`; `save_config` keeps them.
 
@@ -413,3 +429,5 @@ headers; it could not be verified against a live RTSS yet (RTSS was not running 
 
 Disabled until a minisign key pair exists. `tauri.conf.json` holds a placeholder public key; the
 private key must never be committed (store it as the `TAURI_SIGNING_PRIVATE_KEY` repository secret).
+
+Releasing (installer, signed APK, checksums) is described in [releasing.md](releasing.md).
