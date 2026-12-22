@@ -16,6 +16,7 @@
 use crate::actions::{self, Executor};
 use crate::assets;
 use crate::config::Config;
+use crate::images;
 use crate::lan::tls::TlsIdentity;
 use crate::security::cert_proof;
 use crate::security::devices::clean_name;
@@ -30,7 +31,10 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashSet, VecDeque};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -53,6 +57,11 @@ const CLOSE_POLICY: u16 = 1008;
 const CLOSE_GOING_AWAY: u16 = 1001;
 /// Longest a Close frame may take to send before the socket is dropped anyway.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// Longest an image message may take to send before the connection is dropped.
+const IMAGE_SEND_TIMEOUT: Duration = Duration::from_secs(10);
+/// Most distinct images pushed to one device; the buttons past it keep their text icon.
+const MAX_PUSHED_IMAGES: usize = 256;
 
 /// Whether the `Host` header names this server on the loopback interface.
 pub fn host_allowed(host: Option<&str>, port: u16) -> bool {
@@ -376,6 +385,37 @@ async fn send_json(socket: &mut WebSocket, value: &serde_json::Value) -> bool {
     }
 }
 
+/// The images a connection still has to receive. Each one is sent once per connection; ids the
+/// layout stops using are forgotten on both sides, so they are sent again if they come back.
+#[derive(Default)]
+struct ImageQueue {
+    sent: HashSet<String>,
+    pending: VecDeque<String>,
+}
+
+impl ImageQueue {
+    fn update(&mut self, config: &Config) {
+        let mut wanted = config.image_ids();
+        wanted.truncate(MAX_PUSHED_IMAGES);
+        self.sent.retain(|id| wanted.contains(&id.as_str()));
+        self.pending = wanted
+            .into_iter()
+            .filter(|id| !self.sent.contains(*id))
+            .map(str::to_owned)
+            .collect();
+    }
+}
+
+/// The `image` message of a stored picture, or `None` when it is missing or damaged.
+async fn image_message(state: &AppState, id: &str) -> Option<serde_json::Value> {
+    let (dir, wanted) = (state.data_dir.clone(), id.to_owned());
+    let png = tokio::task::spawn_blocking(move || images::load(&dir, &wanted))
+        .await
+        .ok()
+        .flatten()?;
+    Some(serde_json::json!({ "type": "image", "id": id, "data": STANDARD.encode(&png) }))
+}
+
 #[derive(Deserialize)]
 struct Press {
     #[serde(rename = "type")]
@@ -513,6 +553,8 @@ async fn client(
     if !send_json(&mut socket, &power_message(locked)).await {
         return;
     }
+    let mut pictures = ImageQueue::default();
+    pictures.update(&config);
     let mut tracks_mic = config.uses_mic();
     let mut last_mic = None;
     if tracks_mic && let Some(muted) = read_mic(&state).await {
@@ -582,6 +624,7 @@ async fn client(
                 if !send_json(&mut socket, &layout_message(&config)).await {
                     return;
                 }
+                pictures.update(&config);
                 tracks_mic = config.uses_mic();
                 if tracks_mic && let Some(muted) = read_mic(&state).await {
                     last_mic = Some(muted);
@@ -608,6 +651,26 @@ async fn client(
                 if !send_json(&mut socket, &power_message(locked)).await {
                     return;
                 }
+            }
+            // One picture per turn, so presses, power and revocation are not held up.
+            () = std::future::ready(()), if !pictures.pending.is_empty() => {
+                let Some(id) = pictures.pending.pop_front() else { continue };
+                let Some(message) = image_message(&state, &id).await else { continue };
+                if !lock(&state.devices).contains(&device_id) {
+                    close_revoked(&mut socket).await;
+                    return;
+                }
+                let delivered = tokio::select! {
+                    sent = tokio::time::timeout(
+                        IMAGE_SEND_TIMEOUT,
+                        send_json(&mut socket, &message),
+                    ) => sent.unwrap_or(false),
+                    () = cancel.cancelled() => false,
+                };
+                if !delivered {
+                    return;
+                }
+                pictures.sent.insert(id);
             }
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Close(_)) | Err(_)) | None => return,
@@ -1087,6 +1150,144 @@ mod tests {
         // Let the server authenticate and send its first messages.
         tokio::time::sleep(Duration::from_millis(300)).await;
         stream
+    }
+
+    /// Reads one server frame (unmasked) and returns its opcode and payload.
+    async fn read_frame(stream: &mut TlsStream<TcpStream>) -> (u8, Vec<u8>) {
+        let mut head = [0u8; 2];
+        stream.read_exact(&mut head).await.unwrap();
+        let len = match head[1] & 0x7f {
+            126 => {
+                let mut n = [0u8; 2];
+                stream.read_exact(&mut n).await.unwrap();
+                usize::from(u16::from_be_bytes(n))
+            }
+            127 => {
+                let mut n = [0u8; 8];
+                stream.read_exact(&mut n).await.unwrap();
+                usize::try_from(u64::from_be_bytes(n)).unwrap()
+            }
+            n => usize::from(n),
+        };
+        let mut payload = vec![0; len];
+        stream.read_exact(&mut payload).await.unwrap();
+        (head[0] & 0x0f, payload)
+    }
+
+    async fn send_text(stream: &mut TlsStream<TcpStream>, payload: &str) {
+        assert!(payload.len() < 126);
+        let mut frame = vec![0x81, 0x80 | payload.len() as u8, 0, 0, 0, 0];
+        frame.extend_from_slice(payload.as_bytes());
+        stream.write_all(&frame).await.unwrap();
+    }
+
+    /// Upgrades and says hello without reading anything past the HTTP response head.
+    async fn ws_hello(port: u16, token: &str) -> TlsStream<TcpStream> {
+        let (mut stream, _fp) = connect(port).await;
+        let request = format!(
+            "GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\n\
+             Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(stream.read_u8().await.unwrap());
+        }
+        assert!(head.starts_with(b"HTTP/1.1 101"));
+        send_text(
+            &mut stream,
+            &format!(r#"{{"type":"hello","token":"{token}"}}"#),
+        )
+        .await;
+        stream
+    }
+
+    /// The JSON messages that arrive until the socket is quiet, closed or says Close.
+    async fn messages(stream: &mut TlsStream<TcpStream>) -> Vec<serde_json::Value> {
+        let mut out = Vec::new();
+        while let Ok((opcode, payload)) =
+            tokio::time::timeout(Duration::from_millis(500), read_frame(stream)).await
+        {
+            if opcode != 1 {
+                break;
+            }
+            out.push(serde_json::from_slice(&payload).unwrap());
+        }
+        out
+    }
+
+    fn images_in(messages: &[serde_json::Value]) -> Vec<String> {
+        messages
+            .iter()
+            .filter(|m| m["type"] == "image")
+            .map(|m| m["id"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn config_with_images(port: u16, ids: &[&str]) -> Arc<Config> {
+        let buttons: Vec<serde_json::Value> = ids
+            .iter()
+            .enumerate()
+            .map(|(n, id)| serde_json::json!({ "id": format!("b{n}"), "label": "L", "image": id }))
+            .collect();
+        let mut config: Config = serde_json::from_value(serde_json::json!({
+            "pages": [{ "id": "p", "name": "P", "columns": 4, "rows": 4, "buttons": buttons }]
+        }))
+        .unwrap();
+        config.port = port;
+        Arc::new(config)
+    }
+
+    #[tokio::test]
+    async fn images_are_pushed_once_and_only_to_authenticated_devices() {
+        let (port, state, _fp) = start().await;
+        let (_id, token) = lock(&state.devices).add("Tablet", 0).unwrap();
+        // Larger than 64 KiB once encoded, to cross the WebSocket length formats.
+        let big = vec![7u8; 100_000];
+        let first = crate::images::store(&state.data_dir, &big).unwrap();
+        let second = crate::images::store(&state.data_dir, b"second").unwrap();
+        let missing = "0".repeat(64);
+        state
+            .config_tx
+            .send_replace(config_with_images(port, &[&first, &first, &missing]));
+
+        let mut intruder = ws_hello(port, "wrong-token").await;
+        assert!(messages(&mut intruder).await.is_empty());
+
+        let mut ws = ws_hello(port, &token).await;
+        let got = messages(&mut ws).await;
+        assert_eq!(got[0]["type"], "layout");
+        assert_eq!(got[0]["pages"][0]["buttons"][0]["image"], first.as_str());
+        assert_eq!(images_in(&got), std::slice::from_ref(&first));
+        let data = got.iter().find(|m| m["type"] == "image").unwrap()["data"]
+            .as_str()
+            .unwrap();
+        assert_eq!(STANDARD.decode(data).unwrap(), big);
+
+        // A new layout sends only the new image.
+        state
+            .config_tx
+            .send_replace(config_with_images(port, &[&first, &second]));
+        assert_eq!(
+            images_in(&messages(&mut ws).await),
+            std::slice::from_ref(&second)
+        );
+
+        // The device has no message to ask for images or files: it is ignored.
+        send_text(&mut ws, &format!(r#"{{"type":"image","id":"{first}"}}"#)).await;
+        send_text(&mut ws, r#"{"type":"getImage","id":"../devices.json"}"#).await;
+        assert!(messages(&mut ws).await.is_empty());
+
+        // An id that stops being used is sent again when it comes back.
+        state
+            .config_tx
+            .send_replace(config_with_images(port, &[&second]));
+        assert!(images_in(&messages(&mut ws).await).is_empty());
+        state
+            .config_tx
+            .send_replace(config_with_images(port, &[&second, &first]));
+        assert_eq!(images_in(&messages(&mut ws).await), [first]);
     }
 
     #[tokio::test]

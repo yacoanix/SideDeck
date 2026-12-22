@@ -2,13 +2,16 @@
 
 use crate::actions::{Action, MAX_FOLDER_DEPTH, MediaKey, is_valid_leaf};
 use crate::error::{AppError, Result};
+use crate::images;
 use crate::layout::{
     Indicator, IndicatorStyle, Load, LoadMode, MAX_ELEMENTS_PER_PAGE, Orientation, Rect,
     lenient_indicators, valid_color,
 };
 use crate::sensors::catalog::SensorId;
+use crate::state::unix_now;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Default TCP port of the local panel server.
@@ -148,6 +151,13 @@ pub struct Button {
     /// Short text or emoji drawn above the label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// Id of a stored picture (see [`crate::images`]), drawn instead of the icon. Never a path.
+    #[serde(
+        default,
+        deserialize_with = "lenient_image",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub image: Option<String>,
     /// `#rgb` or `#rrggbb` accent color of the button.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
@@ -186,6 +196,16 @@ impl Button {
         let set = [self.x, self.y, self.w, self.h].map(|v| v.is_some());
         set.contains(&true) && set.contains(&false)
     }
+}
+
+/// Anything that is not a string reads as an invalid id, so a damaged field never loses the
+/// button (the sanitizer removes it).
+fn lenient_image<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<String>, D::Error> {
+    Ok(match Option::<serde_json::Value>::deserialize(d)? {
+        None => None,
+        Some(serde_json::Value::String(id)) => Some(id),
+        Some(_) => Some(String::new()),
+    })
 }
 
 fn lenient_action<'de, D: Deserializer<'de>>(
@@ -227,6 +247,7 @@ fn example_page() -> Page {
         id: format!("example-{n}"),
         label: label.to_owned(),
         icon: Some(icon.to_owned()),
+        image: None,
         color: color.map(str::to_owned),
         action: Some(action),
         x: None,
@@ -591,6 +612,15 @@ impl Sanitizer {
                 .push(format!("button \"{}\": the icon is too long", button.id));
             truncate(icon, MAX_ICON_CHARS);
         }
+        if button
+            .image
+            .as_deref()
+            .is_some_and(|i| !images::valid_id(i))
+        {
+            self.issues
+                .push(format!("button \"{}\": the image id is invalid", button.id));
+            button.image = None;
+        }
         if let Some(action) = &mut button.action {
             if let Action::Folder { pages } = action {
                 if depth >= MAX_FOLDER_DEPTH {
@@ -713,6 +743,20 @@ impl Config {
         self.find_button(id).is_some()
     }
 
+    /// The ids of the images the buttons refer to, without duplicates, in page order.
+    pub fn image_ids(&self) -> Vec<&str> {
+        let mut seen = HashSet::new();
+        let mut ids = Vec::new();
+        walk_buttons(&self.pages, &mut |b| {
+            if let Some(id) = b.image.as_deref()
+                && seen.insert(id)
+            {
+                ids.push(id);
+            }
+        });
+        ids
+    }
+
     /// Whether any button controls the microphone (the panel then shows its state).
     pub fn uses_mic(&self) -> bool {
         let mut any = false;
@@ -755,6 +799,9 @@ fn panel_button(b: &Button) -> serde_json::Value {
     }
     if let Some(icon) = &b.icon {
         v["icon"] = icon.clone().into();
+    }
+    if let Some(image) = &b.image {
+        v["image"] = image.clone().into();
     }
     if let Some(color) = &b.color {
         v["color"] = color.clone().into();
@@ -799,10 +846,59 @@ pub fn load_or_create(dir: &Path) -> Result<Config> {
     }
 }
 
+/// Name prefix of the copies kept of unreadable config files.
+const CORRUPT_PREFIX: &str = "config.corrupt-";
+
+/// Copies a `config.json` that does not parse to `config.corrupt-<unix time>.json` before it is
+/// replaced. An earlier copy is never overwritten.
+fn keep_unreadable(dir: &Path) -> Result<()> {
+    let bytes = match std::fs::read(dir.join("config.json")) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    if serde_json::from_slice::<Config>(&bytes).is_ok() {
+        return Ok(());
+    }
+    let time = unix_now();
+    let mut n = 0u32;
+    loop {
+        let name = format!("{CORRUPT_PREFIX}{time}-{n}.json");
+        let path = dir.join(name);
+        match std::fs::File::create_new(&path) {
+            Ok(mut file) => {
+                file.write_all(&bytes)
+                    .and_then(|()| file.sync_all())
+                    .inspect_err(|_| {
+                        let _ = std::fs::remove_file(&path);
+                    })?;
+                return Ok(());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 1000 => n += 1,
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
+/// Whether a copy of an unreadable config is kept in `dir` (also `true` when that cannot be
+/// told). The images it refers to must then not be collected.
+pub fn has_corrupt_copy(dir: &Path) -> bool {
+    let Ok(mut entries) = std::fs::read_dir(dir) else {
+        return true;
+    };
+    entries.any(|entry| {
+        entry.map_or(true, |e| {
+            e.file_name().to_string_lossy().starts_with(CORRUPT_PREFIX)
+        })
+    })
+}
+
 /// Writes `config.json` atomically (temp file in the same folder, then rename), so a crash
-/// never leaves a half-written config.
+/// never leaves a half-written config. An existing file that does not parse is copied first; if
+/// that fails nothing is written.
 pub fn save(dir: &Path, config: &Config) -> Result<()> {
     std::fs::create_dir_all(dir)?;
+    keep_unreadable(dir)?;
     let tmp = dir.join("config.json.tmp");
     std::fs::write(&tmp, serde_json::to_string_pretty(config)?)?;
     std::fs::rename(&tmp, dir.join("config.json")).inspect_err(|_| {
@@ -1099,6 +1195,57 @@ mod tests {
         ] {
             assert!(message.contains(needle), "{needle}: {message}");
         }
+    }
+
+    #[test]
+    fn a_bad_image_field_only_loses_the_image() {
+        let good = "ab".repeat(32);
+        let button = |id: &str, image: &str| {
+            format!(r#"{{"id":"{id}","label":"L","icon":"E","image":{image}}}"#)
+        };
+        let buttons = [
+            button("good", &format!("\"{good}\"")),
+            button("traversal", r#""../../devices.json""#),
+            button("absolute", r#""C:\\x.png""#),
+            button("upper", &format!("\"{}\"", "AB".repeat(32))),
+            button("number", "5"),
+            button("object", "{}"),
+            button("null", "null"),
+        ]
+        .join(",");
+        let json = format!(
+            r#"{{"schemaVersion":1,"pages":[{{"id":"p","name":"P","columns":4,"rows":4,
+               "buttons":[{buttons}]}}]}}"#
+        );
+        let config = load_json("config-image", &json);
+        let kept = &config.pages[0].buttons;
+        assert_eq!(kept.len(), 7);
+        assert_eq!(kept[0].image.as_deref(), Some(good.as_str()));
+        assert!(kept[1..].iter().all(|b| b.image.is_none()));
+        assert!(kept.iter().all(|b| b.icon.as_deref() == Some("E")));
+        assert_eq!(config.image_ids(), [good.as_str()]);
+        assert_eq!(
+            config.panel_pages()[0]["buttons"][0]["image"],
+            good.as_str()
+        );
+        // The editor is strict about it.
+        let raw: Config = serde_json::from_str(&json).unwrap();
+        let err = raw.validated().unwrap_err().to_string();
+        assert!(
+            err.contains("image id") && !err.contains("devices"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn configs_without_images_still_load() {
+        let config = load_json(
+            "config-no-image",
+            r#"{"schemaVersion":1,"pages":[{"id":"p","name":"P","buttons":[{"id":"a","label":"L"}]}]}"#,
+        );
+        assert!(config.pages[0].buttons[0].image.is_none());
+        assert!(config.image_ids().is_empty());
+        assert!(!config.panel_pages().to_string().contains("image"));
     }
 
     #[test]

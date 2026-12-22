@@ -105,6 +105,8 @@ export interface Button {
   id: string;
   label: string;
   icon?: string | null;
+  /** Id of a picture stored on the PC (64 hex characters), drawn instead of the icon. */
+  image?: string | null;
   color?: string | null;
   action?: Action | null;
   /** Grid cell and size; all four or none (then the button sits in the next cell by index). */

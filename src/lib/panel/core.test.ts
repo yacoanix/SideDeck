@@ -37,6 +37,8 @@ interface Core {
     now?: Date,
   ): { v: Record<string, unknown>; max: Record<string, number | null> };
   clockText(d: Date): string;
+  isImageId(v: unknown): boolean;
+  imageUri(data: unknown): string | null;
   ema(prev: number | null, next: number | null, alpha: number): number | null;
   makeSmoother(alpha: number): (v: Record<string, unknown>) => Record<string, unknown>;
   fmt(v: number | null, dec: number): string;
@@ -511,6 +513,33 @@ describe("panel strings", () => {
       for (const [key, text] of Object.entries(C.STRINGS[lang])) {
         expect(text.length, `${lang}.${key}`).toBeGreaterThan(0);
       }
+    }
+  });
+});
+
+describe("button image validation", () => {
+  const png = "iVBORw0KGgoAAAANSUhEUgAA";
+
+  it("accepts only 64 lowercase hex characters as an id", () => {
+    expect(C.isImageId("0f".repeat(32))).toBe(true);
+    for (const bad of ["", "0F".repeat(32), "a".repeat(63), '"]'.repeat(32), "../x", 5, null]) {
+      expect(C.isImageId(bad)).toBe(false);
+    }
+  });
+
+  it("builds a data URI only from base64 of a PNG", () => {
+    expect(C.imageUri(png)).toBe(`data:image/png;base64,${png}`);
+    for (const bad of [
+      "",
+      5,
+      undefined,
+      "PHN2Zz4=", // an SVG
+      `${png}"`,
+      `${png}<a>=`,
+      `${png}A`,
+      png + "AAAA".repeat(100000),
+    ]) {
+      expect(C.imageUri(bad)).toBeNull();
     }
   });
 });

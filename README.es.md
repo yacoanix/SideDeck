@@ -120,3 +120,5 @@ Lee [CONTRIBUTING.md](CONTRIBUTING.md). Las contribuciones exigen firmar el [CLA
 ## Licencia
 
 [GPL-3.0-only](LICENSE).
+
+El paquete de iconos es un subconjunto de [Tabler Icons](https://github.com/tabler/tabler-icons) (MIT, Copyright (c) Paweł Kuna); el texto de su licencia viaja con los iconos en `src-tauri/assets/tabler-icons.json`.

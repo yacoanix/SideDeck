@@ -241,3 +241,12 @@ describe("indicator building", () => {
     expect(path.writes).toBe(writes + 1);
   });
 });
+
+describe("button images", () => {
+  const source = read("panel.js");
+  it("validates what the PC pushes and never asks for anything", () => {
+    expect(source).toMatch(/C\.imageUri\(msg\.data\)/);
+    expect(source).toMatch(/!uri \|\| !C\.isImageId\(msg\.id\)/);
+    expect(source).not.toMatch(/type: "image"|getImage/);
+  });
+});

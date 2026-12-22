@@ -41,13 +41,14 @@ JSON messages over the WebSocket:
 | dev -> PC | `{"type":"hello","token":"<token>"}` first message, authenticates                   |
 | PC -> dev | `{"type":"layout","theme":"dark","pages":[...]}` after hello and on every save      |
 | PC -> dev | `{"type":"sensors","data":{...}}` snapshot, once per second                         |
+| PC -> dev | `{"type":"image","id":"<64 hex>","data":"<base64 PNG>"}` see _Button images_        |
 | dev -> PC | `{"type":"press","id":"<button-id>"}` the only action request                       |
 | PC -> dev | `{"type":"ack","id":"<button-id>","ok":true}`; on failure `"ok":false,"code":"..."` |
 | PC -> dev | `{"type":"power","screen":"on"\|"off"}` off while the Windows session is locked     |
 | PC -> dev | `{"type":"state","micMuted":true}` only when the config has a `micMute` button      |
 
 `theme` is `"terminal"` (phosphor green on black) or `"dark"` (neutral dark, amber accent; default),
-from `config.json`. A page is `{"id","name","columns","rows","buttons":[{"id","label","icon?","color?"}]}`
+from `config.json`. A page is `{"id","name","columns","rows","buttons":[{"id","label","icon?","image?","color?"}]}`
 (`columns`/`rows` 1-12, `color` is `#rgb` or `#rrggbb`, button ids and page ids are unique across the whole
 tree, folders included). The layout sent to the device is a _view_: it never contains launch targets,
 arguments or key combos, only `action` entries of kind `folder` (with its pages), `openPage` and `micMute`.
@@ -65,6 +66,34 @@ Elements may not overlap or leave the grid; at most 64 per page. `schemaVersion`
 device never receives OS error text.
 
 The device never sends commands, paths or arguments; unknown ids are rejected.
+
+## Button images
+
+A button may have an `image`: the id of a picture stored on the PC, drawn instead of the text `icon`
+(which stays as the fallback while the picture loads or when it is missing).
+
+- **Store and id.** `%APPDATA%\SideDeck\images\<id>.png`, where the id is the SHA-256 of the stored bytes,
+  exactly 64 lowercase hex characters, so it can never be a path. An invalid `image` value in `config.json`
+  is dropped (the button stays). A file that no longer matches its id is ignored.
+- **Sources.** A file picked in a native dialog (PNG, JPEG, WebP, GIF or SVG, told apart by content), the
+  icon of a local `.exe` (full drive-letter path) or a bundled Tabler icon (MIT). All are re-encoded as PNG,
+  at most 192x192, keeping aspect ratio and transparency; original bytes are never stored or served. An
+  animation keeps its first frame.
+- **Input limits.** 10 MB per file, 8192 px per side, 24 million pixels, 128 MB of decoder memory, 1 MB per
+  SVG; a stored PNG is at most 256 KiB.
+- **SVG.** No file, URL or embedded image is read and no font is loaded (text is not drawn). Entity
+  definitions, patterns, filters, compressed SVG and nesting deeper than 64 are refused.
+- **Delivery.** Only after authentication, over the WebSocket: after the layout, one `image` message per id
+  the layout refers to, sent once per connection. Ids the layout stops referring to are forgotten on both
+  sides (and sent again if they come back). At most 256 distinct images; further buttons keep their text
+  icon. The device cannot ask for an image. The panel checks the id and the base64 PNG before building a
+  `data:` URI.
+- **Cleanup.** After a successful save in the editor, files that the config no longer refers to and are older
+  than 24 h are deleted (younger ones may belong to an unsaved draft).
+- **Unreadable config.** If `config.json` does not parse, the defaults are used and the file is left alone.
+  Before a save replaces it, it is copied to `config.corrupt-<unix time>-<n>.json` (the save fails if the
+  copy cannot be written). While any such copy exists no image is deleted; remove the copies to resume
+  the cleanup.
 
 ## Wi-Fi mode (TLS, certificate pinning, discovery)
 

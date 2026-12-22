@@ -26,6 +26,7 @@
   } from "$lib/editor/model";
   import { type MessageKey, t } from "$lib/i18n";
   import ComboBuilder from "./ComboBuilder.svelte";
+  import ImagePicker from "./ImagePicker.svelte";
   import PagesEditor from "./PagesEditor.svelte";
 
   let {
@@ -66,6 +67,8 @@
   let label = $state(initial.label);
   let icon = $state(initial.icon ?? "");
   let color = $state(initial.color ?? "");
+  let image = $state(initial.image ?? "");
+  let picker = $state<ImagePicker>();
   let kind = $state<ActionKind | "none">(start?.kind ?? "none");
   let target = $state(start?.kind === "launch" ? start.target : "");
   let args = $state(start?.kind === "launch" ? joinArgs(start.args) : "");
@@ -111,6 +114,7 @@
     id: initial.id,
     label,
     icon,
+    image,
     color,
     action: buildAction(),
   });
@@ -189,6 +193,14 @@
     <p class="error">{t(issue.message)}</p>
   {/each}
 
+  <ImagePicker
+    bind:this={picker}
+    bind:image
+    {icon}
+    {color}
+    target={kind === "launch" ? target.trim() : ""}
+  />
+
   <label>
     {t("button.action")}
     <select bind:value={kind} onchange={ensureFolderPage}>
@@ -206,7 +218,14 @@
       {t("action.launch.target")}
       <span class="row">
         <input class="grow" bind:value={target} placeholder="notepad.exe, C:\\..., https://..." />
-        <button type="button" onclick={() => browse(false, (p) => (target = p))}>
+        <button
+          type="button"
+          onclick={() =>
+            browse(false, (p) => {
+              target = p;
+              picker?.suggest(p);
+            })}
+        >
           {t("action.browse")}
         </button>
       </span>

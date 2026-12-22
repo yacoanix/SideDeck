@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Page } from "$lib/api/config";
   import { t } from "$lib/i18n";
+  import ButtonImage from "./ButtonImage.svelte";
 
   let {
     page,
@@ -28,7 +29,11 @@
       onclick={() => onselect(index)}
     >
       {#if button}
-        <span class="icon">{button.icon ?? ""}</span>
+        {#if button.image}
+          <ButtonImage id={button.image} fallback={button.icon ?? ""} />
+        {:else}
+          <span class="icon">{button.icon ?? ""}</span>
+        {/if}
         <span class="label">{button.label}</span>
         {#if button.action?.kind === "folder"}<span class="tag">▤</span>{/if}
       {:else}

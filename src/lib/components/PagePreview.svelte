@@ -3,6 +3,7 @@
    * reference tablet, inside a shadow root so the panel rules never reach the editor. Sensor
    * values are made up: the editor has no live feed. */
   import panelCss from "../../../panel/panel.css?raw";
+  import { imageUri } from "$lib/api/images";
   import type { Button, Indicator, Page, Theme } from "$lib/api/config";
   import { validColor } from "$lib/editor/model";
   import { type Rect, buttonRect } from "$lib/editor/layout";
@@ -42,6 +43,14 @@
 
   function buildKey(button: Button, grid: HTMLElement): HTMLElement {
     const key = element("div", "key", grid);
+    // Same markup as the tablet panel: the picture goes first and hides the text icon.
+    const uri = button.image ? pictures[button.image] : undefined;
+    if (uri) {
+      const img = element("img", "pic", key) as HTMLImageElement;
+      img.alt = "";
+      img.src = uri;
+      key.classList.add("has-pic");
+    }
     if (button.icon) element("span", "ic", key, button.icon);
     element("span", "lb", key, button.label);
     if (button.color && validColor(button.color)) key.style.setProperty("--k", button.color);
@@ -104,6 +113,20 @@
 
   // Rebuilds only when something drawn changes.
   const signature = $derived(JSON.stringify(page));
+
+  // Pictures arrive from the PC after the first render; each arrival draws the page again.
+  let pictures = $state.raw<Record<string, string>>({});
+  $effect(() => {
+    for (const { image } of (JSON.parse(signature) as Page).buttons) {
+      if (!image) continue;
+      imageUri(image)
+        .then((uri) => {
+          if (uri && pictures[image] !== uri) pictures = { ...pictures, [image]: uri };
+        })
+        .catch(() => {});
+    }
+  });
+
   $effect(() => {
     render(JSON.parse(signature) as Page);
   });
@@ -111,6 +134,7 @@
   // While dragging, the drawn element follows without a rebuild.
   $effect(() => {
     void signature;
+    void pictures; // a redraw puts the dragged element back at its old place
     const moved = override;
     for (const { id, node, rect } of nodes) {
       place(node, moved?.id === id ? moved.rect : rect);
