@@ -27,7 +27,7 @@ export function translate(
   return format(catalogs[locale][key], params);
 }
 
-const locale: Locale = detectLocale(
+export const locale: Locale = detectLocale(
   typeof navigator === "undefined" ? undefined : navigator.language,
 );
 

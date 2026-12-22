@@ -1,0 +1,62 @@
+/** Pure parts of the live preview: sample values and the panel stylesheet adaptation. */
+
+/** Size of the reference tablet screen (landscape), in CSS pixels. */
+export const SCREEN = { width: 1340, height: 800 } as const;
+/** Page padding and grid gap of the panel (0.8rem at 16px). */
+export const PANEL_GAP = 12.8;
+/** Height of the panel's bottom bar: 2.4rem plus its border. */
+export const PANEL_NAV = 39.4;
+
+/** Moves the panel's document-level rules to the shadow host of the preview. */
+export function scopePanelCss(css: string): string {
+  return css
+    .replace(/\[data-theme="terminal"\]/g, ':host([data-theme="terminal"])')
+    .replace(/:root\b/g, ":host")
+    .replace(/^html,\s*\r?\nbody\b/m, ":host");
+}
+
+/** A made-up reading in the shape the PC sends to the panel (display only). */
+export function sampleSnapshot() {
+  const cores = Array.from({ length: 16 }, (_, i) => ({
+    load: 15 + ((i * 23) % 80),
+    temp: 48 + ((i * 7) % 20),
+    clock: 4200 + ((i * 113) % 600),
+  }));
+  return {
+    gpu: {
+      name: "GeForce RTX 4070",
+      temp: 62,
+      load: 78,
+      coreClock: 2100,
+      memClock: 10500,
+      power: 210,
+      vramUsed: 7578,
+      vramTotal: 12288,
+      fanPct: 58,
+      fanRpm: 1450,
+      limits: { power: true, temp: false, voltage: false, noLoad: false },
+    },
+    cpu: { name: "Ryzen 7 5800X", temp: 55, load: 34, clock: 4400, power: 80, cores },
+    ram: { usedMb: 18637, totalMb: 32768 },
+    fps: { value: 144, app: "game.exe" },
+    system: {
+      diskRead: 120,
+      diskWrite: 45,
+      netDown: 230,
+      netUp: 18,
+      uptimeHours: 7,
+      disks: [
+        { system: true, freeGb: 420, totalGb: 1000 },
+        { system: false, freeGb: 1200, totalGb: 2000 },
+      ],
+    },
+  };
+}
+
+/** A gently moving history ending at `value`, for the sparkline. */
+export function sampleHistory(value: number, min: number, max: number): number[] {
+  const swing = (max - min) * 0.08;
+  return Array.from({ length: 60 }, (_, i) =>
+    Math.min(max, Math.max(min, value + swing * (Math.sin(i / 4) + Math.sin(i / 11) - 1) * 0.8)),
+  );
+}

@@ -18,6 +18,8 @@ export default defineConfig(() => ({
     port: 1420,
     strictPort: true,
     host: host || "127.0.0.1",
+    // The editor preview loads the tablet panel's own scripts and stylesheet.
+    fs: { allow: ["panel"] },
     hmr: host
       ? {
           protocol: "ws",

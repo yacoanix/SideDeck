@@ -1,11 +1,13 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, setContext } from "svelte";
   import {
     type Config,
     getConfig,
     keyNames as fetchKeyNames,
     onPairingRequested,
     saveConfig,
+    sensorCatalog,
+    type SensorInfo,
     takePairingRequest,
   } from "$lib/api/config";
   import { errorMessage } from "$lib/api/status";
@@ -14,6 +16,7 @@
   import PairingPanel from "$lib/components/PairingPanel.svelte";
   import SettingsPanel from "$lib/components/SettingsPanel.svelte";
   import StatusPanel from "$lib/components/StatusPanel.svelte";
+  import { EDITOR_ENV, type EditorEnv } from "$lib/editor/env";
   import { collectPages, validPort } from "$lib/editor/model";
   import { t } from "$lib/i18n";
 
@@ -27,6 +30,16 @@
   let notice = $state("");
   let saving = $state(false);
   let pairingRequest = $state(0);
+  let catalog = $state<SensorInfo[]>([]);
+
+  setContext<EditorEnv>(EDITOR_ENV, {
+    get catalog() {
+      return catalog;
+    },
+    get theme() {
+      return config?.theme ?? "dark";
+    },
+  });
 
   const snapshot = () => JSON.stringify($state.snapshot(config));
   const dirty = $derived(config !== null && snapshot() !== saved);
@@ -75,6 +88,9 @@
     void fetchKeyNames()
       .then((names) => (keyNames = names))
       .catch(() => undefined);
+    void sensorCatalog()
+      .then((list) => (catalog = list))
+      .catch((e) => (problems = [errorMessage(e)]));
     void takePairingRequest()
       .then((requested) => requested && showPairing())
       .catch(() => undefined);
@@ -138,7 +154,7 @@
   }
   main {
     padding: 1rem 1.5rem 2rem;
-    max-width: 62rem;
+    max-width: 90rem;
     margin: 0 auto;
   }
   header {

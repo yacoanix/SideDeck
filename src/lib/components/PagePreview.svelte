@@ -1,0 +1,128 @@
+<script lang="ts">
+  /* Draws a page with the tablet panel's own stylesheet and indicator code, at the size of the
+   * reference tablet, inside a shadow root so the panel rules never reach the editor. Sensor
+   * values are made up: the editor has no live feed. */
+  import panelCss from "../../../panel/panel.css?raw";
+  import type { Button, Indicator, Page, Theme } from "$lib/api/config";
+  import { validColor } from "$lib/editor/model";
+  import { type Rect, buttonRect } from "$lib/editor/layout";
+  import { type PanelWidget, panelCore, panelIndicators } from "$lib/editor/panel-runtime";
+  import { sampleHistory, sampleSnapshot, scopePanelCss } from "$lib/editor/preview";
+  import { locale } from "$lib/i18n";
+
+  let {
+    page,
+    theme,
+    override = null,
+  }: { page: Page; theme: Theme; override?: { id: string; rect: Rect } | null } = $props();
+
+  const EXTRA_CSS = `
+    :host { display: block; width: 100%; height: 100%; font-size: 16px; line-height: normal;
+      overflow: hidden; }
+    .stage { height: 100%; display: flex; flex-direction: column; background: var(--bg); }
+    .stage > .page { flex: 1; min-height: 0; }
+    * { transition: none !important; }
+  `;
+
+  let host: HTMLDivElement;
+  let nodes: { id: string; node: HTMLElement; rect: Rect }[] = [];
+
+  function place(node: HTMLElement, rect: Rect) {
+    node.style.gridColumn = `${rect.x + 1} / span ${rect.w}`;
+    node.style.gridRow = `${rect.y + 1} / span ${rect.h}`;
+  }
+
+  function element(tag: string, className: string, parent: Node, text = "") {
+    const node = document.createElement(tag);
+    node.className = className;
+    node.textContent = text;
+    parent.appendChild(node);
+    return node;
+  }
+
+  function buildKey(button: Button, grid: HTMLElement): HTMLElement {
+    const key = element("div", "key", grid);
+    if (button.icon) element("span", "ic", key, button.icon);
+    element("span", "lb", key, button.label);
+    if (button.color && validColor(button.color)) key.style.setProperty("--k", button.color);
+    return key;
+  }
+
+  function shadow(): ShadowRoot {
+    if (host.shadowRoot) return host.shadowRoot;
+    const root = host.attachShadow({ mode: "open" });
+    // A constructed stylesheet is not an inline <style>, so the app's CSP has nothing to block.
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(scopePanelCss(panelCss) + EXTRA_CSS);
+    root.adoptedStyleSheets = [sheet];
+    return root;
+  }
+
+  function render(current: Page) {
+    const stage = document.createElement("div");
+    stage.className = "stage";
+    const grid = element("section", "page deck", stage);
+    grid.style.display = "grid";
+    grid.style.gridTemplateColumns = `repeat(${current.columns},minmax(0,1fr))`;
+    grid.style.gridTemplateRows = `repeat(${current.rows},minmax(0,1fr))`;
+    const nav = element("nav", "", stage);
+    nav.id = "nav";
+    element("button", "on", nav, current.name || current.id).tabIndex = -1;
+
+    nodes = [];
+    current.buttons.forEach((button, index) => {
+      const rect = buttonRect(button, index, current.columns);
+      const node = buildKey(button, grid);
+      place(node, rect);
+      nodes.push({ id: button.id, node, rect });
+    });
+
+    panelIndicators.setStrings(panelCore.STRINGS[locale]);
+    const made: { widget: PanelWidget; indicator: Indicator }[] = [];
+    for (const indicator of current.indicators) {
+      const widget = panelIndicators.build(indicator);
+      place(widget.node, indicator);
+      grid.appendChild(widget.node);
+      nodes.push({ id: indicator.id, node: widget.node, rect: indicator });
+      made.push({ widget, indicator });
+    }
+    shadow().replaceChildren(stage);
+
+    // Sizes are measured, so this runs once the nodes are in the document.
+    panelIndicators.fitAll(made.map((m) => m.widget));
+    const values = { ...panelCore.resolve(sampleSnapshot(), new Date()), snap: true };
+    for (const { widget, indicator } of made) {
+      const value = values.v[indicator.sensor];
+      if (widget.push && typeof value === "number") {
+        for (const sample of sampleHistory(value, indicator.min, indicator.max)) {
+          widget.push({ ...values, v: { ...values.v, [indicator.sensor]: sample } });
+        }
+      }
+      widget.update(values);
+    }
+  }
+
+  // Rebuilds only when something drawn changes.
+  const signature = $derived(JSON.stringify(page));
+  $effect(() => {
+    render(JSON.parse(signature) as Page);
+  });
+
+  // While dragging, the drawn element follows without a rebuild.
+  $effect(() => {
+    void signature;
+    const moved = override;
+    for (const { id, node, rect } of nodes) {
+      place(node, moved?.id === id ? moved.rect : rect);
+    }
+  });
+</script>
+
+<div bind:this={host} class="preview" data-theme={theme} aria-hidden="true"></div>
+
+<style>
+  .preview {
+    position: absolute;
+    inset: 0;
+  }
+</style>
