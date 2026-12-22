@@ -22,6 +22,12 @@ const check = (button: Button, pageIds: string[] = []) =>
   buttonIssues({ button, pageIds: new Set(pageIds) }).map((i) => i.message);
 
 describe("editor model", () => {
+  it("keeps the placement of a button when tidying it (regression)", () => {
+    const placed = { ...newButton(), label: " a ", x: 0, y: 2, w: 3, h: 1 };
+    expect(tidyButton(placed)).toEqual({ id: placed.id, label: "a", x: 0, y: 2, w: 3, h: 1 });
+    expect(tidyButton({ ...newButton(), x: 1 })).not.toHaveProperty("x");
+  });
+
   it("creates unique ids and blank defaults", () => {
     expect(newId("b")).toMatch(/^b-[0-9a-f]{8}$/);
     expect(newId("b")).not.toBe(newId("b"));

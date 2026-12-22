@@ -228,6 +228,8 @@ export function tidyButton(button: Button): Button {
   const color = button.color?.trim();
   if (color) out.color = color;
   if (button.action) out.action = button.action;
+  const { x, y, w, h } = button;
+  if (x != null && y != null && w != null && h != null) Object.assign(out, { x, y, w, h });
   return out;
 }
 
