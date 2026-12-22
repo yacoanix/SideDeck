@@ -3,6 +3,20 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Release signing comes only from the environment (the release workflow sets it from repository
+// secrets). Without these variables release APKs stay unsigned; keystores never live in the repo.
+val signingVariables = listOf(
+    "SIDEDECK_KEYSTORE_FILE",
+    "SIDEDECK_KEYSTORE_PASSWORD",
+    "SIDEDECK_KEY_ALIAS",
+    "SIDEDECK_KEY_PASSWORD",
+)
+val signingEnv = signingVariables.associateWith { System.getenv(it).orEmpty() }
+val missingSigningVariables = signingEnv.filterValues { it.isEmpty() }.keys
+if (missingSigningVariables.isNotEmpty() && missingSigningVariables.size < signingVariables.size) {
+    throw GradleException("Incomplete release signing setup, missing: ${missingSigningVariables.joinToString()}")
+}
+
 android {
     namespace = "io.github.yacoanix.sidedeck"
     compileSdk = 35
@@ -16,12 +30,23 @@ android {
         versionName = "0.1.0-beta.1"
     }
 
+    val releaseSigning = if (missingSigningVariables.isEmpty()) {
+        signingConfigs.create("release") {
+            storeFile = file(signingEnv.getValue("SIDEDECK_KEYSTORE_FILE"))
+            storePassword = signingEnv.getValue("SIDEDECK_KEYSTORE_PASSWORD")
+            keyAlias = signingEnv.getValue("SIDEDECK_KEY_ALIAS")
+            keyPassword = signingEnv.getValue("SIDEDECK_KEY_PASSWORD")
+        }
+    } else {
+        null
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // No signing config on purpose: keystores never live in the repository.
+            signingConfig = releaseSigning
         }
     }
 

@@ -32,7 +32,9 @@ cd android
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Release builds are unsigned on purpose: keystores never live in the repository.
+Release builds are unsigned unless the four `SIDEDECK_*` signing variables are set: keystores never live
+in the repository. The release workflow sets them from repository secrets, see
+[docs/releasing.md](../docs/releasing.md).
 
 ## Behaviour
 

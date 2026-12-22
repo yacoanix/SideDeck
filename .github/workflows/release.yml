@@ -4,8 +4,9 @@ on:
   push:
     tags: ["v*.*.*"]
 
+# Jobs that write to the release ask for it individually.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   notes:
@@ -13,6 +14,23 @@ jobs:
     outputs:
       body: ${{ steps.cliff.outputs.content }}
     steps:
+      # Fail before anything is built or drafted. Only booleans reach the environment.
+      - name: Check Android signing secrets
+        env:
+          HAS_ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          HAS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          HAS_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
+          HAS_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
+        run: |
+          missing=0
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            flag="HAS_$name"
+            if [ "${!flag}" != "true" ]; then
+              echo "::error::Repository secret $name is not set; the APK cannot be signed. See docs/releasing.md."
+              missing=1
+            fi
+          done
+          exit "$missing"
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -33,6 +51,8 @@ jobs:
 
   build:
     needs: notes
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -66,18 +86,79 @@ jobs:
           # MSI only accepts numeric versions, so pre-releases ship the NSIS installer only.
           args: --config src-tauri/tauri.release.conf.json ${{ runner.os == 'Windows' && contains(github.ref_name, '-') && '--bundles nsis' || '' }}
 
-  # TODO(phase 5): build and sign the Android APK, then attach it to the release.
-  # android:
-  #   needs: notes
-  #   runs-on: ubuntu-22.04
-  #   steps:
-  #     - uses: actions/checkout@v7
-  #     - run: echo "build + sign APK with secrets.ANDROID_KEYSTORE_* and upload with gh release upload"
-
-  publish:
+  android:
+    # Runs after `build`, which creates the draft release the APK is attached to.
     needs: build
+    permissions:
+      contents: write
     runs-on: ubuntu-22.04
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: true
+      - name: Decode signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          umask 077
+          if ! printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d ' \r\n' | base64 --decode > "$RUNNER_TEMP/release.keystore" \
+            || [ ! -s "$RUNNER_TEMP/release.keystore" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 is empty or not valid base64. See docs/releasing.md."
+            exit 1
+          fi
+      - name: Build signed APK
+        working-directory: android
+        env:
+          SIDEDECK_KEYSTORE_FILE: ${{ runner.temp }}/release.keystore
+          SIDEDECK_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SIDEDECK_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SIDEDECK_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon assembleRelease testReleaseUnitTest
+      - name: Verify APK signature
+        run: |
+          # An unsigned build is named app-release-unsigned.apk, so it is never picked up.
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          if [ ! -f "$APK" ]; then
+            echo "::error::No signed APK was produced."
+            exit 1
+          fi
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
+          cp "$APK" "SideDeck-${GITHUB_REF_NAME#v}.apk"
+      - name: Attach APK to the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" "SideDeck-${GITHUB_REF_NAME#v}.apk" --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Remove signing keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"
+
+  publish:
+    needs: [build, android]
+    permissions:
+      contents: write
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Attach SHA-256 checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir assets
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir assets \
+            --pattern '*.exe' --pattern '*.apk'
+          cd assets
+          # Both files must be there: never publish a release without the installer or the APK.
+          ls ./*-setup.exe "SideDeck-${GITHUB_REF_NAME#v}.apk"
+          sha256sum -- *.exe *.apk > ../SHA256SUMS.txt
+          cat ../SHA256SUMS.txt
+          gh release upload "$GITHUB_REF_NAME" ../SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
       - name: Publish draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
