@@ -50,8 +50,11 @@ pub fn save_config(state: &AppState, mut incoming: Config) -> Result<Config> {
     incoming.schema_version = config::SCHEMA_VERSION;
     let config = incoming.validated()?;
     config::save(&state.data_dir, &config)?;
-    let referenced = config.image_ids().into_iter().collect();
-    images::collect_garbage(&state.data_dir, &referenced, images::GC_MIN_AGE);
+    // A kept copy of an unreadable config may still refer to images: collect nothing then.
+    if !config::has_corrupt_copy(&state.data_dir) {
+        let referenced = config.image_ids().into_iter().collect();
+        images::collect_garbage(&state.data_dir, &referenced, images::GC_MIN_AGE);
+    }
     state.sensors_cfg_tx.send_replace(config.sensors.clone());
     state
         .config_tx
@@ -182,6 +185,68 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(dir.join("config.json")).unwrap())
                 .unwrap();
         assert_eq!(on_disk, config);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A stored image that is old enough to be collected.
+    fn old_image(dir: &std::path::Path, content: &[u8]) -> PathBuf {
+        let id = images::store(dir, content).unwrap();
+        let path = images::images_dir(dir).join(format!("{id}.png"));
+        let then = std::time::SystemTime::now() - images::GC_MIN_AGE * 2;
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(then)
+            .unwrap();
+        path
+    }
+
+    fn corrupt_copies(dir: &std::path::Path) -> Vec<Vec<u8>> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("config.corrupt-")
+            })
+            .map(|e| std::fs::read(e.path()).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn saving_collects_old_unreferenced_images() {
+        let (state, dir) = state("editor-gc");
+        let image = old_image(&dir, b"unused");
+        save_config(&state, Config::default()).unwrap();
+        save_config(&state, Config::default()).unwrap();
+        assert!(!image.exists());
+        assert!(corrupt_copies(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_unreadable_config_is_copied_and_its_images_are_never_collected() {
+        let (state, dir) = state("editor-corrupt");
+        let image = old_image(&dir, b"referenced by the broken file");
+        let broken: &[u8] = b"{\"pages\": [ \xff truncated";
+        std::fs::write(dir.join("config.json"), broken).unwrap();
+
+        save_config(&state, Config::default()).unwrap();
+        assert_eq!(corrupt_copies(&dir), [broken.to_vec()]);
+        assert!(image.exists());
+        save_config(&state, Config::default()).unwrap();
+        set_lan(&state, true, false).unwrap();
+        assert_eq!(corrupt_copies(&dir).len(), 1);
+        assert!(image.exists());
+
+        // A second broken file gets its own copy, even within the same second.
+        std::fs::write(dir.join("config.json"), "not json").unwrap();
+        set_lan(&state, false, true).unwrap();
+        let copies = corrupt_copies(&dir);
+        assert_eq!(copies.len(), 2);
+        assert!(copies.contains(&broken.to_vec()) && copies.contains(&b"not json".to_vec()));
         let _ = std::fs::remove_dir_all(dir);
     }
 

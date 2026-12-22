@@ -8,8 +8,10 @@ use crate::layout::{
     lenient_indicators, valid_color,
 };
 use crate::sensors::catalog::SensorId;
+use crate::state::unix_now;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Default TCP port of the local panel server.
@@ -844,10 +846,59 @@ pub fn load_or_create(dir: &Path) -> Result<Config> {
     }
 }
 
+/// Name prefix of the copies kept of unreadable config files.
+const CORRUPT_PREFIX: &str = "config.corrupt-";
+
+/// Copies a `config.json` that does not parse to `config.corrupt-<unix time>.json` before it is
+/// replaced. An earlier copy is never overwritten.
+fn keep_unreadable(dir: &Path) -> Result<()> {
+    let bytes = match std::fs::read(dir.join("config.json")) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    if serde_json::from_slice::<Config>(&bytes).is_ok() {
+        return Ok(());
+    }
+    let time = unix_now();
+    let mut n = 0u32;
+    loop {
+        let name = format!("{CORRUPT_PREFIX}{time}-{n}.json");
+        let path = dir.join(name);
+        match std::fs::File::create_new(&path) {
+            Ok(mut file) => {
+                file.write_all(&bytes)
+                    .and_then(|()| file.sync_all())
+                    .inspect_err(|_| {
+                        let _ = std::fs::remove_file(&path);
+                    })?;
+                return Ok(());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 1000 => n += 1,
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
+/// Whether a copy of an unreadable config is kept in `dir` (also `true` when that cannot be
+/// told). The images it refers to must then not be collected.
+pub fn has_corrupt_copy(dir: &Path) -> bool {
+    let Ok(mut entries) = std::fs::read_dir(dir) else {
+        return true;
+    };
+    entries.any(|entry| {
+        entry.map_or(true, |e| {
+            e.file_name().to_string_lossy().starts_with(CORRUPT_PREFIX)
+        })
+    })
+}
+
 /// Writes `config.json` atomically (temp file in the same folder, then rename), so a crash
-/// never leaves a half-written config.
+/// never leaves a half-written config. An existing file that does not parse is copied first; if
+/// that fails nothing is written.
 pub fn save(dir: &Path, config: &Config) -> Result<()> {
     std::fs::create_dir_all(dir)?;
+    keep_unreadable(dir)?;
     let tmp = dir.join("config.json.tmp");
     std::fs::write(&tmp, serde_json::to_string_pretty(config)?)?;
     std::fs::rename(&tmp, dir.join("config.json")).inspect_err(|_| {
