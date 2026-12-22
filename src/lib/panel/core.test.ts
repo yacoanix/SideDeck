@@ -23,6 +23,8 @@ interface Manager {
   writes(): number;
 }
 interface Core {
+  shiftPath(radius: number): [number, number][];
+  shiftRadius(dpr: number): number;
   SETTINGS: {
     animMs: number;
     rolling: boolean;
@@ -541,5 +543,27 @@ describe("button image validation", () => {
     ]) {
       expect(C.imageUri(bad)).toBeNull();
     }
+  });
+});
+
+describe("pixel shift path", () => {
+  it("is closed, moves one pixel at a time and reaches every edge", () => {
+    for (const r of [4, 6, 9]) {
+      const path = C.shiftPath(r);
+      expect(path).toHaveLength(8 * r);
+      expect(new Set(path.map(String)).size).toBe(8 * r);
+      path.forEach(([x, y], i) => {
+        const [nx, ny] = path[(i + 1) % path.length]; // the last step returns to the start
+        expect(Math.abs(nx - x) + Math.abs(ny - y)).toBe(1);
+      });
+      for (const axis of [0, 1]) {
+        const values = path.map((p) => p[axis]);
+        expect([Math.min(...values), Math.max(...values)]).toEqual([-r, r]);
+      }
+    }
+  });
+
+  it("keeps the amplitude of 3 CSS px with a floor of 4 device pixels", () => {
+    expect([1, 1.33125, 3].map((d) => C.shiftRadius(d))).toEqual([4, 4, 9]);
   });
 });

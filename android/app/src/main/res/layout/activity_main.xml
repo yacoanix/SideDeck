@@ -7,7 +7,7 @@
         android:layout_height="match_parent"
         android:visibility="invisible" />
 
-    <!-- Lightweight native "waiting for PC" screen; shifted a few pixels every minute. -->
+    <!-- Lightweight native "waiting for PC" screen; shifted one pixel at a time. -->
     <LinearLayout
         android:id="@+id/waiting"
         android:layout_width="match_parent"

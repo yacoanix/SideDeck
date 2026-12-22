@@ -504,7 +504,26 @@
     return "data:image/png;base64," + data;
   }
 
+  /* Burn-in pixel shift: the closed path walked around the square of side 2 * radius, one unit
+   * (a device pixel) on one axis per step, including from the last position back to the first. */
+  function shiftPath(radius) {
+    var path = [];
+    var i;
+    for (i = -radius; i < radius; i++) path.push([i, -radius]);
+    for (i = -radius; i < radius; i++) path.push([radius, i]);
+    for (i = radius; i > -radius; i--) path.push([i, radius]);
+    for (i = radius; i > -radius; i--) path.push([-radius, i]);
+    return path;
+  }
+
+  /* Amplitude in device pixels: 3 CSS px, and never under 4 device pixels. */
+  function shiftRadius(dpr) {
+    return Math.max(4, Math.round(3 * dpr));
+  }
+
   root.SDCore = {
+    shiftPath: shiftPath,
+    shiftRadius: shiftRadius,
     isImageId: isImageId,
     imageUri: imageUri,
     SETTINGS: SETTINGS,

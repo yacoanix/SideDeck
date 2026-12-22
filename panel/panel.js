@@ -130,25 +130,20 @@
     }
   });
 
-  /* ---- pixel shift (burn-in protection): a few pixels every minute ---------------------- */
+  /* ---- pixel shift (burn-in protection): always on, one device pixel at a time ------------- */
 
-  var SHIFTS = [
-    [0, 0],
-    [3, 0],
-    [3, 3],
-    [0, 3],
-    [-3, 3],
-    [-3, 0],
-    [-3, -3],
-    [0, -3],
-    [3, -3],
-  ];
+  // A whole cycle takes about 8.5 minutes; no CSS transition, which would cost extra frames.
+  var SHIFT_CYCLE_MS = 512000;
   var shiftIndex = 0;
-  setInterval(function () {
-    shiftIndex = (shiftIndex + 1) % SHIFTS.length;
-    document.body.style.transform =
-      "translate(" + SHIFTS[shiftIndex][0] + "px," + SHIFTS[shiftIndex][1] + "px)";
-  }, 60000);
+  function shiftStep() {
+    var dpr = window.devicePixelRatio || 1;
+    var path = C.shiftPath(C.shiftRadius(dpr));
+    var at = path[shiftIndex % path.length];
+    shiftIndex = (shiftIndex + 1) % path.length;
+    document.body.style.transform = "translate(" + at[0] / dpr + "px," + at[1] / dpr + "px)";
+    setTimeout(shiftStep, SHIFT_CYCLE_MS / path.length);
+  }
+  shiftStep();
 
   /* ---- modes: not-paired notice, black screen (disconnected), live ---------------------------- */
 
