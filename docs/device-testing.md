@@ -36,7 +36,15 @@ Measured with a bare WebView showing one 60 px square moving with a CSS transfor
 Chrome: both cost about 100% of one core at 55 fps (about 2% per frame per second), whatever the host app
 does. Rendering at half resolution, software or hardware layers, RGB_565 or dropping the window background
 changed nothing, so the cost is per frame, not per pixel. The only host-side lever is the frame rate: the
-activity asks for a 30 fps render rate (`WindowManager.LayoutParams.preferredRefreshRate`), which the system
-enforces even on a 60 Hz-only display. On the real panel with continuous 1 s transitions this took the CPU
-from about 165% to about 100%. A page that is not animating produces no frames, so the cap costs nothing
-when idle.
+activity asks for a 20 fps render rate (`WindowManager.LayoutParams.preferredRefreshRate`), which the system
+enforces even on a 60 Hz-only display (confirmed on the tablet: about 19-20 fps). A page that is not
+animating produces no frames, so the cap costs nothing when idle.
+
+Default sensors page, app plus WebView renderer, as a percentage of one core:
+
+| Render rate | Continuous                    | Smooth       | Off          |
+| ----------- | ----------------------------- | ------------ | ------------ |
+| 30 fps      | ~164                          | ~117         | ~12          |
+| 20 fps      | ~115 (estimate, not measured) | not measured | not measured |
+
+An earlier figure of about 100% for continuous at 30 fps came from a lighter page.
