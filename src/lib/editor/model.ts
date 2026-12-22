@@ -225,6 +225,7 @@ export function tidyButton(button: Button): Button {
   const out: Button = { id: button.id, label: button.label.trim() };
   const icon = button.icon?.trim();
   if (icon) out.icon = icon;
+  if (button.image) out.image = button.image;
   const color = button.color?.trim();
   if (color) out.color = color;
   if (button.action) out.action = button.action;

@@ -9,6 +9,7 @@ pub mod config;
 mod devpair;
 pub mod editor;
 pub mod error;
+pub mod images;
 pub mod lan;
 pub mod layout;
 pub mod security;
@@ -86,6 +87,11 @@ pub fn run() {
             commands::set_autostart,
             commands::take_pairing_request,
             commands::pick_path,
+            commands::import_image_file,
+            commands::import_exe_icon,
+            commands::import_pack_icon,
+            commands::icon_pack,
+            commands::get_image,
         ])
         .build(tauri::generate_context!())
         .expect("error while building SideDeck");

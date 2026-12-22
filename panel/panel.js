@@ -339,6 +339,44 @@
     }
   }
 
+  /* Pictures of the buttons, sent by the PC once per connection: id -> data: URI. */
+  var images = Object.create(null);
+
+  function addImage(el, uri) {
+    if (el.querySelector(".pic")) return;
+    var img = document.createElement("img");
+    img.className = "pic";
+    img.alt = "";
+    img.src = uri;
+    el.insertBefore(img, el.firstChild);
+    el.classList.add("has-pic"); // hides the text icon
+  }
+
+  function onImage(msg) {
+    var uri = C.imageUri(msg.data);
+    if (!uri || !C.isImageId(msg.id)) return;
+    images[msg.id] = uri;
+    // The id is plain hex, safe inside a selector.
+    var keys = document.querySelectorAll('.key[data-img="' + msg.id + '"]');
+    for (var i = 0; i < keys.length; i++) addImage(keys[i], uri);
+  }
+
+  // Forgets the pictures the layout no longer uses (the PC forgets them too and resends).
+  function pruneImages(list) {
+    var used = Object.create(null);
+    (function walk(items) {
+      for (var i = 0; i < items.length; i++) {
+        var buttons = Array.isArray(items[i].buttons) ? items[i].buttons : [];
+        for (var k = 0; k < buttons.length; k++) {
+          if (C.isImageId(buttons[k].image)) used[buttons[k].image] = true;
+          var a = buttons[k].action;
+          if (a && a.kind === "folder" && Array.isArray(a.pages)) walk(a.pages);
+        }
+      }
+    })(list);
+    for (var id in images) if (!used[id]) delete images[id];
+  }
+
   function buildKey(b) {
     var el = document.createElement("button");
     el.type = "button";
@@ -353,6 +391,10 @@
     lb.className = "lb";
     lb.textContent = b.label;
     el.appendChild(lb);
+    if (C.isImageId(b.image)) {
+      el.setAttribute("data-img", b.image);
+      if (images[b.image]) addImage(el, images[b.image]);
+    }
     if (typeof b.color === "string" && COLOR_RE.test(b.color)) {
       el.style.setProperty("--k", b.color);
     }
@@ -502,6 +544,7 @@
     layoutSig = raw;
     var list = Array.isArray(layout.pages) ? layout.pages : [];
     topPages = list;
+    pruneImages(list);
     topDom = Object.create(null);
     folders = [];
     micEls = [];
@@ -577,6 +620,8 @@
           backoff = BACKOFF_MIN;
           go(index, false);
         }
+      } else if (msg.type === "image") {
+        onImage(msg);
       } else if (msg.type === "sensors") {
         onSensors(msg.data);
       } else if (msg.type === "ack") {

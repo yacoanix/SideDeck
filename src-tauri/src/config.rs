@@ -2,6 +2,7 @@
 
 use crate::actions::{Action, MAX_FOLDER_DEPTH, MediaKey, is_valid_leaf};
 use crate::error::{AppError, Result};
+use crate::images;
 use crate::layout::{
     Indicator, IndicatorStyle, Load, LoadMode, MAX_ELEMENTS_PER_PAGE, Orientation, Rect,
     lenient_indicators, valid_color,
@@ -148,6 +149,13 @@ pub struct Button {
     /// Short text or emoji drawn above the label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// Id of a stored picture (see [`crate::images`]), drawn instead of the icon. Never a path.
+    #[serde(
+        default,
+        deserialize_with = "lenient_image",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub image: Option<String>,
     /// `#rgb` or `#rrggbb` accent color of the button.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
@@ -186,6 +194,16 @@ impl Button {
         let set = [self.x, self.y, self.w, self.h].map(|v| v.is_some());
         set.contains(&true) && set.contains(&false)
     }
+}
+
+/// Anything that is not a string reads as an invalid id, so a damaged field never loses the
+/// button (the sanitizer removes it).
+fn lenient_image<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<String>, D::Error> {
+    Ok(match Option::<serde_json::Value>::deserialize(d)? {
+        None => None,
+        Some(serde_json::Value::String(id)) => Some(id),
+        Some(_) => Some(String::new()),
+    })
 }
 
 fn lenient_action<'de, D: Deserializer<'de>>(
@@ -227,6 +245,7 @@ fn example_page() -> Page {
         id: format!("example-{n}"),
         label: label.to_owned(),
         icon: Some(icon.to_owned()),
+        image: None,
         color: color.map(str::to_owned),
         action: Some(action),
         x: None,
@@ -591,6 +610,15 @@ impl Sanitizer {
                 .push(format!("button \"{}\": the icon is too long", button.id));
             truncate(icon, MAX_ICON_CHARS);
         }
+        if button
+            .image
+            .as_deref()
+            .is_some_and(|i| !images::valid_id(i))
+        {
+            self.issues
+                .push(format!("button \"{}\": the image id is invalid", button.id));
+            button.image = None;
+        }
         if let Some(action) = &mut button.action {
             if let Action::Folder { pages } = action {
                 if depth >= MAX_FOLDER_DEPTH {
@@ -713,6 +741,20 @@ impl Config {
         self.find_button(id).is_some()
     }
 
+    /// The ids of the images the buttons refer to, without duplicates, in page order.
+    pub fn image_ids(&self) -> Vec<&str> {
+        let mut seen = HashSet::new();
+        let mut ids = Vec::new();
+        walk_buttons(&self.pages, &mut |b| {
+            if let Some(id) = b.image.as_deref()
+                && seen.insert(id)
+            {
+                ids.push(id);
+            }
+        });
+        ids
+    }
+
     /// Whether any button controls the microphone (the panel then shows its state).
     pub fn uses_mic(&self) -> bool {
         let mut any = false;
@@ -755,6 +797,9 @@ fn panel_button(b: &Button) -> serde_json::Value {
     }
     if let Some(icon) = &b.icon {
         v["icon"] = icon.clone().into();
+    }
+    if let Some(image) = &b.image {
+        v["image"] = image.clone().into();
     }
     if let Some(color) = &b.color {
         v["color"] = color.clone().into();
@@ -1099,6 +1144,57 @@ mod tests {
         ] {
             assert!(message.contains(needle), "{needle}: {message}");
         }
+    }
+
+    #[test]
+    fn a_bad_image_field_only_loses_the_image() {
+        let good = "ab".repeat(32);
+        let button = |id: &str, image: &str| {
+            format!(r#"{{"id":"{id}","label":"L","icon":"E","image":{image}}}"#)
+        };
+        let buttons = [
+            button("good", &format!("\"{good}\"")),
+            button("traversal", r#""../../devices.json""#),
+            button("absolute", r#""C:\\x.png""#),
+            button("upper", &format!("\"{}\"", "AB".repeat(32))),
+            button("number", "5"),
+            button("object", "{}"),
+            button("null", "null"),
+        ]
+        .join(",");
+        let json = format!(
+            r#"{{"schemaVersion":1,"pages":[{{"id":"p","name":"P","columns":4,"rows":4,
+               "buttons":[{buttons}]}}]}}"#
+        );
+        let config = load_json("config-image", &json);
+        let kept = &config.pages[0].buttons;
+        assert_eq!(kept.len(), 7);
+        assert_eq!(kept[0].image.as_deref(), Some(good.as_str()));
+        assert!(kept[1..].iter().all(|b| b.image.is_none()));
+        assert!(kept.iter().all(|b| b.icon.as_deref() == Some("E")));
+        assert_eq!(config.image_ids(), [good.as_str()]);
+        assert_eq!(
+            config.panel_pages()[0]["buttons"][0]["image"],
+            good.as_str()
+        );
+        // The editor is strict about it.
+        let raw: Config = serde_json::from_str(&json).unwrap();
+        let err = raw.validated().unwrap_err().to_string();
+        assert!(
+            err.contains("image id") && !err.contains("devices"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn configs_without_images_still_load() {
+        let config = load_json(
+            "config-no-image",
+            r#"{"schemaVersion":1,"pages":[{"id":"p","name":"P","buttons":[{"id":"a","label":"L"}]}]}"#,
+        );
+        assert!(config.pages[0].buttons[0].image.is_none());
+        assert!(config.image_ids().is_empty());
+        assert!(!config.panel_pages().to_string().contains("image"));
     }
 
     #[test]

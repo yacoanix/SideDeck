@@ -3,12 +3,15 @@
 use crate::config::{Config, Page};
 use crate::editor::{self, DeviceInfo, KeyCheck};
 use crate::error::{AppError, Result};
+use crate::images;
 use crate::lan::LanStatus;
 use crate::security::pair_tag;
 use crate::sensors::Sources;
 use crate::sensors::catalog::SensorInfo;
 use crate::state::{AdbDevice, AppState, lock};
 use crate::tray::{self, TrayState};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde::Serialize;
 use std::sync::Arc;
 use std::time::Instant;
@@ -181,4 +184,71 @@ pub async fn pick_path(app: AppHandle, folder: bool) -> Result<Option<String>> {
     Ok(picked
         .and_then(|p| p.into_path().ok())
         .map(|p| p.to_string_lossy().into_owned()))
+}
+
+/// Runs blocking image work away from the async runtime.
+async fn image_task<T: Send + 'static>(
+    task: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|e| AppError::Input(format!("image task failed: {e}")))?
+}
+
+/// Lets the user pick a picture with the native dialog, converts and stores it, and returns its
+/// id (`None` when cancelled). The path never comes from the webview.
+#[tauri::command]
+pub async fn import_image_file(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Option<String>> {
+    let dir = state.data_dir.clone();
+    image_task(move || {
+        let picked = app
+            .dialog()
+            .file()
+            .add_filter(
+                "PNG, JPG, WebP, GIF, SVG",
+                &["png", "jpg", "jpeg", "webp", "gif", "svg"],
+            )
+            .blocking_pick_file()
+            .and_then(|p| p.into_path().ok());
+        let Some(path) = picked else {
+            return Ok(None);
+        };
+        let png = images::process(&images::read_input(&path)?)?;
+        images::store(&dir, &png).map(Some)
+    })
+    .await
+}
+
+/// Stores the icon of a local `.exe` and returns its id.
+#[tauri::command]
+pub async fn import_exe_icon(state: State<'_, Arc<AppState>>, path: String) -> Result<String> {
+    let dir = state.data_dir.clone();
+    image_task(move || images::store(&dir, &images::exe::icon_png(&path)?)).await
+}
+
+/// Stores a bundled pack icon drawn in `color` and returns its id.
+#[tauri::command]
+pub async fn import_pack_icon(
+    state: State<'_, Arc<AppState>>,
+    name: String,
+    color: String,
+) -> Result<String> {
+    let dir = state.data_dir.clone();
+    image_task(move || images::store(&dir, &images::pack::render(&name, &color)?)).await
+}
+
+/// The bundled icon pack, for the picker.
+#[tauri::command]
+pub fn icon_pack() -> &'static [images::pack::PackIcon] {
+    images::pack::icons()
+}
+
+/// A stored picture as base64 PNG, for the editor previews.
+#[tauri::command]
+pub async fn get_image(state: State<'_, Arc<AppState>>, id: String) -> Result<Option<String>> {
+    let dir = state.data_dir.clone();
+    image_task(move || Ok(images::load(&dir, &id).map(|png| STANDARD.encode(&png)))).await
 }

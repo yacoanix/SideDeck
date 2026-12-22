@@ -484,7 +484,29 @@
     return clamp(Math.floor(Math.min(w / wEm, h / hEm)), MIN_FONT, MAX_FONT);
   }
 
+  /* Button images pushed by the PC: only a 64-hex id and base64 of a PNG become a data: URI. */
+  var IMAGE_ID_RE = /^[0-9a-f]{64}$/;
+  var BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+  var MAX_IMAGE_BASE64 = 350000; // the PC stores at most 256 KiB per image
+  function isImageId(v) {
+    return typeof v === "string" && IMAGE_ID_RE.test(v);
+  }
+  function imageUri(data) {
+    if (
+      typeof data !== "string" ||
+      data.length > MAX_IMAGE_BASE64 ||
+      data.length % 4 !== 0 ||
+      data.indexOf("iVBORw0KGgo") !== 0 || // the PNG signature
+      !BASE64_RE.test(data)
+    ) {
+      return null;
+    }
+    return "data:image/png;base64," + data;
+  }
+
   root.SDCore = {
+    isImageId: isImageId,
+    imageUri: imageUri,
     SETTINGS: SETTINGS,
     ANIMATIONS: ANIMATIONS,
     applyAnimation: applyAnimation,

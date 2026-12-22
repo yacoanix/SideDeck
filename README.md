@@ -116,3 +116,5 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md). Contributions require signing the [CLA]
 ## License
 
 [GPL-3.0-only](LICENSE).
+
+The icon pack is a subset of [Tabler Icons](https://github.com/tabler/tabler-icons) (MIT, Copyright (c) Paweł Kuna); its license text ships with the icons in `src-tauri/assets/tabler-icons.json`.

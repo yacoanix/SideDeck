@@ -152,6 +152,9 @@ describe("editor model", () => {
       icon: "E",
       color: "#fff",
     });
+    const image = "a".repeat(64);
+    expect(tidyButton({ id: "a", label: "x", image }).image).toBe(image);
+    expect(tidyButton({ id: "a", label: "x", image: "" })).not.toHaveProperty("image");
   });
 
   it("validates ports", () => {

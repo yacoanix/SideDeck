@@ -17,7 +17,7 @@ import {
   setRect,
   usesPlacement,
 } from "./layout";
-import { newButton, newPage } from "./model";
+import { newButton, newPage, tidyButton } from "./model";
 import { CATALOG } from "./testdata";
 
 const catalog: SensorInfo[] = CATALOG;
@@ -41,6 +41,21 @@ function added(result: ReturnType<typeof addIndicator>): Page {
 }
 
 describe("page layout", () => {
+  it("keeps a button's image through apply, move and resize", () => {
+    const image = "c".repeat(64);
+    const legacy = grid(3, 2, [button("a")]);
+    const edited = tidyButton({ ...button("a"), label: "x", image });
+    expect(replaceButton(legacy, 0, edited).buttons[0].image).toBe(image);
+
+    const placed = grid(4, 3, [{ ...button("a", [0, 0, 1, 1]), image }]);
+    const applied = replaceButton(placed, 0, tidyButton({ ...placed.buttons[0], label: "y" }));
+    expect(applied.buttons[0]).toMatchObject({ image, x: 0, y: 0, w: 1, h: 1 });
+    const moved = setRect(applied, "a", { x: 2, y: 1, w: 2, h: 2 });
+    expect(moved?.buttons[0]).toMatchObject({ image, x: 2, y: 1, w: 2, h: 2 });
+    expect(resizeGrid(moved as Page, 6, 4)?.buttons[0].image).toBe(image);
+    expect(resizeGrid(legacy, 6, 4)?.buttons[0]).toEqual(legacy.buttons[0]);
+  });
+
   it("treats pages without indicators or placed buttons as index based", () => {
     const legacy = grid(3, 2, [button("a"), button("b")]);
     expect(usesPlacement(legacy)).toBe(false);

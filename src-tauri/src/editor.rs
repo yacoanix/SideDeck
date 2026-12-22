@@ -7,6 +7,7 @@
 use crate::actions::keys;
 use crate::config::{self, Config};
 use crate::error::{AppError, Result};
+use crate::images;
 use crate::state::{AppState, lock};
 use serde::Serialize;
 
@@ -49,6 +50,8 @@ pub fn save_config(state: &AppState, mut incoming: Config) -> Result<Config> {
     incoming.schema_version = config::SCHEMA_VERSION;
     let config = incoming.validated()?;
     config::save(&state.data_dir, &config)?;
+    let referenced = config.image_ids().into_iter().collect();
+    images::collect_garbage(&state.data_dir, &referenced, images::GC_MIN_AGE);
     state.sensors_cfg_tx.send_replace(config.sensors.clone());
     state
         .config_tx
