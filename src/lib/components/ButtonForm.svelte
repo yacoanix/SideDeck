@@ -170,7 +170,7 @@
   </label>
   {#each issueFor("label") as issue (issue.message)}<p class="error">{t(issue.message)}</p>{/each}
 
-  <div class="row">
+  <div class="row pair">
     <label class="grow">
       {t("button.icon")}
       <input bind:value={icon} placeholder={t("button.iconHint")} />
@@ -318,6 +318,8 @@
 <style>
   .form {
     display: grid;
+    /* Without this the implicit column grows to the widest control. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.6rem;
     padding: 1rem;
     background: var(--color-surface);
@@ -330,6 +332,7 @@
   }
   label {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.25rem;
     color: var(--color-muted);
     font-size: 0.85rem;
@@ -348,9 +351,20 @@
     display: flex;
     gap: 0.4rem;
   }
+  .color-row input:not([type="color"]) {
+    flex: 1;
+    width: 0;
+  }
   .grow {
     flex: 1;
     min-width: 0;
+  }
+  /* Icon and color share a line only when both fit. */
+  .pair {
+    flex-wrap: wrap;
+  }
+  .pair .grow {
+    flex-basis: 10rem;
   }
   .nested {
     border-left: 2px solid var(--color-border);
