@@ -64,7 +64,7 @@ in the repository. The release workflow sets them from repository secrets, see
   shown and the device can sleep while it is black (PC locked or disconnected). In a plain browser
   the bridge does not exist and the call is skipped.
 - **Waiting screen.** If the panel cannot be loaded (PC app closed, no `adb reverse`), a native black
-  "waiting for the PC" screen is shown (pixel shifted every minute) and loading is retried with backoff
+  "waiting for the PC" screen is shown (pixel shifted one pixel at a time) and loading is retried with backoff
   (1 s up to 15 s, and immediately when the app comes back to the foreground).
 - **Settings.** Press Back or hold three fingers on the screen for two seconds (or use the button of the
   waiting screen): panel port, USB or Wi-Fi mode and their pairings, screen type (first-run OLED/AMOLED question; the burn-in warning is shown

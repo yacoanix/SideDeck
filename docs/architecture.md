@@ -308,7 +308,8 @@ checks, no drivers, no admin rights. See [SECURITY.md](../SECURITY.md).
 
 ## Burn-in protection
 
-Pixel shift always on (3 px every minute); the panel goes fully black while the WebSocket is
+Pixel shift always on, one device pixel every 16 s or less around a square of at least +/-4 px (about 8.5
+minutes per cycle, no transition); the panel goes fully black while the WebSocket is
 disconnected (tap to see the reason) and releases its wake lock; labels and frames are dim, only
 changing values are bright, never pure white; screen off when the PC is off, locked or the device is disconnected;
 screensaver optional and off by default; a warning only for OLED/AMOLED screens.

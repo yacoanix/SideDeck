@@ -80,12 +80,19 @@ class MainActivity : Activity() {
     private var shiftIndex = 0
     private val shift = object : Runnable {
         override fun run() {
-            shiftIndex = (shiftIndex + 1) % SHIFTS.size
-            val density = resources.displayMetrics.density
-            waiting.translationX = SHIFTS[shiftIndex][0] * density
-            waiting.translationY = SHIFTS[shiftIndex][1] * density
-            handler.postDelayed(this, SHIFT_INTERVAL_MS)
+            shiftIndex++
+            handler.postDelayed(this, applyShift())
         }
+    }
+
+    /** Moves the waiting screen to the current position (whole physical pixels) and returns the step delay. */
+    private fun applyShift(): Long {
+        val path = PixelShift.path(PixelShift.radius(resources.displayMetrics.density))
+        shiftIndex %= path.size
+        val (x, y) = path[shiftIndex]
+        waiting.translationX = x.toFloat()
+        waiting.translationY = y.toFloat()
+        return PixelShift.CYCLE_MS / path.size
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -156,7 +163,7 @@ class MainActivity : Activity() {
         applyBrightness()
         hideSystemUi()
         handler.removeCallbacks(shift)
-        handler.postDelayed(shift, SHIFT_INTERVAL_MS)
+        handler.postDelayed(shift, applyShift())
         if (loadedKey != desiredKey()) {
             loadPanel() // the mode, port or pairing changed in the settings
         } else if (failed) {
@@ -450,10 +457,5 @@ class MainActivity : Activity() {
         const val RETRY_MIN_MS = 1_000L
         const val RETRY_MAX_MS = 15_000L
         const val LONG_PRESS_MS = 2_000L
-        const val SHIFT_INTERVAL_MS = 60_000L
-        val SHIFTS = arrayOf(
-            intArrayOf(0, 0), intArrayOf(3, 0), intArrayOf(3, 3), intArrayOf(0, 3), intArrayOf(-3, 3),
-            intArrayOf(-3, 0), intArrayOf(-3, -3), intArrayOf(0, -3), intArrayOf(3, -3),
-        )
     }
 }
