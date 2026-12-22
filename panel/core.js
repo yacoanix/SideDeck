@@ -10,7 +10,7 @@
   var SETTINGS = {
     animMs: 1000, // duration of every CSS transition and of the rolling numbers ("continuous")
     rolling: true, // numbers count from the old to the new value instead of jumping
-    numFps: 30, // cap of the shared counter loop
+    numFps: 30, // upper bound of the shared counter loop (the Android app renders at 20 fps)
     emaAlpha: 0.5, // data smoothing of numeric sensors (1 = off)
     ease: "linear", // "linear" or "ease-out", for the transitions and the rolling numbers
   };
