@@ -43,11 +43,12 @@ Todavía no hay instalador: se compila desde el código (ver [Compilar desde el 
 
 ### Todavía no disponible
 
-- **Lecturas de GPU AMD e Intel, temperatura y consumo de la CPU, y FPS.** Hoy no se leen de
-  forma nativa. El soporte de MSI Afterburner, RivaTuner y LibreHardwareMonitor se está retirando.
-  Sustitución prevista: temperatura y consumo de la CPU con el driver firmado y opcional
-  [PawnIO](https://pawnio.eu) (instalado como requisito previo, con detección y botón de
-  instalación), y FPS mediante eventos ETW de Windows.
+- **Las lecturas de GPU AMD e Intel** no se hacen de forma nativa. El soporte de MSI Afterburner,
+  RivaTuner y LibreHardwareMonitor se está retirando.
+- **La temperatura y el consumo de la CPU y los FPS en juego** vienen de un servicio de sensores
+  opcional que el instalador todavía no configura: la CPU con el driver firmado
+  [PawnIO](https://pawnio.eu) (solo AMD por ahora) y los FPS con eventos ETW de Windows. Ver
+  `docs/architecture.md`.
 - Previsto: relojes analógicos con aguja estilo coche, un panel editable (una cuadrícula que
   mezcla botones e indicadores), imágenes en los botones y un instalador con actualización
   automática.

@@ -43,11 +43,11 @@ There is no installer yet: you build it from source (see [Build from source](#bu
 
 ### Not available yet
 
-- **AMD and Intel GPU readings, CPU temperature and power, and FPS.** These are not read natively
-  today. Support for MSI Afterburner, RivaTuner and LibreHardwareMonitor is being retired.
-  Planned replacement: CPU temperature and power through the optional, signed
-  [PawnIO](https://pawnio.eu) driver (installed as a prerequisite, with detection and an install
-  button), and FPS through Windows ETW events.
+- **AMD and Intel GPU readings** are not read natively. Support for MSI Afterburner, RivaTuner and
+  LibreHardwareMonitor is being retired.
+- **CPU temperature, power and in-game FPS** come from an optional sensor service that the installer
+  does not set up yet: CPU readings through the signed [PawnIO](https://pawnio.eu) driver (AMD only
+  for now) and FPS through Windows ETW events. See `docs/architecture.md`.
 - Planned: car-style analog gauges, an editable panel (a grid mixing buttons and indicators),
   images on buttons, and an installer with auto-update.
 

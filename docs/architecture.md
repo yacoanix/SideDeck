@@ -209,8 +209,15 @@ WebView, and a re-pairing simply replaces the native one. When the PC revokes th
     "cores": [{ "load": 13.6, "temp": 59.6, "clock": 3600 }]
   },
   "ram": { "usedMb": 20667, "totalMb": 32768 },
-  "fps": { "value": 143.9, "app": "game.exe" },
-  "sources": { "native": true, "lhm": false, "afterburner": true, "rtss": true, "cpuService": "ok" }
+  "fps": { "value": 143.9, "avg": 131.2, "low": 92.4, "app": "game.exe" },
+  "sources": {
+    "native": true,
+    "lhm": false,
+    "afterburner": true,
+    "rtss": true,
+    "cpuService": "ok",
+    "fpsService": "ok"
+  }
 }
 ```
 
@@ -307,7 +314,8 @@ shows its black overlay.
 The device can only ask "press button `<id>`". Everything executed is defined in the PC's local
 config. Localhost by default, token always (even over USB), TLS + pinning on both USB and Wi-Fi, `Origin`/`Host`
 checks, no admin rights in the app, and one kernel driver
-(PawnIO) used only by the separate sensor service below. See [SECURITY.md](../SECURITY.md).
+(PawnIO) used only by the separate sensor service below, which also measures frame rates through ETW.
+See [SECURITY.md](../SECURITY.md).
 
 ## Burn-in protection
 
@@ -317,15 +325,17 @@ disconnected (tap to see the reason) and releases its wake lock; labels and fram
 changing values are bright, never pure white; screen off when the PC is off, locked or the device is disconnected;
 screensaver optional and off by default; a warning only for OLED/AMOLED screens.
 
-## CPU sensor service
+## Sensor service (CPU and FPS)
 
 `sidedeck-sensors.exe` (`src-tauri/sensors-service`) is a small Windows service, without Tauri, that
-reads CPU temperature and package power through the [PawnIO](https://pawnio.eu) driver. It is the one
-approved exception to "no drivers, no admin": the app stays unprivileged and never installs, starts
-or elevates it. The pipe protocol, server and client are in `src-tauri/sensors-ipc`.
+reads CPU temperature and package power through the [PawnIO](https://pawnio.eu) driver and measures
+frame rates with Event Tracing for Windows (ETW). It is the one approved exception to "no drivers, no
+admin": the app stays unprivileged and never installs, starts or elevates it. The pipe protocol,
+server and client are in `src-tauri/sensors-ipc`.
 
 ```
 PawnIO.sys <- PawnIOLib.dll <- sidedeck-sensors.exe (LocalSystem) -> named pipe -> SideDeck (user)
+                   ETW session ----^
 ```
 
 ### What is read
@@ -348,7 +358,10 @@ PawnIO's device has the DACL `D:P(A;;GA;;;SY)(A;;GA;;;BA)` (from its INF), so th
 SYSTEM or an administrator. The service runs as **LocalSystem** with:
 
 - `RequiredPrivileges` = `SeChangeNotifyPrivilege` only (the SCM removes every other privilege). The
-  PawnIO driver source performs no privilege check.
+  PawnIO driver source performs no privilege check. ETW needs none either: starting, enabling and
+  consuming a real-time session is granted by account (LocalSystem, administrators, Performance Log
+  Users and the two service accounts; see Microsoft's `StartTrace`, `EnableTraceEx2` and `OpenTrace`
+  pages), and `SeSystemProfilePrivilege` is only for kernel profiling, which is not used.
 - Service SID type **unrestricted**. A restricted SID gives a write-restricted token, which the
   device's DACL would refuse, because the device is opened for reading and writing.
 
@@ -375,22 +388,97 @@ SYSTEM has full control; interactive users get `FILE_GENERIC_READ`, which does n
 `FILE_CREATE_PIPE_INSTANCE`. The service never reads from a client. Each instance has its own thread
 with a 500 ms write timeout, after which the client is disconnected.
 
-Frames are 24 bytes, little-endian, one per second:
+Frames are 156 bytes (version 2), little-endian, one per second:
 
-| offset | size | field                                                     |
-| ------ | ---- | --------------------------------------------------------- |
-| 0      | 4    | magic `SDSN`                                              |
-| 4      | 2    | version (1)                                               |
-| 6      | 1    | state: 0 ok, 1 unsupported CPU, 2 PawnIO missing, 3 error |
-| 7      | 1    | flags: bit 0 temperature present, bit 1 power present     |
-| 8      | 4    | temperature, degrees Celsius (f32, -55 to 150)            |
-| 12     | 4    | package power, watts (f32, 0 to 1500)                     |
-| 16     | 8    | Unix time in milliseconds (u64)                           |
+| offset | size | field                                                   |
+| ------ | ---- | ------------------------------------------------------- |
+| 0      | 4    | magic `SDSN`                                            |
+| 4      | 2    | version (2)                                             |
+| 6      | 1    | CPU: 0 ok, 1 unsupported CPU, 2 PawnIO missing, 3 error |
+| 7      | 1    | flags: bit 0 temperature present, bit 1 power present   |
+| 8      | 4    | temperature, degrees Celsius (f32, -55 to 150)          |
+| 12     | 4    | package power, watts (f32, 0 to 1500)                   |
+| 16     | 8    | Unix time in milliseconds (u64)                         |
+| 24     | 1    | FPS: 0 ok, 1 access denied, 2 no free session, 3 error  |
+| 25     | 1    | number of FPS entries, 0 to 8                           |
+| 26     | 2    | zero                                                    |
+| 28     | 128  | 8 entries: pid (u32), FPS, average, 1% low (3 x f32)    |
+
+FPS values are above 0 and at most 10000; an average or 1% low of 0 means "not available"; pids are
+not 0 and not repeated; unused entries are zeros.
+
+**Versions.** A version 1 frame is the first 24 bytes, with version 1. The app still accepts it, so an
+installed older service keeps providing the CPU readings, and reports "the sensor service needs
+updating" for FPS. A version above 2 is reported as "update SideDeck" and the app retries only every
+30 s. An app from before version 2 rejects version 2 frames: its status stays at "waiting for data"
+(it retries every 5 s) and its other sources keep working. The pipe keeps its `.v1` name.
 
 The app rejects any other size, magic, version, state, flag or out-of-range value and drops the
 connection; frames more than 5 s away from the clock are ignored. Before reading it checks that the
 pipe's server process id (`GetNamedPipeServerProcessId`) is the pid the service control manager
 reports for `SideDeckSensors`, and it opens the pipe with anonymous impersonation level.
+
+### Frame rates
+
+A real-time ETW session (`sensors-service/src/fps/`), with no log file: nothing is injected or hooked,
+no game process is opened and no driver is involved. Providers, ids, keywords and levels follow
+[PresentMon](https://github.com/GameTechDev/PresentMon) (MIT, `PresentData/ETW/` and
+`PresentMonTraceSession.cpp`, commit `02aa098`) and the manifests registered in Windows. Only the listed
+ids pass the session's event id filter:
+
+| Provider                           | Event ids                            | Keyword     | Covers                      |
+| ---------------------------------- | ------------------------------------ | ----------- | --------------------------- |
+| `Microsoft-Windows-DXGI`           | 42/43 Present, 55/56 multiplane      | `0x8..02`   | Direct3D 10, 11, 12         |
+| `Microsoft-Windows-D3D9`           | 1/2 Present                          | `0x8..02`   | Direct3D 9                  |
+| `Microsoft-Windows-DxgKrnl`        | 184 Present                          | `0x8000001` | Vulkan, OpenGL and the rest |
+| `Microsoft-Windows-Kernel-Process` | 2 ProcessStop (only the pid is read) | `0x10`      | Forgetting ended processes  |
+
+The first two are required; without the others there is no Vulkan/OpenGL fallback, or ended
+processes just age out. DxgKrnl's Performance keyword is never used (PresentMon warns that it can slow
+Windows down).
+
+- **One frame, counted once.** Each process has a stream per API and swap chain (or window), and only
+  one stream is reported, never a sum: the busiest DXGI/D3D9 one, or the kernel's when there is none or
+  when it shows more than twice as many frames (a Vulkan game with a small DXGI overlay).
+- Test presents (`DXGI_PRESENT_TEST`) are ignored, and a "do not wait" present counts only if it
+  succeeds. `dwm.exe` (found by name in a process list snapshot) is never reported.
+- **FPS:** frames divided by their total time over about the last second of the stream. A process
+  disappears 2.5 s after its last present (ETW delivers up to a second late).
+- **Average:** the same over the last 30 s.
+- **1% low:** the frame rate of the single frame time on the boundary of the slowest 1% of the frames
+  of those 30 s, as RivaTuner's default (linear percentile) mode defines it. It needs 100 frames.
+  RivaTuner computes it over its benchmark session or ring buffer, not over 30 s, so the two numbers
+  differ.
+- Pauses over 2 s (loading, minimized) are not frames. Any lost event or buffer drops the history, so
+  a gap does not look like a stutter.
+- **Frame generation:** what is counted is presents. Frames generated by DLSS or FSR 3 inside the game
+  are presented through DXGI and so are included. Generation done in the display driver (AMD Fluid
+  Motion Frames, NVIDIA Smooth Motion, hardware flip metering) does not reach these events, so only
+  the game's own presents are counted. Not verified on hardware.
+- **Limits:** 64 processes (a new one only replaces one that has been silent for 1 s), 4 streams per
+  process, 8192 frames per stream (above 273 FPS the window is shorter than 30 s). The frame carries
+  the 8 processes with the highest FPS.
+
+**Session.** `SideDeck.Sensors.Fps`, 64 KB buffers, 8 to 64 of them (4 MB at most), flushed every
+second. It exists only while a pipe client is connected. It is stopped on idle, stop and shutdown; one
+left by a crash is stopped by that exact name when the service starts and before starting again. A
+failed or externally stopped session is retried after 5 s, doubling up to 5 minutes. CPU readings and
+FPS have separate states: an unsupported CPU still gets FPS.
+
+**Cost (estimate, not measured).** About 3 events per presented frame across all programs; a game at
+144 FPS with a normal desktop gives a few hundred to about a thousand events per second, well under 1%
+of one core. The session runs whenever SideDeck is running, not only during games.
+
+**In the app.** The service runs in session 0 and cannot see the foreground window, so the app picks:
+the entry whose pid owns the foreground window, named from a process list snapshot. RivaTuner is the
+fallback when there is no such entry. With neither, the value is empty, never zero and never another
+process's. Presents made by a child process of the foreground application are **not** attributed to it
+(walking parent pids would give the desktop every game Explorer launched).
+
+**What the service sees and sends.** ETW gives it, for every process of every user, when it presents
+(with window and swap chain addresses, which are used as opaque keys). It does not see frame contents,
+window titles or input, and it sends only pids and frame rates. Any interactive user of the PC can read
+the pipe, so another logged-in user can learn which pids are rendering and how fast.
 
 ### Threat model
 
@@ -403,6 +491,8 @@ reports for `SideDeckSensors`, and it opens the pipe with anonymous impersonatio
 | A program takes the pipe name before the service | The service retries; the app ignores the impostor (sensors unavailable)                      |
 | A client stops reading or takes every instance   | Write timeout. A local program can still deny the sensors to others; accepted                |
 | A program holds `Access_PCI`                     | Temperature samples are skipped                                                              |
+| Forged or malformed ETW events                   | Payload lengths are checked, memory is bounded; a forger can only distort the numbers        |
+| A user makes the service trace by connecting     | Fixed providers and filters, nothing is taken from the client; accepted                      |
 | Bugs in PawnIO itself                            | Out of our hands; any administrator process can already open it. Only the signed module runs |
 
 The mutex is created with full access for everyone, as other monitoring tools do and expect.
@@ -426,7 +516,28 @@ To remove it:
 rmdir /s /q "%ProgramFiles%\SideDeck Sensors"
 ```
 
-PawnIO stays installed.
+PawnIO stays installed. Without PawnIO the service still measures FPS.
+
+**Updating an installed service** (elevated prompt). The configuration does not change, so there is no
+need to install again:
+
+```
+sc stop SideDeckSensors
+copy /y target\release\sidedeck-sensors.exe "%ProgramFiles%\SideDeck Sensors\"
+sc start SideDeckSensors
+```
+
+**Testing the frame measurement** (elevated prompt). Prints pid, FPS, average and 1% low every second
+for the given time, with its own session (`SideDeck.Sensors.FpsProbe`), and does not touch the service.
+Like the service it only runs from under Program Files, because it runs elevated:
+
+```
+copy /y target\release\sidedeck-sensors.exe "%ProgramFiles%\SideDeck Sensors\sidedeck-sensors-probe.exe"
+"%ProgramFiles%\SideDeck Sensors\sidedeck-sensors-probe.exe" probe-fps 20
+```
+
+A session left behind by a killed probe can be removed with
+`logman stop SideDeck.Sensors.FpsProbe -ets`.
 
 ## Data sources
 
@@ -474,7 +585,8 @@ for 5 s, so LHM not running costs almost nothing.
 Each field is taken from the first source that has a value: native, then the sensor service, then
 LibreHardwareMonitor, then Afterburner (so CPU temperature/power come from the service, else LHM,
 else Afterburner). Per-thread entries are merged
-by index. The registry names are the last resort. FPS only comes from RTSS. `sources` tells which
+by index. The registry names are the last resort. FPS, average and 1% low come from the sensor
+service for the foreground process; if it has none, the FPS (only) comes from RTSS. `sources` tells which
 sources currently answer; the optional ones can be disabled in `config.json`:
 
 ```json
