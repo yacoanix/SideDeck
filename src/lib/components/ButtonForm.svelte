@@ -35,25 +35,18 @@
     depth,
     linkTargets,
     keyNames,
-    canMoveLeft = false,
-    canMoveRight = false,
     onapply,
     onremove,
     oncancel,
-    onmove,
   }: {
     button: Button;
     isNew: boolean;
     depth: number;
     linkTargets: PageRef[];
     keyNames: string[];
-    canMoveLeft?: boolean;
-    canMoveRight?: boolean;
     onapply: (button: Button) => void;
     onremove: () => void;
     oncancel: () => void;
-    /** Only for index-based grids, where a button's order is its position. */
-    onmove?: (delta: -1 | 1) => void;
   } = $props();
 
   const kindKey = (kind: ActionKind): MessageKey => `action.kind.${kind}`;
@@ -292,24 +285,6 @@
     <button type="submit" class="primary" disabled={!canApply}>{t("button.apply")}</button>
     <button type="button" onclick={oncancel}>{t("button.cancel")}</button>
     {#if !isNew}
-      {#if onmove}
-        <button
-          type="button"
-          onclick={() => onmove?.(-1)}
-          disabled={!canMoveLeft}
-          title={t("button.moveBack")}
-        >
-          ←
-        </button>
-        <button
-          type="button"
-          onclick={() => onmove?.(1)}
-          disabled={!canMoveRight}
-          title={t("button.moveForward")}
-        >
-          →
-        </button>
-      {/if}
       <button type="button" class="danger" onclick={onremove}>{t("button.delete")}</button>
     {/if}
   </div>

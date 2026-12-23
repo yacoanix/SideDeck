@@ -15,8 +15,8 @@
   let {
     page,
     theme,
-    override = null,
-  }: { page: Page; theme: Theme; override?: { id: string; rect: Rect } | null } = $props();
+    overrides = [],
+  }: { page: Page; theme: Theme; overrides?: { id: string; rect: Rect }[] } = $props();
 
   const EXTRA_CSS = `
     :host { display: block; width: 100%; height: 100%; font-size: 16px; line-height: normal;
@@ -132,13 +132,13 @@
     render(JSON.parse(signature) as Page);
   });
 
-  // While dragging, the drawn element follows without a rebuild.
+  // While dragging, the drawn elements follow without a rebuild.
   $effect(() => {
     void signature;
-    void pictures; // a redraw puts the dragged element back at its old place
-    const moved = override;
+    void pictures; // a redraw puts the dragged elements back at their old places
+    const moved = new Map(overrides.map((o) => [o.id, o.rect]));
     for (const { id, node, rect } of nodes) {
-      place(node, moved?.id === id ? moved.rect : rect);
+      place(node, moved.get(id) ?? rect);
     }
   });
 </script>

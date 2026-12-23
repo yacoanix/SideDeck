@@ -12,16 +12,21 @@
   import { INDICATOR_STYLES } from "$lib/editor/indicator";
   import {
     type AddResult,
+    type Arrangement,
     type Rect,
     addButton,
     addIndicator,
     duplicateIndicator,
+    elements,
+    firstFit,
+    placeButton,
     removeElement,
     replaceButton,
     replaceIndicator,
+    resizeElement,
     resizeGrid,
     restyle,
-    setRect,
+    stepElement,
     usesPlacement,
   } from "$lib/editor/layout";
   import {
@@ -35,7 +40,6 @@
   } from "$lib/editor/model";
   import { t } from "$lib/i18n";
   import ButtonForm from "./ButtonForm.svelte";
-  import GridEditor from "./GridEditor.svelte";
   import IndicatorForm from "./IndicatorForm.svelte";
   import PageCanvas from "./PageCanvas.svelte";
 
@@ -49,17 +53,18 @@
   const env = getContext<EditorEnv>(EDITOR_ENV);
 
   let pageIndex = $state(0);
-  /** Selected cell of an index-based page. */
-  let cell = $state<number | null>(null);
-  /** Selected element of a placed page. */
+  /** Selected element of the page. */
   let selected = $state<string | null>(null);
+  /** A button being created: it is only added when "Apply" is pressed. */
+  let draft = $state<{ x: number; y: number; button: Button } | null>(null);
+  /** The page before the last move, swap or resize, offered while nothing else has changed. */
+  let undo = $state.raw<{ before: Page; after: string } | null>(null);
   let problem = $state("");
   let confirmReset = $state(false);
   let notice = $state("");
 
   const index = $derived(Math.min(pageIndex, pages.length - 1));
   const page = $derived<Page | undefined>(pages[index]);
-  const placed = $derived(page ? usesPlacement(page) : false);
   // Buttons may link to any page of the config, including the ones being edited here.
   const targets = $derived.by(() => {
     const local = collectPages(pages);
@@ -67,18 +72,13 @@
     return [...local, ...linkTargets.filter((p) => !known.has(p.id))];
   });
 
-  const selectedButton = $derived(
-    placed ? (page?.buttons.findIndex((b) => b.id === selected) ?? -1) : -1,
-  );
+  const selectedButton = $derived(page?.buttons.findIndex((b) => b.id === selected) ?? -1);
   const selectedIndicator = $derived(page?.indicators.find((i) => i.id === selected));
-  // A new button on an index-based page is only added when "Apply" is pressed.
-  const draft = $derived<Button | null>(
-    page && cell !== null ? (page.buttons[cell] ?? null) : null,
-  );
+  const undoable = $derived(undo !== null && JSON.stringify(page) === undo.after);
 
   function clearSelection() {
-    cell = null;
     selected = null;
+    draft = null;
     problem = "";
     notice = "";
   }
@@ -86,6 +86,7 @@
   function selectPage(i: number) {
     pageIndex = i;
     confirmReset = false;
+    undo = null;
     clearSelection();
   }
 
@@ -111,14 +112,14 @@
     const r = Math.min(Math.max(Math.round(rows) || 1, 1), LIMITS.maxGrid);
     const next = resizeGrid(page, c, r);
     if (!next) {
-      problem = placed
+      problem = usesPlacement(page)
         ? t("error.grid.cut")
         : t("error.grid.small", { count: page.buttons.length });
       return;
     }
     problem = "";
     pages[index] = next;
-    if (cell !== null && cell >= c * r) cell = null;
+    if (draft && (draft.x >= c || draft.y >= r)) draft = null;
   }
 
   function added(result: AddResult, id: string) {
@@ -139,21 +140,77 @@
 
   function newButtonHere() {
     if (!page) return;
-    if (!placed) {
-      clearSelection();
-      if (page.buttons.length >= page.columns * page.rows) problem = t("error.place.room");
-      else cell = page.buttons.length;
+    if (!usesPlacement(page)) {
+      const spot = firstFit(page, { w: 1, h: 1 });
+      if (spot) addAt(spot);
+      else {
+        clearSelection();
+        problem = t("error.place.room");
+      }
       return;
     }
     const button = { ...newButton(), label: t("button.new") };
     added(addButton(page, button), button.id);
   }
 
-  function changeRect(id: string, rect: Rect) {
+  function addAt({ x, y }: { x: number; y: number }) {
+    clearSelection();
+    draft = { x, y, button: newButton() };
+  }
+
+  function select(id: string | null) {
+    if (id !== selected) notice = problem = "";
+    selected = id;
+    draft = null;
+  }
+
+  function nameOf(id: string): string {
+    const indicator = page?.indicators.find((i) => i.id === id);
+    return (indicator?.label ?? page?.buttons.find((b) => b.id === id)?.label) || id;
+  }
+
+  /** Applies a move, swap or resize and says what happened (screen readers included). */
+  function arrange(id: string, result: Arrangement) {
     if (!page) return;
-    const next = setRect(page, id, rect);
-    problem = next ? "" : t("error.place.blocked");
-    if (next) pages[index] = next;
+    select(id);
+    notice = problem = "";
+    if (result.kind === "none") return;
+    if (result.kind === "blocked") {
+      problem = t(`error.place.${result.reason}`);
+      return;
+    }
+    const before = $state.snapshot(page);
+    const name = nameOf(id);
+    const other = result.kind === "swap" ? nameOf(result.other) : "";
+    pages[index] = result.page;
+    undo = { before, after: JSON.stringify(pages[index]) };
+    const rect = elements(pages[index]).find((e) => e.id === id)?.rect;
+    if (result.kind === "swap") notice = t("canvas.swapped", { name, other });
+    else if (rect && result.kind === "move") {
+      notice = t("canvas.moved", { name, x: rect.x + 1, y: rect.y + 1 });
+    } else if (rect) notice = t("canvas.resized", { name, w: rect.w, h: rect.h });
+  }
+
+  function undoArrange() {
+    if (!undo) return;
+    pages[index] = undo.before;
+    undo = null;
+    problem = "";
+    notice = t("canvas.undone");
+  }
+
+  /** The position buttons of the indicator form. */
+  function nudge(rect: Rect) {
+    if (!page || !selected) return;
+    const current = elements(page).find((e) => e.id === selected)?.rect;
+    if (!current) return;
+    const resized = rect.w !== current.w || rect.h !== current.h;
+    arrange(
+      selected,
+      resized
+        ? resizeElement(page, selected, rect)
+        : stepElement(page, selected, rect.x - current.x, rect.y - current.y),
+    );
   }
 
   function remove(id: string) {
@@ -201,28 +258,11 @@
   }
 
   function apply(button: Button) {
-    if (!page) return;
-    if (selectedButton >= 0) {
-      pages[index] = replaceButton(page, selectedButton, button);
-    } else if (cell !== null) {
-      if (cell < page.buttons.length) pages[index] = replaceButton(page, cell, button);
-      else {
-        page.buttons.push(button);
-        cell = page.buttons.length - 1;
-      }
-    }
+    if (page && selectedButton >= 0) pages[index] = replaceButton(page, selectedButton, button);
   }
 
-  function removeButton() {
-    if (!page || cell === null) return;
-    page.buttons.splice(cell, 1);
-    cell = null;
-  }
-
-  function moveButton(delta: -1 | 1) {
-    if (!page || cell === null) return;
-    page.buttons = moveItem(page.buttons, cell, cell + delta);
-    cell += delta;
+  function applyDraft(button: Button) {
+    if (page && draft) added(placeButton(page, button, draft), button.id);
   }
 </script>
 
@@ -328,30 +368,29 @@
           </button>
           <button type="button" class="danger" onclick={removePage}>{t("page.delete")}</button>
         </div>
-        <div aria-live="polite">
-          {#if problem}<p class="error">{problem}</p>{/if}
-          {#if notice}<p class="muted">{notice}</p>{/if}
+        <div class="status">
+          <div aria-live="polite">
+            {#if problem}<p class="error">{problem}</p>{/if}
+            {#if notice}<p class="muted">{notice}</p>{/if}
+          </div>
+          {#if undoable}
+            <button type="button" onclick={undoArrange}>{t("canvas.undo")}</button>
+          {/if}
         </div>
 
-        {#if placed}
-          {#key page.id}
-            <PageCanvas
-              {page}
-              theme={env.theme}
-              {selected}
-              onselect={(id) => (selected = id)}
-              onrect={changeRect}
-              onremove={remove}
-            />
-          {/key}
-          <p class="muted">{t("canvas.hint")}</p>
-        {:else}
-          <GridEditor
+        {#key page.id}
+          <PageCanvas
             {page}
-            selected={cell}
-            onselect={(i) => (cell = Math.min(i, page.buttons.length))}
+            theme={env.theme}
+            {selected}
+            {draft}
+            onselect={select}
+            onarrange={arrange}
+            onadd={addAt}
+            onremove={remove}
           />
-        {/if}
+        {/key}
+        <p class="muted">{t("canvas.hint")}</p>
       </section>
 
       <div class="props">
@@ -362,7 +401,7 @@
               catalog={env.catalog}
               onchange={changeIndicator}
               onstyle={changeStyle}
-              onrect={(rect) => selected && changeRect(selected, rect)}
+              onrect={nudge}
               onduplicate={duplicate}
               onremove={() => selected && remove(selected)}
             />
@@ -377,27 +416,24 @@
               {keyNames}
               onapply={apply}
               onremove={() => selected && remove(selected)}
-              oncancel={() => (selected = null)}
+              oncancel={() => select(null)}
             />
           {/key}
-        {:else if cell !== null}
-          {#key `${page.id}:${draft?.id ?? `new-${cell}`}`}
+        {:else if draft}
+          {#key `${page.id}:${draft.button.id}`}
             <ButtonForm
-              button={draft ?? newButton()}
-              isNew={draft === null}
+              button={draft.button}
+              isNew={true}
               {depth}
               linkTargets={targets}
               {keyNames}
-              canMoveLeft={cell > 0}
-              canMoveRight={cell < page.buttons.length - 1}
-              onapply={apply}
-              onremove={removeButton}
-              oncancel={() => (cell = null)}
-              onmove={moveButton}
+              onapply={applyDraft}
+              onremove={() => (draft = null)}
+              oncancel={() => (draft = null)}
             />
           {/key}
         {:else}
-          <p class="muted">{placed ? t("canvas.emptyProps") : t("grid.hint")}</p>
+          <p class="muted">{t("canvas.emptyProps")}</p>
         {/if}
       </div>
     {:else}
@@ -489,6 +525,14 @@
     display: grid;
     gap: 0.8rem;
     min-width: 0;
+  }
+  /* A fixed height, so a message does not push the page down under the pointer. */
+  .status {
+    display: flex;
+    gap: 0.6rem;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 2.2rem;
   }
   .row {
     display: flex;
