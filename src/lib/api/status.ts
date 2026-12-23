@@ -14,6 +14,19 @@ export type CpuServiceState =
   | "pawnIoMissing"
   | "unsupportedCpu"
   | "driverError"
+  | "appOutdated"
+  | "ok";
+
+export type FpsServiceState =
+  | "notInstalled"
+  | "stopped"
+  | "waiting"
+  | "untrusted"
+  | "serviceOutdated"
+  | "appOutdated"
+  | "accessDenied"
+  | "sessionLimit"
+  | "error"
   | "ok";
 
 export interface Sources {
@@ -22,6 +35,7 @@ export interface Sources {
   afterburner: boolean;
   rtss: boolean;
   cpuService: CpuServiceState;
+  fpsService: FpsServiceState;
 }
 
 /** Wi-Fi mode as the PC reports it. */

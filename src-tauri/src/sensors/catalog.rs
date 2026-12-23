@@ -110,7 +110,8 @@ sensors! {
     // FPS
     Fps,         "fps",            Fps,    Num,   "FPS",     0.0, 240.0,   0, true;
     FpsApp,      "fps.app",        Fps,    Text,  "",        0.0, 1.0,     0, true;
-    FpsLow,      "fps.low",        Fps,    Num,   "FPS",     0.0, 240.0,   0, false;
+    FpsAvg,      "fps.avg",        Fps,    Num,   "FPS",     0.0, 240.0,   0, true;
+    FpsLow,      "fps.low",        Fps,    Num,   "FPS",     0.0, 240.0,   0, true;
     FpsLow01,    "fps.low01",      Fps,    Num,   "FPS",     0.0, 240.0,   0, false;
     FpsFrametime, "fps.ft",        Fps,    Num,   "ms",      0.0, 50.0,    1, false;
     // System
@@ -169,7 +170,6 @@ mod tests {
     #[test]
     fn announced_sensors_are_marked_unavailable() {
         for id in [
-            SensorId::FpsLow,
             SensorId::FpsLow01,
             SensorId::FpsFrametime,
             SensorId::CpuPackage,

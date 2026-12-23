@@ -58,6 +58,9 @@
       <li>
         {t("status.cpuService")}: {t(`status.cpuService.${status.sources.cpuService}`)}
       </li>
+      <li>
+        {t("status.fpsService")}: {t(`status.fpsService.${status.sources.fpsService}`)}
+      </li>
       <li>{t("pairing.title")}: {t("status.paired", { count: status.pairedDevices })}</li>
     </ul>
   {/if}

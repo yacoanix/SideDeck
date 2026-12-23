@@ -89,7 +89,12 @@
     },
   };
   /* Sensors whose name is worth printing next to a secondary value (the others read well alone). */
-  var SECONDARY_NAME = { "fps.low": "low1", "fps.low01": "low01", "fps.ft": "frametime" };
+  var SECONDARY_NAME = {
+    "fps.avg": "avg",
+    "fps.low": "low1",
+    "fps.low01": "low01",
+    "fps.ft": "frametime",
+  };
 
   /* ---- sensors: catalogue id -> snapshot value ------------------------------------------ */
 
@@ -177,7 +182,8 @@
   def("ram", "num", 1, "GB", scaled("ram", "usedMb", 1024));
   def("fps", "num", 0, "FPS", field("fps", "value"));
   def("fps.app", "text", 0, "", text("fps", "app"));
-  def("fps.low", "num", 0, "FPS");
+  def("fps.avg", "num", 0, "FPS", field("fps", "avg"));
+  def("fps.low", "num", 0, "FPS", field("fps", "low"));
   def("fps.low01", "num", 0, "FPS");
   def("fps.ft", "num", 1, "ms");
   def("sys.dr", "num", 0, "MB/s", field("system", "diskRead"));
@@ -244,10 +250,10 @@
     if (!isNum(prev)) return next;
     return prev + (next - prev) * alpha;
   }
-  /* Sensors that must show the raw reading: the flags, and the 1% / 0.1% lows (already averages
-   * of many frames). Text sensors are not numbers and pass through. */
+  /* Sensors that must show the raw reading: the flags, and the average and the 1% / 0.1% lows
+   * (already computed over many frames). Text sensors are not numbers and pass through. */
   function noSmoothing(id) {
-    return id === "gpu.limits" || id.indexOf("fps.low") === 0;
+    return id === "gpu.limits" || id === "fps.avg" || id.indexOf("fps.low") === 0;
   }
   /* A stateful filter over `resolve().v` maps. */
   function makeSmoother(alpha) {
