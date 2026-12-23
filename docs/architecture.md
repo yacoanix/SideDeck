@@ -47,8 +47,10 @@ JSON messages over the WebSocket:
 | PC -> dev | `{"type":"power","screen":"on"\|"off"}` off while the Windows session is locked     |
 | PC -> dev | `{"type":"state","micMuted":true}` only when the config has a `micMute` button      |
 
-`theme` is `"terminal"` (phosphor green on black) or `"dark"` (neutral dark, amber accent; default),
-from `config.json`. A page is `{"id","name","columns","rows","buttons":[{"id","label","icon?","image?","color?"}]}`
+`theme` is `"dark"` (neutral dark, amber accent; default), `"sport"`, `"classic"` (dimmed, for the
+night), `"classicDay"`, `"aviation"`, `"hifi"` or `"racing"`, from `config.json`; any other value,
+including the retired `"terminal"`, reads as `"dark"`. The panel draws the look itself (`themes.css`,
+`faces.js`). A page is `{"id","name","columns","rows","buttons":[{"id","label","icon?","image?","color?"}]}`
 (`columns`/`rows` 1-12, `color` is `#rgb` or `#rrggbb`, button ids and page ids are unique across the whole
 tree, folders included). The layout sent to the device is a _view_: it never contains launch targets,
 arguments or key combos, only `action` entries of kind `folder` (with its pages), `openPage` and `micMute`.
