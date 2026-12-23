@@ -176,6 +176,12 @@ export function buttonIssues({ button, pageIds }: ButtonCheck): Issue[] {
   return issues;
 }
 
+/** The folder pages a button form edits in place in the config, or `null` while the folder only
+ * exists in the form (a button not added yet, or not a folder until "Apply"). */
+export function liveFolderPages(button: Button, isNew: boolean): Page[] | null {
+  return !isNew && button.action?.kind === "folder" ? button.action.pages : null;
+}
+
 /** A page with the id path used to label it in the "open page" selector. */
 export interface PageRef {
   id: string;

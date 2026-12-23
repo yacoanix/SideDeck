@@ -160,7 +160,8 @@
   header {
     display: flex;
     align-items: center;
-    gap: 1.5rem;
+    flex-wrap: wrap;
+    gap: 0.6rem 1.5rem;
     margin-bottom: 1rem;
     border-bottom: 1px solid var(--color-border);
     padding-bottom: 0.8rem;
@@ -175,6 +176,9 @@
     flex: 1;
   }
   .save {
+    margin-left: auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     white-space: nowrap;
     display: flex;
     align-items: center;

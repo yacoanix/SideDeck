@@ -15,7 +15,9 @@ import {
   tidyButton,
   validColor,
   validPort,
+  liveFolderPages,
 } from "./model";
+import { replaceButton } from "./layout";
 import { formatTimestamp } from "./format";
 
 const check = (button: Button, pageIds: string[] = []) =>
@@ -166,5 +168,26 @@ describe("editor model", () => {
     expect(formatTimestamp(0)).toBe("-");
     expect(formatTimestamp(Number.NaN)).toBe("-");
     expect(formatTimestamp(1_700_000_000, "en-US")).toContain("2023");
+  });
+});
+
+describe("folder pages", () => {
+  const inside = newPage("in");
+  const folder: Button = { id: "f", label: "F", action: { kind: "folder", pages: [inside] } };
+
+  it("are edited in place only for a folder that is already in the config", () => {
+    expect(liveFolderPages(folder, false)?.[0]).toBe(inside);
+    expect(liveFolderPages(folder, true)).toBeNull();
+    expect(liveFolderPages(newButton(), false)).toBeNull();
+  });
+
+  it("survive applying the rest of the folder button", () => {
+    const page = { ...newPage("t"), buttons: [folder] };
+    const pages = liveFolderPages(folder, false) ?? [];
+    pages[0] = { ...inside, buttons: [{ ...newButton(), id: "x", x: 2, y: 1, w: 1, h: 1 }] };
+    const edited = tidyButton({ ...folder, label: "Renamed", action: { kind: "folder", pages } });
+    const next = replaceButton(page, 0, edited).buttons[0];
+    expect(next.label).toBe("Renamed");
+    expect(liveFolderPages(next, false)?.[0].buttons[0]).toMatchObject({ id: "x", x: 2 });
   });
 });
