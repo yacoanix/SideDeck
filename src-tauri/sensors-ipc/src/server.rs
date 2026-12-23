@@ -26,8 +26,8 @@ use windows::Win32::System::Pipes::{
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects};
 use windows::core::PCWSTR;
 
-/// Room for about ten frames; a client further behind than this blocks its writer.
-const OUT_BUFFER: u32 = 256;
+/// Room for about six frames; a client further behind than this blocks its writer.
+const OUT_BUFFER: u32 = 1024;
 
 #[derive(Debug, Clone)]
 pub struct ServerOptions {

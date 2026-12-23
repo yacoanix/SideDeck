@@ -165,6 +165,13 @@ describe("sensor table", () => {
     expect(v["sys.disks"]).toEqual([50, 75]);
   });
 
+  it("reads the average and the 1% low, and shows nothing without them", () => {
+    const measured = C.resolve({ fps: { value: 144, avg: 130.5, low: 92 } }).v;
+    expect([measured["fps.avg"], measured["fps.low"]]).toEqual([130.5, 92]);
+    const fallback = C.resolve({ fps: { value: 60, avg: null, low: null } }).v;
+    expect([fallback["fps.avg"], fallback["fps.low"]]).toEqual([null, null]);
+  });
+
   it("shows the limits like the old screen: idle only explains an empty list", () => {
     expect(C.resolve(snapshot).v["gpu.limits"]).toEqual({
       power: true,
@@ -190,7 +197,7 @@ describe("sensor table", () => {
     const { v } = C.resolve({ gpu: { temp: Number.NaN, load: "9" } });
     expect(v["gpu.temp"]).toBeNull();
     expect(v["gpu.load"]).toBeNull();
-    for (const id of ["fps.low", "fps.low01", "fps.ft", "gpu.hot", "cpu.pkg"]) {
+    for (const id of ["fps.low01", "fps.ft", "gpu.hot", "cpu.pkg"]) {
       expect(C.resolve(snapshot).v[id], id).toBeNull();
     }
   });

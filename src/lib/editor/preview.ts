@@ -41,7 +41,7 @@ export function sampleSnapshot() {
     },
     cpu: { name: "Ryzen 7 5800X", temp: 55, load: 34, clock: 4400, power: 80, cores },
     ram: { usedMb: 18637, totalMb: 32768 },
-    fps: { value: 144, app: "game.exe" },
+    fps: { value: 144, avg: 138, low: 96, app: "game.exe" },
     system: {
       diskRead: 120,
       diskWrite: 45,

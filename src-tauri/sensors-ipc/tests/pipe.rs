@@ -2,7 +2,7 @@
 //! SYSTEM in the security descriptor.
 
 use sidedeck_sensors_ipc::{
-    Client, Frame, Link, Server, ServerOptions, ServiceProcess, State, unix_ms,
+    Client, Frame, Link, Server, ServerOptions, ServiceProcess, State, V1_LEN, unix_ms,
 };
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
@@ -32,6 +32,7 @@ fn frame(temp: f32) -> Frame {
         temp: Some(temp),
         power: Some(65.0),
         timestamp_ms: unix_ms(),
+        fps: None,
     }
 }
 
@@ -178,4 +179,72 @@ fn stopping_the_server_ends_promptly_with_a_stuck_client() {
     let started = Instant::now();
     drop(server);
     assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+/// A hand-made server writing raw bytes, standing in for a service of another version.
+fn raw_server(name: &str, bytes: Vec<u8>) -> std::thread::JoinHandle<()> {
+    use windows::Win32::Storage::FileSystem::{PIPE_ACCESS_OUTBOUND, WriteFile};
+    use windows::Win32::System::Pipes::{ConnectNamedPipe, CreateNamedPipeW, PIPE_TYPE_BYTE};
+    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    // SAFETY: NUL-terminated name; default security is enough for the test user.
+    let pipe = unsafe {
+        CreateNamedPipeW(
+            windows::core::PCWSTR(wide.as_ptr()),
+            PIPE_ACCESS_OUTBOUND,
+            PIPE_TYPE_BYTE,
+            1,
+            4096,
+            0,
+            0,
+            None,
+        )
+    };
+    assert!(!pipe.is_invalid());
+    let pipe = pipe.0 as usize;
+    std::thread::spawn(move || {
+        let pipe = windows::Win32::Foundation::HANDLE(pipe as *mut std::ffi::c_void);
+        // SAFETY: owned by this thread until closed.
+        unsafe {
+            let _ = ConnectNamedPipe(pipe, None);
+            let _ = WriteFile(pipe, Some(&bytes), None, None);
+            std::thread::sleep(Duration::from_millis(1500));
+            let _ = windows::Win32::Foundation::CloseHandle(pipe);
+        }
+    })
+}
+
+#[test]
+fn a_version_1_service_still_delivers_cpu_readings() {
+    let name = options().name;
+    let mut bytes = frame(47.0).encode()[..V1_LEN].to_vec();
+    bytes[4] = 1;
+    let server = raw_server(&name, bytes);
+    let mut client = Client::new(&name, own_process);
+    let mut got = None;
+    until(|| {
+        got = client.poll(unix_ms()).frame;
+        got.is_some()
+    });
+    let got = got.unwrap();
+    assert_eq!((got.temp, got.fps), (Some(47.0), None));
+    server.join().unwrap();
+}
+
+#[test]
+fn a_newer_service_is_reported_without_reconnecting_in_a_loop() {
+    let name = options().name;
+    let mut bytes = frame(47.0).encode().to_vec();
+    bytes[4] = 3;
+    let server = raw_server(&name, bytes);
+    let mut client = Client::new(&name, own_process);
+    let mut link = Link::Waiting;
+    until(|| {
+        link = client.poll(unix_ms()).link;
+        link == Link::Newer
+    });
+    server.join().unwrap();
+    // The pipe is gone, yet the state holds: no new attempt for a while.
+    for _ in 0..20 {
+        assert_eq!(client.poll(unix_ms()).link, Link::Newer);
+    }
 }

@@ -47,7 +47,9 @@ network and other local programs may be hostile.
   cross-site WebSocket hijacking protection).
 - **No kernel drivers and no administrator rights.** Sensors come from NVML and Windows counters, and
   optionally from the LibreHardwareMonitor web server (127.0.0.1 only) and Afterburner / RivaTuner
-  shared memory, read-only.
+  shared memory, read-only. The one exception is the optional sensor service (LocalSystem, installed
+  separately): CPU readings through the PawnIO driver and frame rates through a passive ETW session.
+  It accepts no input and only writes numbers to a local pipe.
 - **Minimal Tauri surface:** strict CSP, core-only capabilities, no shell plugin.
 
 ## Scope notes

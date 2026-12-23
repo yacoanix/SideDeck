@@ -1,6 +1,6 @@
 //! App side of the pipe. Never blocks: each poll drains what is already in the pipe.
 
-use crate::protocol::{FRAME_LEN, Frame};
+use crate::protocol::{FRAME_LEN, Frame, Header, header};
 use crate::{SERVICE_NAME, wide};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, ERROR_SERVICE_DOES_NOT_EXIST, GENERIC_READ, HANDLE};
@@ -17,6 +17,8 @@ use windows::Win32::System::Services::{
 use windows::core::PCWSTR;
 
 const RETRY_AFTER: Duration = Duration::from_secs(5);
+/// A version mismatch does not fix itself: ask again rarely.
+const RETRY_NEWER: Duration = Duration::from_secs(30);
 /// A frame older (or newer) than this, by the machine clock, is not used.
 const FRESH_MS: u64 = 5_000;
 /// Most bytes drained per poll, so a flooding server cannot hold the caller.
@@ -39,6 +41,8 @@ pub enum Link {
     Waiting,
     /// The pipe is served by a process that is not the service.
     Untrusted,
+    /// The service speaks a newer protocol: the app needs updating.
+    Newer,
     Connected,
 }
 
@@ -47,6 +51,12 @@ pub struct Reading {
     pub link: Link,
     /// The latest fresh frame; only with [`Link::Connected`].
     pub frame: Option<Frame>,
+}
+
+/// Why the stream was abandoned.
+enum Broken {
+    Stream,
+    Newer,
 }
 
 struct ScHandle(SC_HANDLE);
@@ -211,15 +221,27 @@ impl Client {
         self.last = None;
     }
 
-    /// Consumes complete frames; `None` if the stream is broken or invalid.
-    fn receive(&mut self) -> Option<()> {
-        self.pipe.as_ref()?.drain(&mut self.pending)?;
-        let complete = self.pending.len() / FRAME_LEN * FRAME_LEN;
-        for bytes in self.pending.as_chunks::<FRAME_LEN>().0 {
-            self.last = Some(Frame::decode(bytes)?);
+    /// Consumes complete frames.
+    fn receive(&mut self) -> Result<(), Broken> {
+        let pipe = self.pipe.as_ref().ok_or(Broken::Stream)?;
+        pipe.drain(&mut self.pending).ok_or(Broken::Stream)?;
+        let mut used = 0;
+        loop {
+            let rest = &self.pending[used..];
+            let len = match header(rest) {
+                Header::Incomplete => break,
+                Header::Frame(len) => len,
+                Header::Newer => return Err(Broken::Newer),
+                Header::Invalid => return Err(Broken::Stream),
+            };
+            let Some(bytes) = rest.get(..len) else {
+                break;
+            };
+            self.last = Some(Frame::decode(bytes).ok_or(Broken::Stream)?);
+            used += len;
         }
-        self.pending.drain(..complete);
-        Some(())
+        self.pending.drain(..used);
+        Ok(())
     }
 
     /// Call about once per second. `now_ms` is [`crate::unix_ms`].
@@ -237,10 +259,14 @@ impl Client {
             }
             self.failed = None;
         }
-        if self.receive().is_none() {
+        if let Err(broken) = self.receive() {
+            let (link, wait) = match broken {
+                Broken::Stream => (Link::Waiting, RETRY_AFTER),
+                Broken::Newer => (Link::Newer, RETRY_NEWER),
+            };
             self.disconnect();
-            self.failed = Some((Link::Waiting, Instant::now() + RETRY_AFTER));
-            return down(Link::Waiting);
+            self.failed = Some((link, Instant::now() + wait));
+            return down(link);
         }
         match self.last {
             Some(frame) if frame.timestamp_ms.abs_diff(now_ms) <= FRESH_MS => Reading {

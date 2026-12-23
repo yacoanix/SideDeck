@@ -125,6 +125,7 @@ const SHORT_LABEL: Record<SensorId, string> = {
   ram: "RAM",
   fps: "FPS",
   "fps.app": "APP",
+  "fps.avg": "AVG",
   "fps.low": "1% low",
   "fps.low01": "0.1% low",
   "fps.ft": "FRAMETIME",

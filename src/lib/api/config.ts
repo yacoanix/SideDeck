@@ -56,6 +56,7 @@ export type SensorId =
   | "ram"
   | "fps"
   | "fps.app"
+  | "fps.avg"
   | "fps.low"
   | "fps.low01"
   | "fps.ft"
