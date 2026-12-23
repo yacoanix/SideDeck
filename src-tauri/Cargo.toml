@@ -7,6 +7,12 @@ license = "GPL-3.0-only"
 repository = "https://github.com/yacoanix/SideDeck"
 edition = "2024"
 
+# The privileged CPU sensor service and its pipe protocol are separate crates, so that the
+# service never links Tauri. `default-members` keeps plain cargo commands covering them.
+[workspace]
+members = ["sensors-ipc", "sensors-service"]
+default-members = [".", "sensors-ipc", "sensors-service"]
+
 [lib]
 # The `_lib` suffix is needed to keep the lib name unique from the bin name on Windows,
 # see https://github.com/rust-lang/cargo/issues/8519
@@ -17,6 +23,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+sidedeck-sensors-ipc = { path = "sensors-ipc", version = "0.0.0" }
 tauri = { version = "2", features = ["tray-icon", "image-ico"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

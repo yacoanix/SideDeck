@@ -3539,6 +3539,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sidedeck-sensors-ipc",
  "subtle",
  "tauri",
  "tauri-build",
@@ -3549,6 +3550,22 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-util",
+ "windows",
+]
+
+[[package]]
+name = "sidedeck-sensors"
+version = "0.0.0"
+dependencies = [
+ "sha2",
+ "sidedeck-sensors-ipc",
+ "windows",
+]
+
+[[package]]
+name = "sidedeck-sensors-ipc"
+version = "0.0.0"
+dependencies = [
  "windows",
 ]
 
