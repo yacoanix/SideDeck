@@ -261,6 +261,11 @@
     if (page && selectedButton >= 0) pages[index] = replaceButton(page, selectedButton, button);
   }
 
+  function setFolderPages(inside: Page[]) {
+    const action = page?.buttons[selectedButton]?.action;
+    if (action?.kind === "folder") action.pages = inside;
+  }
+
   function applyDraft(button: Button) {
     if (page && draft) added(placeButton(page, button, draft), button.id);
   }
@@ -366,7 +371,15 @@
           <button type="button" onclick={() => movePage(1)} disabled={index === pages.length - 1}>
             ↓ {t("page.moveDown")}
           </button>
-          <button type="button" class="danger" onclick={removePage}>{t("page.delete")}</button>
+          <!-- A folder's pages apply at once and the PC needs at least one. -->
+          <button
+            type="button"
+            class="danger"
+            onclick={removePage}
+            disabled={depth > 0 && pages.length === 1}
+          >
+            {t("page.delete")}
+          </button>
         </div>
         <div class="status">
           <div aria-live="polite">
@@ -388,6 +401,7 @@
             onarrange={arrange}
             onadd={addAt}
             onremove={remove}
+            ondragbegin={() => (problem = "")}
           />
         {/key}
         <p class="muted">{t("canvas.hint")}</p>
@@ -417,6 +431,7 @@
               onapply={apply}
               onremove={() => selected && remove(selected)}
               oncancel={() => select(null)}
+              onfolder={setFolderPages}
             />
           {/key}
         {:else if draft}

@@ -26,6 +26,7 @@
     onarrange,
     onadd,
     onremove,
+    ondragbegin,
   }: {
     page: Page;
     theme: Theme;
@@ -36,6 +37,7 @@
     onarrange: (id: string, result: Arrangement) => void;
     onadd: (cell: { x: number; y: number }) => void;
     onremove: (id: string) => void;
+    ondragbegin: () => void;
   } = $props();
 
   interface Press {
@@ -175,6 +177,7 @@
     if (!press.drag && Math.hypot(dx, dy) < THRESHOLD) return;
     const element = items.find((e) => e.id === press?.id);
     if (!element) return;
+    if (!press.drag) ondragbegin();
     const at = cellAt(event.clientX, event.clientY);
     const o = press.origin;
     let rect: Rect;

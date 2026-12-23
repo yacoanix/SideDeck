@@ -19,6 +19,7 @@
     type PageRef,
     buttonIssues,
     joinArgs,
+    liveFolderPages,
     newPage,
     parseArgs,
     tidyButton,
@@ -38,6 +39,7 @@
     onapply,
     onremove,
     oncancel,
+    onfolder,
   }: {
     button: Button;
     isNew: boolean;
@@ -47,6 +49,8 @@
     onapply: (button: Button) => void;
     onremove: () => void;
     oncancel: () => void;
+    /** Replaces the pages of a folder button that is already in the config. */
+    onfolder?: (pages: Page[]) => void;
   } = $props();
 
   const kindKey = (kind: ActionKind): MessageKey => `action.kind.${kind}`;
@@ -74,6 +78,15 @@
     start?.kind === "openPage" ? start.pageId : untrack(() => linkTargets[0]?.id ?? ""),
   );
 
+  // Changes inside a folder of the config apply at once, like those of any other page; the rest
+  // of the form still waits for "Apply".
+  const live = $derived(liveFolderPages(button, isNew));
+  const insidePages = $derived(live ?? folderPages);
+  function setInsidePages(pages: Page[]) {
+    if (live) onfolder?.(pages);
+    else folderPages = pages;
+  }
+
   /** A folder starts with one empty page so there is something to edit. */
   function ensureFolderPage() {
     if (kind === "folder" && folderPages.length === 0) folderPages = [newPage("1")];
@@ -97,7 +110,7 @@
       case "micMute":
         return { kind, mode: mic };
       case "folder":
-        return { kind, pages: $state.snapshot(folderPages) };
+        return { kind, pages: $state.snapshot(insidePages) };
       case "openPage":
         return { kind, pageId };
     }
@@ -144,13 +157,18 @@
   }
 
   function apply() {
-    if (canApply) onapply(tidyButton(built));
+    if (!canApply) return;
+    // Applying another action drops the folder; choosing it again should offer what it held.
+    if (live) folderPages = $state.snapshot(live);
+    onapply(tidyButton(built));
   }
 </script>
 
 <form
   class="form"
   onsubmit={(e) => {
+    // The forms of a folder's buttons are inside this one: their submit is not ours.
+    if (e.target !== e.currentTarget) return;
     e.preventDefault();
     apply();
   }}
@@ -274,7 +292,12 @@
   {:else if kind === "folder"}
     <div class="nested">
       <p class="muted">{t("action.folder.hint")}</p>
-      <PagesEditor bind:pages={folderPages} depth={depth + 1} {linkTargets} {keyNames} />
+      <PagesEditor
+        bind:pages={() => insidePages, setInsidePages}
+        depth={depth + 1}
+        {linkTargets}
+        {keyNames}
+      />
     </div>
     {#each issueFor("folder") as issue (issue.message)}<p class="error">
         {t(issue.message)}
