@@ -17,6 +17,9 @@ Files:
 
 - `core.js`: pure logic (sensor id to snapshot value table, EMA smoothing, rolling counters, grid
   placement, number sizing, strings). No DOM; unit-tested from `src/lib/panel/core.test.ts`.
+- `faces.js`: the dial face of each instrument theme, drawn from the indicator data (range, zones,
+  unit).
+- `themes.css`: the instrument themes. Gradients and patterns only on parts that never move.
 - `indicators.js`: builds the display-only widgets (needle, ring, leds, number, text, bar, graph,
   cores, limits). The static face is built once; a tick only moves transforms and dash offsets,
   toggles classes and writes text that changed.

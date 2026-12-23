@@ -1,0 +1,1262 @@
+/* The instrument themes: sport, classic (dimmed night), classicDay (ivory), aviation, hifi and
+ * racing. "dark" is panel.css alone. Everything here is static paint: gradients, shadows and
+ * patterns sit on parts that never move; a tick only rotates the needle layer, scales bar
+ * fills, toggles classes and changes text. No filters or external resources.
+ * Fonts are the ones of the target tablet (Roboto, Roboto Condensed as sans-serif-condensed,
+ * Noto Serif as serif) with Windows stand-ins for the editor preview. */
+
+/* ---- themed needle layers (only themes with a face build these) ------------------------------ */
+.dcol {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.dlbox {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.dl {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+.dl > *,
+.ndw > svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+/* Each of face, needle and cap is its own layer, so a turning needle repaints nothing. */
+.dl > * {
+  will-change: transform;
+}
+.ndw {
+  transition: transform var(--td) var(--te);
+}
+.dl text {
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+.dl .dv,
+.dout,
+.loadp {
+  font-family: var(--nfont);
+  font-style: var(--nstyle, normal);
+  font-weight: var(--nweight, 400);
+}
+.dl .tl {
+  fill: var(--ink, var(--value));
+  font-family: var(--nfont);
+  font-style: var(--nstyle, normal);
+  font-weight: var(--nweight, 400);
+}
+.dl .tl.red {
+  fill: var(--hot-ink, var(--warn));
+}
+.dl .dv {
+  fill: var(--value);
+}
+.dl .unit,
+.dl .cap {
+  fill: var(--ink, var(--label));
+}
+.dl .mt {
+  fill: var(--ink, var(--value));
+}
+.dl .hot {
+  fill: var(--hot-ink, var(--warn));
+}
+.dl .cau {
+  fill: var(--caution);
+}
+.dl .ndl {
+  fill: var(--c, var(--needle));
+}
+.dl .zg,
+.dl .zw,
+.dl .zr,
+.dl .tk1,
+.dl .tk2,
+.dl .ring1,
+.dl .stencil,
+.dl .seg,
+.sg,
+.lseg {
+  fill: none;
+}
+.dl .zg {
+  stroke: #2e9e57;
+}
+.dl .zw {
+  stroke: var(--caution);
+}
+.dl .zr {
+  stroke: var(--zred, var(--warn));
+}
+.dl .tk1 {
+  stroke: var(--ink, var(--label));
+}
+.dl .tk2,
+.dl .ring1 {
+  stroke: var(--ink, var(--value));
+}
+.sg,
+.lseg {
+  stroke: var(--bar);
+}
+.sg.on,
+.lseg.on {
+  stroke: var(--c, var(--solid));
+}
+.sg.on.hot {
+  stroke: var(--warn);
+}
+.sg.on.cau {
+  stroke: var(--caution);
+}
+.ring .plate {
+  fill: var(--plate, transparent);
+  stroke: var(--line);
+}
+.dout {
+  flex: none;
+  text-align: center;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.dout small {
+  margin-left: 0.15em;
+  font-size: 0.5em;
+  color: var(--label);
+}
+
+/* Where a theme gives no colour of its own, these read the accent, as panel.css does. */
+.led.on {
+  background: var(--c, var(--solid, var(--accent)));
+}
+.led.on.zw {
+  background: var(--caution);
+}
+.led.on.zr {
+  background: var(--warn);
+}
+.graph .ln {
+  stroke: var(--c, var(--solid, var(--accent)));
+}
+
+/* ---- sport ----------------------------------------------------------------------------------- */
+[data-theme="sport"] {
+  --card: #08080a;
+  --line: #2a2a2f;
+  --label: #8d8d94;
+  --value: #e8e6e3;
+  --accent: #e8e6e3;
+  --solid: #d9261c;
+  --fill: linear-gradient(0deg, #7c0d0d, #e02a1f);
+  --bar: #18181b;
+  --warn: #ff5348;
+  --caution: #ffb02e;
+  --needle: #f0291d;
+  --zred: #c4140c;
+  --plate: #0c0c0e;
+  --font: Roboto, sans-serif;
+  --nfont: Roboto, sans-serif;
+  --nstyle: italic;
+  --nweight: 700;
+}
+[data-theme="sport"] .el {
+  border-color: #4a4a50 #26262a #26262a;
+  border-radius: 16px;
+  background: linear-gradient(180deg, #121214 0%, #08080a 45%, #040405 100%);
+}
+[data-theme="sport"] .lb0 {
+  font-style: italic;
+  font-weight: 700;
+}
+[data-theme="sport"] .hd .sub,
+[data-theme="sport"] .nsub {
+  font-style: italic;
+}
+[data-theme="sport"] .dl .tk1 {
+  stroke: #8f9096;
+}
+[data-theme="sport"] .dl .tk2 {
+  stroke: #f1efec;
+}
+[data-theme="sport"] .dl .unit {
+  font-style: italic;
+  font-weight: 700;
+}
+.rim0 {
+  stop-color: #d9dade;
+}
+.rim1 {
+  stop-color: #4b4c52;
+}
+.rim2 {
+  stop-color: #1c1d21;
+}
+.rim3 {
+  stop-color: #8b8d94;
+}
+.rim4 {
+  stop-color: #2a2b30;
+}
+.dial0 {
+  stop-color: #1d1d21;
+}
+.dial1 {
+  stop-color: #0a0a0c;
+}
+.dial2 {
+  stop-color: #030304;
+}
+.dial3 {
+  stop-color: #101012;
+}
+.hubg0 {
+  stop-color: #55565c;
+}
+.hubg1 {
+  stop-color: #17181b;
+}
+.hubg2 {
+  stop-color: #050506;
+}
+.dl .well {
+  fill: #000;
+}
+.dl .groove {
+  fill: none;
+  stroke: #000;
+  stroke-opacity: 0.22;
+  stroke-width: 0.7;
+}
+.dl .inner {
+  fill: none;
+  stroke: #202024;
+  stroke-width: 1.5;
+}
+.dl .shade {
+  fill: #000;
+  fill-opacity: 0.35;
+}
+.dl .hubo {
+  stroke: #6a6b72;
+  stroke-width: 1.5;
+}
+.dl .hubi {
+  fill: #0b0b0d;
+  stroke: #2c2d31;
+  stroke-width: 2;
+}
+[data-theme="sport"] .num.tx::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 52px;
+  height: 3px;
+  margin-left: -26px;
+  background: #c4221a;
+  transform: skewX(-30deg);
+}
+[data-theme="sport"] .bar .tr,
+[data-theme="sport"] .side .vb {
+  border: 1px solid #55555c;
+  border-radius: 2px;
+  background: #0e0e10;
+}
+[data-theme="sport"] .bar.h .tr::after {
+  background: repeating-linear-gradient(90deg, transparent 0 30px, #000 30px 33px);
+}
+[data-theme="sport"] .bar.v .tr::after,
+[data-theme="sport"] .side .vb::after {
+  background: repeating-linear-gradient(0deg, transparent 0 22px, #000 22px 25px);
+}
+[data-theme="sport"] .cb {
+  border-radius: 0;
+  transform: skewX(-8deg);
+}
+[data-theme="sport"] .cgrid {
+  padding: 0 6px;
+}
+[data-theme="sport"] .led {
+  border-radius: 0;
+  transform: skewX(-14deg);
+}
+[data-theme="sport"] .leds.v .led {
+  transform: skewY(-6deg);
+}
+[data-theme="sport"] .bds {
+  padding: 0 6px;
+}
+[data-theme="sport"] .bd {
+  border-color: #303035;
+  border-radius: 3px;
+  background: #0d0d0f;
+  font-style: italic;
+  font-weight: 700;
+  transform: skewX(-14deg);
+}
+[data-theme="sport"] .bd.on {
+  border-color: var(--warn);
+  background: var(--warn);
+  color: #000;
+}
+[data-theme="sport"] .bd.idle.on {
+  border-color: #8d8d94;
+  background: #16161a;
+  color: var(--value);
+}
+[data-theme="sport"] .key {
+  position: relative;
+  border: 1px solid #2e2e33;
+  border-top-color: #66666e;
+  border-radius: 18px;
+  background: linear-gradient(180deg, #19191c, #09090a 55%, #050506);
+  box-shadow:
+    inset 0 0 0 4px #000,
+    inset 0 0 0 5px #2b2b30;
+}
+[data-theme="sport"] .key::after {
+  content: "";
+  position: absolute;
+  left: 30%;
+  right: 30%;
+  bottom: 9px;
+  height: 4px;
+  background: #c4221a;
+  transform: skewX(-30deg);
+}
+[data-theme="sport"] .key .lb {
+  font-style: italic;
+  font-weight: 700;
+}
+[data-theme="sport"] .key .ic {
+  color: var(--k, var(--value));
+}
+[data-theme="sport"] #nav button.on {
+  border-top-color: var(--solid);
+  font-weight: 700;
+}
+
+/* ---- classic: ivory by day, dimmed by night --------------------------------------------------- */
+[data-theme^="classic"] {
+  --card: #180f09;
+  --line: #4a3424;
+  --label: #b39b78;
+  --value: #e6d6b4;
+  --accent: #e6d6b4;
+  --solid: #c0542a;
+  --fill: linear-gradient(90deg, #7a2a14, #c0542a);
+  --bar: #0d0805;
+  --warn: #ee6a44;
+  --caution: #d9a13a;
+  --ink: #241a10;
+  --hot-ink: #a3280f;
+  --needle: #8e2410;
+  --zred: #a3280f;
+  --plate: #120b06;
+  --font: "Noto Serif", Georgia, serif;
+  --nfont: "Noto Serif", Georgia, serif;
+  --chrome: #a59a88 #6d6457 #554d42 #837a6b;
+}
+[data-theme="classic"] {
+  --label: #8c6c50;
+  --value: #b4875a;
+  --accent: #b4875a;
+  --solid: #8f4420;
+  --fill: #7a3a1c;
+  --warn: #cf4a2a;
+  --caution: #a5761f;
+  --ink: #c08a58;
+  --hot-ink: #d4552a;
+  --needle: #d4552a;
+  --zred: #a3381b;
+  --plate: #0a0604;
+  --chrome: #46403a #2c2823 #221f1b #38332d;
+}
+[data-theme^="classic"] #app,
+[data-theme^="classic"] .stage,
+[data-theme^="classic"] #folder {
+  font-variant-numeric: lining-nums tabular-nums;
+  background:
+    repeating-linear-gradient(
+      91deg,
+      transparent 0 7px,
+      rgba(0, 0, 0, 0.22) 8px 10px,
+      transparent 11px 23px,
+      rgba(120, 70, 30, 0.1) 24px 29px,
+      transparent 30px 41px
+    ),
+    repeating-linear-gradient(87deg, #1d1009 0 53px, #261409 80px, #170c06 121px, #211108 160px);
+}
+[data-theme="classic"] #app,
+[data-theme="classic"] .stage,
+[data-theme="classic"] #folder {
+  background: #070403;
+}
+[data-theme^="classic"] .el {
+  border: 2px solid;
+  border-color: var(--chrome);
+  border-radius: 14px;
+  background: radial-gradient(ellipse at 50% 0%, #2a1d14 0%, #180f09 60%, #120b06 100%);
+  box-shadow: inset 0 0 0 3px #0c0805;
+}
+[data-theme="classic"] .el {
+  background: radial-gradient(ellipse at 50% 0%, #130c08 0%, #0a0604 70%);
+}
+[data-theme^="classic"] .lb0 {
+  font-variant: small-caps;
+  text-transform: none;
+  font-size: 0.9rem;
+  letter-spacing: 0.08em;
+}
+[data-theme^="classic"] .hd .sub,
+[data-theme^="classic"] .nsub {
+  font-style: italic;
+  font-size: 0.7rem;
+}
+[data-theme^="classic"] .rim0 {
+  stop-color: #e8e2d4;
+}
+[data-theme^="classic"] .rim1 {
+  stop-color: #8c8577;
+}
+[data-theme^="classic"] .rim2 {
+  stop-color: #3c3830;
+}
+[data-theme^="classic"] .rim3 {
+  stop-color: #bfb8a8;
+}
+[data-theme^="classic"] .rim4 {
+  stop-color: #5a5448;
+}
+[data-theme^="classic"] .dial0 {
+  stop-color: #d9caa2;
+}
+[data-theme^="classic"] .dial1 {
+  stop-color: #c6b388;
+}
+[data-theme^="classic"] .dial2 {
+  stop-color: #8f7a55;
+}
+[data-theme^="classic"] .hubg0 {
+  stop-color: #f4efe2;
+}
+[data-theme^="classic"] .hubg1 {
+  stop-color: #8d8677;
+}
+[data-theme^="classic"] .hubg2 {
+  stop-color: #2e2a23;
+}
+[data-theme="classic"] .rim0 {
+  stop-color: #8d867a;
+}
+[data-theme="classic"] .rim1 {
+  stop-color: #35312b;
+}
+[data-theme="classic"] .rim2 {
+  stop-color: #1c1a17;
+}
+[data-theme="classic"] .rim3 {
+  stop-color: #5c564c;
+}
+[data-theme="classic"] .rim4 {
+  stop-color: #24211d;
+}
+[data-theme="classic"] .dial0 {
+  stop-color: #1c130c;
+}
+[data-theme="classic"] .dial1 {
+  stop-color: #120c07;
+}
+[data-theme="classic"] .dial2 {
+  stop-color: #2a1708;
+}
+[data-theme="classic"] .hubg0 {
+  stop-color: #7d766a;
+}
+[data-theme="classic"] .hubg1 {
+  stop-color: #332f29;
+}
+[data-theme="classic"] .hubg2 {
+  stop-color: #100e0c;
+}
+[data-theme^="classic"] .dl .well {
+  fill: #1a1109;
+}
+[data-theme^="classic"] .dl .hubo {
+  stroke: #1a1109;
+  stroke-width: 2;
+}
+[data-theme^="classic"] .dl .cap {
+  font-style: italic;
+}
+[data-theme^="classic"] .dl .ndl2 {
+  stroke: var(--c, var(--needle));
+  stroke-linecap: round;
+}
+[data-theme^="classic"] .bar .tr,
+[data-theme^="classic"] .side .vb {
+  border: 2px solid #9a9081;
+  border-radius: 8px;
+  background: #0b0704;
+}
+[data-theme="classic"] .bar .tr,
+[data-theme="classic"] .side .vb,
+[data-theme="classic"] .cb,
+[data-theme="classic"] .led {
+  border-color: #413b33;
+}
+[data-theme^="classic"] .cb {
+  border: 1px solid #6f6658;
+  border-radius: 8px;
+}
+[data-theme="classic"] .cb {
+  border-color: #413b33;
+}
+[data-theme^="classic"] .led {
+  border-radius: 8px;
+  border-color: #6f6658;
+}
+[data-theme="classic"] .led {
+  border-color: #413b33;
+}
+[data-theme^="classic"] .bd,
+[data-theme="hifi"] .bd {
+  position: relative;
+  border: 0;
+  background: none;
+  padding: 2.1rem 0 0;
+  font-size: 0.75rem;
+}
+[data-theme^="classic"] .bd::before,
+[data-theme="hifi"] .bd::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  width: 1.6rem;
+  height: 1.6rem;
+  box-sizing: border-box;
+  margin-left: -0.8rem;
+  border: 3px solid #968c7d;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 32%, #5a2a18, #2a1008 70%);
+}
+[data-theme="classic"] .bd::before {
+  border-color: #47413a;
+}
+[data-theme^="classic"] .bd.on,
+[data-theme="hifi"] .bd.on {
+  background: none;
+  color: var(--value);
+}
+[data-theme^="classic"] .bd.on::before,
+[data-theme="hifi"] .bd.on::before {
+  background: radial-gradient(circle at 38% 32%, #ffb08a, #d8401c 55%, #6e1806);
+}
+[data-theme^="classic"] .bd.idle.on::before,
+[data-theme="hifi"] .bd.idle.on::before {
+  background: radial-gradient(circle at 38% 32%, #ffe9b0, #c99532 55%, #5e420e);
+}
+[data-theme^="classic"] .key {
+  border: 3px solid;
+  border-color: var(--chrome);
+  border-radius: 22px;
+  background: radial-gradient(ellipse at 50% 20%, #2b2520, #100d0b 75%);
+  box-shadow: inset 0 0 0 5px #070504;
+}
+[data-theme="classic"] .key {
+  background: #0c0908;
+}
+[data-theme^="classic"] .key .lb {
+  font-variant: small-caps;
+  letter-spacing: 0.06em;
+}
+[data-theme^="classic"] .key .ic {
+  color: var(--k, var(--value));
+}
+[data-theme^="classic"] #nav {
+  background: #120a06;
+}
+[data-theme="classic"] #nav {
+  border-color: #241a12;
+  background: #070403;
+}
+[data-theme^="classic"] #back {
+  border-color: var(--chrome);
+}
+
+/* ---- aviation --------------------------------------------------------------------------------- */
+[data-theme="aviation"] {
+  --bg: #161715;
+  --card: #0d0e0d;
+  --line: #33352f;
+  --label: #8e908a;
+  --value: #d6d7d0;
+  --accent: #d6d7d0;
+  --solid: #b9bab3;
+  --fill: #b9bab3;
+  --bar: #060706;
+  --warn: #f0553f;
+  --caution: #d99a1e;
+  --needle: #eceee6;
+  --zred: #c9301f;
+  --ink: #d9dad3;
+  --font: "Roboto Condensed", sans-serif-condensed, Bahnschrift, "Arial Narrow", sans-serif;
+  --nfont: "Roboto Condensed", sans-serif-condensed, Bahnschrift, "Arial Narrow", sans-serif;
+  --nweight: 700;
+}
+[data-theme="aviation"] body,
+[data-theme="aviation"] .stage {
+  font-stretch: condensed;
+}
+/* Four screws, painted as part of the card. */
+[data-theme="aviation"] .el,
+[data-theme="aviation"] .key {
+  border: 2px solid #000;
+  border-radius: 4px;
+  background:
+    radial-gradient(circle at 9px 9px, #6d6d68 0, #2a2a27 3px, #121211 5px, transparent 6px),
+    radial-gradient(
+      circle at calc(100% - 9px) 9px,
+      #6d6d68 0,
+      #2a2a27 3px,
+      #121211 5px,
+      transparent 6px
+    ),
+    radial-gradient(
+      circle at 9px calc(100% - 9px),
+      #6d6d68 0,
+      #2a2a27 3px,
+      #121211 5px,
+      transparent 6px
+    ),
+    radial-gradient(
+      circle at calc(100% - 9px) calc(100% - 9px),
+      #6d6d68 0,
+      #2a2a27 3px,
+      #121211 5px,
+      transparent 6px
+    ),
+    linear-gradient(180deg, #10110f, #0a0b0a);
+  box-shadow: inset 0 0 0 1px #2e302c;
+}
+[data-theme="aviation"] .el {
+  padding-left: 1.1rem;
+  padding-right: 1.1rem;
+}
+[data-theme="aviation"] .lb0 {
+  font-weight: 700;
+  letter-spacing: 0.2em;
+}
+[data-theme="aviation"] .hd .sub,
+[data-theme="aviation"] .nsub {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+[data-theme="aviation"] .dl .unit,
+[data-theme="aviation"] .dl .cap {
+  fill: #8e908a;
+  font-weight: 700;
+}
+[data-theme="aviation"] .dl .cap {
+  letter-spacing: 6px;
+}
+[data-theme="aviation"] .dl .plate {
+  fill: #121311;
+  stroke: #000;
+  stroke-width: 4;
+}
+[data-theme="aviation"] .dl .bevel {
+  fill: none;
+  stroke: #383a35;
+  stroke-width: 1.5;
+}
+[data-theme="aviation"] .dl .well {
+  fill: #000;
+}
+[data-theme="aviation"] .dl .dialf {
+  fill: #0a0b0a;
+  stroke: #33352f;
+  stroke-width: 2;
+}
+[data-theme="aviation"] .dl .screw {
+  fill: #3a3c37;
+  stroke: #000;
+  stroke-width: 3;
+}
+[data-theme="aviation"] .dl .slot {
+  fill: none;
+  stroke: #080908;
+  stroke-width: 3.5;
+}
+[data-theme="aviation"] .dl .stencil {
+  stroke: #0a0b0a;
+}
+[data-theme="aviation"] .dl .tail {
+  fill: #3c3e38;
+}
+[data-theme="aviation"] .dl .hubo {
+  fill: #1d1e1b;
+  stroke: #000;
+  stroke-width: 4;
+}
+[data-theme="aviation"] .dl .hubi {
+  fill: #4a4c45;
+}
+[data-theme="aviation"] .dl .win {
+  fill: #000;
+  stroke: #3a3c37;
+  stroke-width: 2;
+}
+[data-theme="aviation"] .num:not(.tx) .nr {
+  margin: 0 12%;
+  border: 2px solid #3a3c37;
+  border-radius: 3px;
+  background: #000;
+}
+[data-theme="aviation"] .bar .tr,
+[data-theme="aviation"] .side .vb {
+  border: 1px solid #5b5d57;
+  border-radius: 0;
+}
+[data-theme="aviation"] .bar.h .tr::after {
+  background: repeating-linear-gradient(90deg, transparent 0 60px, #000 60px 62px);
+}
+[data-theme="aviation"] .bar.v .tr::after,
+[data-theme="aviation"] .side .vb::after {
+  background: repeating-linear-gradient(180deg, transparent 0 24px, #8e908a 24px 26px);
+}
+[data-theme="aviation"] .cb,
+[data-theme="aviation"] .led {
+  border: 1px solid #33352f;
+  border-radius: 0;
+}
+[data-theme="aviation"] .bd {
+  border: 2px solid #000;
+  border-radius: 2px;
+  background: #141513;
+  box-shadow: 0 0 0 1px #3c3e38;
+  color: #7b7d76;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+[data-theme="aviation"] .bd.on {
+  border-color: #000;
+  background: #d99a1e;
+  color: #000;
+}
+[data-theme="aviation"] .bd.idle.on {
+  background: #141513;
+  box-shadow: 0 0 0 1px #4fbf6b;
+  color: #4fbf6b;
+}
+[data-theme="aviation"] .key {
+  position: relative;
+  border-radius: 6px;
+}
+[data-theme="aviation"] .key::before {
+  content: "";
+  position: absolute;
+  top: 9px;
+  left: 50%;
+  width: 74px;
+  height: 8px;
+  margin-left: -37px;
+  border: 1px solid #000;
+  background: #22241f;
+}
+[data-theme="aviation"] .key.muted::before {
+  background: var(--warn);
+}
+[data-theme="aviation"] .key.ok::before {
+  background: #d99a1e;
+}
+[data-theme="aviation"] .key .lb {
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+[data-theme="aviation"] .key .ic {
+  color: var(--k, var(--value));
+}
+[data-theme="aviation"] #nav {
+  background: #0a0b0a;
+}
+[data-theme="aviation"] #nav button {
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+/* ---- hi-fi ------------------------------------------------------------------------------------ */
+[data-theme="hifi"] {
+  --bg: #0a0a09;
+  --card: #1c1b19;
+  --line: #4a463f;
+  --label: #a39a88;
+  --value: #e3d5b4;
+  --accent: #eeb45c;
+  --solid: #e59a3a;
+  --fill: #e59a3a;
+  --bar: #0a0806;
+  --warn: #ee6a44;
+  --caution: #e0a33c;
+  --needle: #120b04;
+  --zred: #8a1606;
+  --ink: #1c1004;
+  --hot-ink: #7a1204;
+  --font: "Noto Serif", Georgia, serif;
+  --nfont: "Noto Serif", Georgia, serif;
+}
+[data-theme="hifi"] body,
+[data-theme="hifi"] .stage {
+  font-variant-numeric: lining-nums tabular-nums;
+}
+/* Brushed aluminium. */
+[data-theme="hifi"] .el,
+[data-theme="hifi"] .key {
+  border: 1px solid #000;
+  border-top-color: #57534b;
+  border-radius: 4px;
+  background:
+    repeating-linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.028) 0 1px,
+      transparent 1px 2px,
+      rgba(0, 0, 0, 0.1) 2px 3px,
+      transparent 3px 5px
+    ),
+    linear-gradient(115deg, #1d1c19 0%, #292724 38%, #1b1a18 62%, #232220 100%);
+}
+[data-theme="hifi"] .lb0 {
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+}
+[data-theme="hifi"] .hd .sub,
+[data-theme="hifi"] .nsub {
+  font-style: italic;
+}
+[data-theme="hifi"] .dlbox {
+  margin: 4px;
+}
+[data-theme="hifi"] .dl {
+  border-radius: 6px;
+  box-shadow:
+    0 0 0 3px #050504,
+    0 0 0 4px #57534b;
+}
+[data-theme="hifi"] .dl .tl,
+[data-theme="hifi"] .dl .unit {
+  font-weight: 700;
+}
+[data-theme="hifi"] .dl .cap {
+  letter-spacing: 3px;
+  text-transform: uppercase;
+}
+[data-theme="hifi"] .dl .hubo {
+  fill: #120d08;
+}
+[data-theme="hifi"] .dl .ring1,
+[data-theme="hifi"] .dl .tk1,
+[data-theme="hifi"] .dl .tk2 {
+  stroke: #1c1004;
+}
+[data-theme="hifi"] .dial0 {
+  stop-color: #d39a48;
+}
+[data-theme="hifi"] .dial1 {
+  stop-color: #b0762b;
+}
+[data-theme="hifi"] .dial2 {
+  stop-color: #744917;
+}
+[data-theme="hifi"] .dial3 {
+  stop-color: #3b2409;
+}
+[data-theme="hifi"] .num:not(.tx) .nr {
+  margin: 0 9%;
+  border: 4px solid #050504;
+  border-radius: 6px;
+  background: #0c0906;
+  box-shadow: 0 0 0 1px #57534b;
+}
+[data-theme="hifi"] .bar .tr,
+[data-theme="hifi"] .side .vb {
+  border: 1px solid #000;
+  border-radius: 2px;
+}
+[data-theme="hifi"] .bar.h .tr {
+  height: 1.1rem;
+}
+[data-theme="hifi"] .bar.h .tr::after {
+  background: repeating-linear-gradient(90deg, transparent 0 10px, #0a0806 10px 14px);
+}
+[data-theme="hifi"] .bar.v .tr::after,
+[data-theme="hifi"] .side .vb::after,
+[data-theme="hifi"] .cb::after {
+  background: repeating-linear-gradient(0deg, transparent 0 6px, #0a0806 6px 9px);
+}
+[data-theme="hifi"] .cgrid {
+  gap: 0.6rem;
+}
+[data-theme="hifi"] .cb {
+  border-radius: 0;
+  background: repeating-linear-gradient(0deg, #241c13 0 6px, #0a0806 6px 9px);
+}
+[data-theme="hifi"] .led {
+  border-color: #000;
+  border-radius: 2px;
+}
+[data-theme="hifi"] .bd {
+  letter-spacing: 0.1em;
+}
+[data-theme="hifi"] .bd::before {
+  border-color: #5f5a50;
+  background: radial-gradient(circle at 40% 35%, #3b2a18, #140d06);
+}
+[data-theme="hifi"] .key {
+  position: relative;
+  border-radius: 6px;
+}
+[data-theme="hifi"] .key::before {
+  content: "";
+  position: absolute;
+  top: 9px;
+  left: 50%;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  border-radius: 50%;
+  background: #1c130a;
+  box-shadow:
+    0 0 0 2px #0a0806,
+    0 0 0 3px #5f5a50;
+}
+[data-theme="hifi"] .key.muted::before,
+[data-theme="hifi"] .key.ok::before {
+  background: radial-gradient(circle at 40% 35%, #ffd9a0, #e0571f 60%, #7a2208);
+}
+[data-theme="hifi"] .key .lb {
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+[data-theme="hifi"] .key .ic {
+  color: var(--k, var(--accent));
+}
+[data-theme="hifi"] #nav {
+  background: #141311;
+}
+
+/* ---- racing ----------------------------------------------------------------------------------- */
+[data-theme="racing"] {
+  --card: #000;
+  --line: #262626;
+  --label: #8f8f8f;
+  --value: #e9e9e9;
+  --accent: #e9e9e9;
+  --solid: #ffb000;
+  --fill: #ffb000;
+  --bar: #171717;
+  --warn: #ff2a1a;
+  --caution: #ffb000;
+  --needle: #e9e9e9;
+  --ink: #8f8f8f;
+  --hot-ink: #ff2a1a;
+  --font: "Roboto Condensed", sans-serif-condensed, Bahnschrift, "Arial Narrow", sans-serif;
+  --nfont: "Roboto Condensed", sans-serif-condensed, Bahnschrift, "Arial Narrow", sans-serif;
+  --nweight: 700;
+}
+[data-theme="racing"] body,
+[data-theme="racing"] .stage {
+  font-stretch: condensed;
+}
+[data-theme="racing"] .el {
+  border: 0;
+  border-top: 3px solid #262626;
+  border-radius: 0;
+}
+[data-theme="racing"] .lb0 {
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  font-size: 0.75rem;
+}
+[data-theme="racing"] .dl .seg {
+  stroke: #1c1c1c;
+}
+[data-theme="racing"] .dl .seg.zw {
+  stroke: #4a3400;
+}
+[data-theme="racing"] .dl .seg.zr {
+  stroke: #7d160e;
+}
+[data-theme="racing"] .dl .ndl {
+  stroke: #000;
+  stroke-width: 3;
+}
+[data-theme="racing"] .dl .unit {
+  font-weight: 700;
+  letter-spacing: 3px;
+}
+[data-theme="racing"] .dl .dv {
+  letter-spacing: -0.02em;
+}
+.strip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.shift {
+  flex: 1;
+  display: flex;
+  height: 1.1rem;
+  gap: 5px;
+  padding: 0 4px;
+}
+.shift i {
+  flex: 1;
+  background: #171717;
+  transform: skewX(-18deg);
+}
+.shift i.on {
+  background: var(--c, #e9e9e9);
+}
+.shift i.am.on {
+  background: #ffb000;
+}
+.shift i.rd.on {
+  background: #ff2a1a;
+}
+.loadp {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 3.6rem;
+  font-size: 1.6rem;
+  line-height: 1;
+}
+.loadp small {
+  font-size: 0.8rem;
+  color: var(--label);
+}
+[data-theme="racing"] .num:not(.tx) .nv {
+  color: var(--c, #ffb000);
+}
+[data-theme="racing"] .num.tx {
+  align-items: flex-start;
+  text-align: left;
+  border-top: 0;
+  border-left: 4px solid #ffb000;
+  background: #0a0a0a;
+}
+[data-theme="racing"] .num.tx .nr {
+  justify-content: flex-start;
+}
+[data-theme="racing"] .bar .tr,
+[data-theme="racing"] .side .vb,
+[data-theme="racing"] .cb,
+[data-theme="racing"] .led {
+  border: 0;
+  border-radius: 0;
+}
+[data-theme="racing"] .bar.h .tr {
+  height: 1.2rem;
+}
+[data-theme="racing"] .bar.h .tr::after {
+  background: repeating-linear-gradient(90deg, transparent 0 18px, #000 18px 22px);
+}
+[data-theme="racing"] .bar.v .tr::after,
+[data-theme="racing"] .side .vb::after,
+[data-theme="racing"] .cb::after {
+  background: repeating-linear-gradient(0deg, transparent 0 10px, #000 10px 13px);
+}
+[data-theme="racing"] .led {
+  transform: skewX(-18deg);
+}
+[data-theme="racing"] .leds.v .led {
+  transform: none;
+}
+[data-theme="racing"] .leds {
+  padding: 0 6px;
+}
+[data-theme="racing"] .hd .val {
+  font-weight: 700;
+  color: var(--c, #ffb000);
+}
+[data-theme="racing"] .bds {
+  padding: 0 6px;
+}
+[data-theme="racing"] .bd {
+  border: 0;
+  border-radius: 0;
+  background: #101010;
+  color: #7a7a7a;
+  font-weight: 700;
+  font-size: 1.1rem;
+  transform: skewX(-14deg);
+}
+[data-theme="racing"] .bd.on {
+  background: var(--warn);
+  color: #000;
+}
+[data-theme="racing"] .bd.idle.on {
+  background: #101010;
+  box-shadow: inset 0 -4px var(--value);
+  color: var(--value);
+}
+[data-theme="racing"] .key {
+  border: 0;
+  border-top: 10px solid var(--k, #ffb000);
+  border-radius: 0;
+  background: #0b0b0b;
+}
+[data-theme="racing"] .key:active {
+  background: #1c1c1c;
+}
+[data-theme="racing"] .key.ok {
+  border-top-color: var(--value);
+}
+[data-theme="racing"] .key.err,
+[data-theme="racing"] .key.muted {
+  border-top-color: var(--warn);
+  box-shadow: inset 0 0 0 3px var(--warn);
+}
+[data-theme="racing"] .key .lb {
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+[data-theme="racing"] .key .ic {
+  color: var(--k, var(--value));
+}
+[data-theme="racing"] #nav button {
+  font-weight: 700;
+  text-transform: uppercase;
+}
+[data-theme="racing"] #nav button.on {
+  color: #ffb000;
+  border-top-color: #ffb000;
+}
+
+/* ---- shared by every instrument theme (after the themes, so the order settles ties) ----------- */
+.num .nv,
+.bar .big,
+.hd .val,
+.side .sv {
+  font-family: var(--nfont, inherit);
+  font-style: var(--nstyle, normal);
+  font-weight: var(--nweight, 400);
+}
+.el.t.num .nv {
+  padding: 0 0.06em;
+}
+/* Static segment lines over a bar track; the fill scales underneath. */
+.el.t .tr::after,
+.el.t .vb::after,
+.el.t .cb::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+/* State colours must win over each theme's frame. */
+[data-theme="sport"] .key.ok,
+[data-theme^="classic"] .key.ok,
+[data-theme="aviation"] .key.ok,
+[data-theme="hifi"] .key.ok {
+  border-color: var(--value);
+}
+[data-theme="sport"] .key.err,
+[data-theme="sport"] .key.muted,
+[data-theme^="classic"] .key.err,
+[data-theme^="classic"] .key.muted,
+[data-theme="aviation"] .key.err,
+[data-theme="aviation"] .key.muted,
+[data-theme="hifi"] .key.err,
+[data-theme="hifi"] .key.muted {
+  border-color: var(--warn);
+}
+[data-theme="sport"] .num .nu {
+  font-style: italic;
+  font-weight: 700;
+}
+
+/* Readouts centre their figure in the space the label leaves. */
+.el.t.num.tx .nr {
+  flex-wrap: wrap;
+  align-content: center;
+}
+/* The dials take the height the card can spare. */
+.el.t.needle {
+  gap: 0;
+  padding-top: 0.45rem;
+  padding-bottom: 0.3rem;
+}
+/* The hi-fi needle pivots below its window, outside the drawing's own box. */
+.ndw > svg {
+  overflow: visible;
+}
+[data-theme^="classic"] .dl .dv {
+  fill: var(--ink);
+}
+
+/* Deck keys: larger icon and label, kept clear of each theme's lamp or stripe. */
+[data-theme="sport"],
+[data-theme^="classic"],
+[data-theme="aviation"],
+[data-theme="hifi"],
+[data-theme="racing"] {
+  --ic: 4.8rem;
+  --kl: 1.55rem;
+}
+.key .ic {
+  font-size: var(--ic, 3.4rem);
+}
+.key .lb {
+  font-size: var(--kl, 1.2rem);
+}
+[data-theme="sport"] .key {
+  padding-bottom: 1.3rem;
+}
+[data-theme="aviation"] .key,
+[data-theme="hifi"] .key {
+  padding-top: 1.7rem;
+}
+
+/* Narrow upright gauges: the figure shrinks instead of clipping. */
+.el.t.leds .hd .val {
+  min-width: 0;
+}
+.el.t.bar.v,
+.el.t.leds {
+  padding-left: 0.4rem;
+  padding-right: 0.4rem;
+}
+.el.t.bar.v .big {
+  font-size: 0.8rem;
+}
+
+/* Ring figures use the theme's numerals. */
+.el.t.ring .vt {
+  font-family: var(--nfont);
+  font-style: var(--nstyle, normal);
+  font-weight: var(--nweight, 400);
+}

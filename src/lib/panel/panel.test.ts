@@ -73,8 +73,8 @@ function run(bridge?: { getToken: () => string }): Run {
   };
   if (bridge) sandbox.SideDeck = bridge;
   sandbox.window = sandbox;
-  // The panel is three plain scripts sharing `window`, loaded in the order of index.html.
-  for (const file of ["core.js", "indicators.js", "panel.js"]) {
+  // The panel is plain scripts sharing `window`, loaded in the order of index.html.
+  for (const file of ["core.js", "faces.js", "indicators.js", "panel.js"]) {
     vm.runInNewContext(read(file), sandbox, { filename: file });
   }
   return out;
@@ -135,7 +135,7 @@ describe("panel reload on update", () => {
 
 describe("indicators are display-only", () => {
   it("never send anything, store anything or reach the network", () => {
-    for (const file of ["core.js", "indicators.js"]) {
+    for (const file of ["core.js", "faces.js", "indicators.js"]) {
       const source = read(file);
       expect(source, file).not.toMatch(
         /WebSocket|\.send\(|fetch\(|XMLHttpRequest|localStorage|sessionStorage|addEventListener\(\s*["'](click|touch)/,
@@ -195,7 +195,7 @@ function loadIndicators() {
     performance: { now: () => 0 },
   };
   sandbox.window = sandbox;
-  for (const file of ["core.js", "indicators.js"]) {
+  for (const file of ["core.js", "faces.js", "indicators.js"]) {
     vm.runInNewContext(read(file), sandbox, { filename: file });
   }
   return sandbox.SDInd as {

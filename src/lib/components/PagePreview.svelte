@@ -3,6 +3,7 @@
    * reference tablet, inside a shadow root so the panel rules never reach the editor. Sensor
    * values are made up: the editor has no live feed. */
   import panelCss from "../../../panel/panel.css?raw";
+  import themesCss from "../../../panel/themes.css?raw";
   import { imageUri } from "$lib/api/images";
   import type { Button, Indicator, Page, Theme } from "$lib/api/config";
   import { validColor } from "$lib/editor/model";
@@ -62,7 +63,7 @@
     const root = host.attachShadow({ mode: "open" });
     // A constructed stylesheet is not an inline <style>, so the app's CSP has nothing to block.
     const sheet = new CSSStyleSheet();
-    sheet.replaceSync(scopePanelCss(panelCss) + EXTRA_CSS);
+    sheet.replaceSync(scopePanelCss(panelCss + themesCss) + EXTRA_CSS);
     root.adoptedStyleSheets = [sheet];
     return root;
   }
@@ -89,7 +90,7 @@
     panelIndicators.setStrings(panelCore.STRINGS[locale]);
     const made: { widget: PanelWidget; indicator: Indicator }[] = [];
     for (const indicator of current.indicators) {
-      const widget = panelIndicators.build(indicator);
+      const widget = panelIndicators.build(indicator, theme);
       place(widget.node, indicator);
       grid.appendChild(widget.node);
       nodes.push({ id: indicator.id, node: widget.node, rect: indicator });

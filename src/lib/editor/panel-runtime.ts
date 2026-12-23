@@ -1,9 +1,10 @@
-/** Loads the tablet panel's own renderer (`panel/core.js`, `panel/indicators.js`) so the editor
- * preview is drawn by the same code as the tablet. Both files register a global. Browser only. */
+/** Loads the tablet panel's own renderer (`core.js`, `faces.js`, `indicators.js`) so the editor
+ * preview is drawn by the same code as the tablet. They register a global. Browser only. */
 
 import "../../../panel/core.js?panel";
+import "../../../panel/faces.js?panel";
 import "../../../panel/indicators.js?panel";
-import type { Indicator } from "../api/config";
+import type { Indicator, Theme } from "../api/config";
 
 export interface PanelContext {
   v: Record<string, unknown>;
@@ -23,7 +24,7 @@ interface PanelCore {
 }
 
 interface PanelIndicators {
-  build(indicator: Indicator): PanelWidget;
+  build(indicator: Indicator, theme: Theme): PanelWidget;
   fitAll(widgets: PanelWidget[]): void;
   setStrings(strings: Record<string, string>): void;
 }

@@ -86,14 +86,26 @@ impl Default for SensorsConfig {
     }
 }
 
-/// Color theme of the panel (CSS variables on the device).
+/// Look of the tablet panel: CSS and dial faces on the device (`panel/themes.css`, `faces.js`).
+/// An unknown or retired name in the file (the old "terminal") reads as the default.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "camelCase")]
 pub enum Theme {
-    /// Phosphor green on black.
-    Terminal,
+    /// Sports car cluster.
+    Sport,
+    /// 1960s car, dimmed for the night.
+    Classic,
+    /// 1960s car with ivory dials.
+    ClassicDay,
+    /// Aircraft instruments.
+    Aviation,
+    /// Amplifier VU meters.
+    Hifi,
+    /// Race dashboard.
+    Racing,
     /// Neutral dark with an amber accent.
     #[default]
+    #[serde(other)]
     Dark,
 }
 
@@ -978,7 +990,7 @@ mod tests {
         )
         .unwrap();
         let config = load_or_create(&dir).unwrap();
-        assert_eq!(config.theme, Theme::Terminal);
+        assert_eq!(config.theme, Theme::Dark);
         assert_eq!((config.pages[1].columns, config.pages[1].rows), (1, 12));
         assert_eq!(config.pages[1].buttons.len(), 2);
         assert_eq!(config.pages[1].buttons[0].color, None);
@@ -1293,7 +1305,7 @@ mod tests {
         let original: Config = serde_json::from_str(LEGACY_FIXTURE).unwrap();
         assert_eq!(original.schema_version, 0);
         let config = load_json("config-legacy", LEGACY_FIXTURE);
-        assert_eq!(config.theme, Theme::Terminal);
+        assert_eq!(config.theme, Theme::Dark);
         assert_eq!(config.schema_version, SCHEMA_VERSION);
         // The sensors page goes first (it was the hardcoded first screen); the rest is as it was.
         assert_eq!(config.pages[0].id, SENSORS_PAGE_ID);
@@ -1486,7 +1498,7 @@ mod tests {
             }))
             .unwrap(),
         );
-        assert_eq!(loaded.theme, Theme::Terminal);
+        assert_eq!(loaded.theme, Theme::Dark);
         assert!(loaded.has_button("keep"));
         assert_eq!(loaded.pages[0].indicators.len(), 1);
         assert_eq!(loaded.pages[0].indicators[0].id, "z");
@@ -1622,12 +1634,39 @@ mod tests {
     }
 
     #[test]
+    fn theme_names_load_and_retired_or_unknown_ones_fall_back_to_dark() {
+        for (word, want) in [
+            ("sport", Theme::Sport),
+            ("classic", Theme::Classic),
+            ("classicDay", Theme::ClassicDay),
+            ("aviation", Theme::Aviation),
+            ("hifi", Theme::Hifi),
+            ("racing", Theme::Racing),
+            ("dark", Theme::Dark),
+        ] {
+            let c: Config =
+                serde_json::from_str(&format!(r#"{{"theme":"{word}","pages":[]}}"#)).unwrap();
+            assert_eq!(c.theme, want, "{word}");
+            assert_eq!(serde_json::to_value(want).unwrap(), word);
+        }
+        for word in ["terminal", "bogus"] {
+            let c: Config = serde_json::from_str(&format!(
+                r#"{{"theme":"{word}","port":50000,"animation":"off","pages":[]}}"#
+            ))
+            .unwrap();
+            assert_eq!(c.theme, Theme::Dark, "{word}");
+            // Nothing else in the file is lost.
+            assert_eq!((c.port, c.animation), (50000, Animation::Off), "{word}");
+        }
+    }
+
+    #[test]
     fn animation_defaults_to_continuous_and_old_files_still_load() {
         assert_eq!(Config::default().animation, Animation::Continuous);
         // A file written before the setting existed.
         let old: Config = serde_json::from_str(r#"{"theme":"terminal","pages":[]}"#).unwrap();
         assert_eq!(old.animation, Animation::Continuous);
-        assert_eq!(old.theme, Theme::Terminal);
+        assert_eq!(old.theme, Theme::Dark);
         for (word, want) in [
             ("continuous", Animation::Continuous),
             ("smooth", Animation::Smooth),
@@ -1662,7 +1701,7 @@ mod tests {
             let config: Config = serde_json::from_str(&json).unwrap();
             assert!(strict_error(config).contains("unreadable"), "{bad}");
             let loaded = load_json("config-bad-list", &json);
-            assert_eq!(loaded.theme, Theme::Terminal, "{bad}");
+            assert_eq!(loaded.theme, Theme::Dark, "{bad}");
             assert!(loaded.has_button("keep"), "{bad}");
         }
     }

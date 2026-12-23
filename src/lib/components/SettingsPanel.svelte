@@ -6,12 +6,17 @@
     onAutostartChanged,
     setAutostart,
     setLan,
+    THEMES,
   } from "$lib/api/config";
+  import PagePreview from "$lib/components/PagePreview.svelte";
   import { errorMessage, getStatus, type LanStatus } from "$lib/api/status";
   import { validPort } from "$lib/editor/model";
   import { t } from "$lib/i18n";
 
   let { config = $bindable() }: { config: Config } = $props();
+
+  // The page the theme pictures draw: the first one with gauges.
+  const sample = $derived(config.pages.find((p) => p.indicators.length > 0) ?? config.pages[0]);
 
   let autostart = $state(false);
   let error = $state("");
@@ -72,14 +77,24 @@
 
   <fieldset>
     <legend>{t("settings.theme")}</legend>
-    <label class="inline">
-      <input type="radio" name="theme" value="dark" bind:group={config.theme} />
-      {t("settings.theme.dark")}
-    </label>
-    <label class="inline">
-      <input type="radio" name="theme" value="terminal" bind:group={config.theme} />
-      {t("settings.theme.terminal")}
-    </label>
+    <div class="themes">
+      {#each THEMES as theme (theme)}
+        <label class="theme">
+          {#if sample}
+            <span class="thumb">
+              <span class="screen"><PagePreview page={sample} {theme} /></span>
+            </span>
+          {/if}
+          <span>
+            <input type="radio" name="theme" value={theme} bind:group={config.theme} />
+            {t(`settings.theme.${theme}`)}
+          </span>
+          {#if theme === "classicDay" || theme === "hifi"}
+            <small class="muted">{t("settings.theme.oled")}</small>
+          {/if}
+        </label>
+      {/each}
+    </div>
     <p class="muted">{t("settings.theme.hint")}</p>
   </fieldset>
 
@@ -190,6 +205,33 @@
 </section>
 
 <style>
+  .themes {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, 201px);
+    gap: 0.75rem;
+  }
+  .theme {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  /* The reference tablet screen (1340x800) at 15 %. */
+  .thumb {
+    display: block;
+    position: relative;
+    width: 201px;
+    height: 120px;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .screen {
+    display: block;
+    position: relative;
+    width: 1340px;
+    height: 800px;
+    transform: scale(0.15);
+    transform-origin: 0 0;
+  }
   fieldset {
     border: 1px solid var(--color-border);
     border-radius: 8px;

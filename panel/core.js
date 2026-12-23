@@ -57,6 +57,8 @@
       reconnecting: "Disconnected. Retrying...",
       pairTitle: "This device is not paired. Open the SideDeck app and pair it with the PC.",
       load: "Load",
+      dialTemp: "Temperature",
+      dialTempShort: "TEMP",
       avg: "avg",
       limPower: "PWR",
       limTemp: "TEMP",
@@ -73,6 +75,8 @@
       pairTitle:
         "Este dispositivo no est\u00e1 emparejado. Abre la app SideDeck y empar\u00e9jalo con el PC.",
       load: "Carga",
+      dialTemp: "Temperatura",
+      dialTempShort: "TEMP",
       avg: "media",
       limPower: "PWR",
       limTemp: "TEMP",

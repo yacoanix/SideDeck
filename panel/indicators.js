@@ -7,12 +7,15 @@
   "use strict";
 
   var C = root.SDCore;
-  var SVGNS = "http://www.w3.org/2000/svg";
+  var F = root.SDFaces;
+  var svg = F.svg;
   var COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
   var LEDS = 12;
   var GRAPH_POINTS = 60;
   var MAX_CORES = 64;
   var MAX_TICKS = 40; // a dial never draws more tick marks than this, whatever its range
+  var RING_SEGMENTS = 30; // themed rings light up in steps instead of sliding
+  var SHIFT_LIGHTS = 16;
 
   var S = C.STRINGS.en;
   var counters = C.makeCounters(
@@ -30,14 +33,6 @@
   function html(tag, cls, parent) {
     var e = document.createElement(tag);
     if (cls) e.className = cls;
-    if (parent) parent.appendChild(e);
-    return e;
-  }
-  function svg(tag, attrs, parent) {
-    var e = document.createElementNS(SVGNS, tag);
-    for (var k in attrs) {
-      if (Object.prototype.hasOwnProperty.call(attrs, k)) e.setAttribute(k, attrs[k]);
-    }
     if (parent) parent.appendChild(e);
     return e;
   }
@@ -160,7 +155,7 @@
     }
     var nd = svg("g", { class: "nd" }, dial);
     nd.style.transform = "rotate(" + C.needleAngle(0) + "deg)";
-    svg("polygon", { points: "90,96.5 " + (100 + r - 12) + ",100 90,103.5" }, nd);
+    svg("polygon", { points: "90,95.1 " + (100 + r - 12) + ",100 90,104.9" }, nd);
     svg("circle", { class: "hub", cx: "100", cy: "100", r: "7" }, dial);
     var vt = svg("text", { class: "vt", x: "100", y: mode === "mini" ? "193" : "170" }, dial);
     var valueCounter = counters.create(textNode(svg("tspan", {}, vt), ""), dec(e.sensor), "", "");
@@ -207,15 +202,188 @@
     };
   }
 
+  /* Lights the first `n` of a list of nodes; writes only when `n` changed. `base(i)` is the
+   * class of node `i` when it is off. */
+  function lighter(list, base) {
+    var lit = -1;
+    return function (n) {
+      if (n === lit) return;
+      lit = n;
+      for (var i = 0; i < list.length; i++) {
+        var cls = base ? base(i) : (list[i].getAttribute("class") || "").replace(/ ?\bon$/, "");
+        list[i].setAttribute("class", i < n ? (cls + " on").replace(/^ /, "") : cls);
+      }
+    };
+  }
+
+  /* ---- themed needle: stacked layers so a tick only rotates one of them ----------------------- */
+
+  /* The same data as `buildNeedle`, drawn with the face of the theme (faces.js): the face is
+   * painted once, the needle is a layer of its own that only rotates, and the value text sits
+   * in a third one. The load is a side bar, shift lights, or lit segments on the dial. */
+  function buildDial(e, node, theme) {
+    var face = F.face(theme);
+    var mode = e.load ? e.load.mode : "";
+    var loadId = e.load ? e.load.sensor : "";
+    var strip = mode === "bar" && face.strip === true;
+    var side = mode !== "" && !strip && (mode === "bar" || face.outside === true);
+    var head = header(node, e, true);
+    var lights = [];
+    var stripCounter = null;
+    if (strip) {
+      var top = html("div", "strip", node);
+      var row = html("div", "shift", top);
+      for (var i = 0; i < SHIFT_LIGHTS; i++) {
+        lights.push(html("i", i >= 13 ? "rd" : i >= 9 ? "am" : "", row));
+      }
+      var pct = html("span", "loadp", top);
+      var figure = html("span", "", pct);
+      stripCounter = liveValue(figure, "", e, loadId, "", "");
+      textNode(html("small", "", figure), " %");
+      textNode(html("span", "lb0", pct), S.load);
+    }
+    var body = html("div", "gbody", node);
+    var column = html("div", "dcol", body);
+    var box = html("div", "dlbox", column);
+    var stage = html("div", "dl", box);
+    var viewBox = face.viewBox || "0 0 400 400";
+    function layer(cls, parent) {
+      return svg("svg", { class: cls, viewBox: viewBox }, parent);
+    }
+    var faceSvg = layer("fc", stage);
+    var turn = html("div", "ndw", stage);
+    if (face.origin) turn.style.transformOrigin = face.origin;
+    var needleSvg = layer("nl", turn);
+    var topSvg = layer("tp", stage);
+    var parts = { face: faceSvg, needle: needleSvg, top: topSvg, text: topSvg };
+    // Segments around the dial need it drawn a little smaller.
+    var arcLoad = mode === "arc" && !side;
+    if (arcLoad) {
+      var shrink = "translate(200 200) scale(0.87) translate(-200 -200)";
+      parts.face = svg("g", { transform: shrink }, faceSvg);
+      parts.needle = svg("g", { transform: shrink }, needleSvg);
+      parts.top = parts.text = svg("g", { transform: shrink }, topSvg);
+    }
+    var plan = F.plan(e, theme);
+    var celsius = e.unit === "\u00b0C";
+    var value = face.draw(parts, plan, e, {
+      chars: C.widestChars(e.min, e.max, dec(e.sensor)),
+      caption: celsius ? S.dialTemp : "",
+      captionShort: celsius ? S.dialTempShort : "",
+      mini: mode === "mini" && !side,
+    });
+    var outside = null;
+    if (!value) {
+      outside = html("div", "dout", column);
+      value = html("span", "dvh", outside);
+    }
+    var valueCounter = counters.create(textNode(value, ""), dec(e.sensor), "", "");
+    var valueBase = outside ? "dvh" : "dv";
+    if (outside) textNode(html("small", "", outside), e.unit);
+
+    var lightLoad = null;
+    var lightCount = 0;
+    var miniCounter = null;
+    if (arcLoad) {
+      var far = face.viewBox ? 220 : 191;
+      var width = face.viewBox ? 14 : 11;
+      var arc = F.segments(topSvg, "lseg", 200, 200, far, 135, 405, 24, width);
+      lightCount = arc.length;
+      lightLoad = lighter(arc);
+    } else if (mode === "mini" && !side) {
+      var y = face.strip ? 362 : 134;
+      var small = F.segments(topSvg, "lseg", 200, y, 30, 135, 405, 12, 9);
+      lightCount = small.length;
+      lightLoad = lighter(small);
+      var text = svg("text", { class: "mt", x: 200, y: y, "font-size": 21 }, topSvg);
+      miniCounter = counters.create(textNode(text, ""), 0, "", "%");
+    } else if (strip) {
+      lightCount = lights.length;
+      lightLoad = lighter(lights);
+    }
+
+    var sideFill = null;
+    var sideCounter = null;
+    if (side) {
+      var col = html("div", "side", body);
+      textNode(html("span", "lb0", col), S.load);
+      var track = html("div", "vb", col);
+      sideFill = html("i", "", track);
+      sideCounter = liveValue(col, "sv", e, loadId, "", "%");
+    }
+
+    var lastAngle = plan.angleAt(e.min).toFixed(1);
+    var lastScale = "";
+    turn.style.transform = "rotate(" + lastAngle + "deg)";
+
+    return {
+      node: node,
+      group: "",
+      /* Sizes the dial to its box: the needle turns about a point of its own layer. */
+      measure: function () {
+        return 0;
+      },
+      setFont: function () {
+        if (outside) {
+          outside.style.fontSize = C.clamp(Math.floor(node.clientHeight * 0.14), 12, 58) + "px";
+        }
+        // A square face is centred by its own viewBox; only another shape needs sizing in
+        // pixels, so that the needle's pivot stays where the face expects it.
+        if (!face.aspect) return;
+        var w = box.clientWidth;
+        var h = box.clientHeight;
+        if (!(w > 0) || !(h > 0)) return;
+        var wide = Math.floor(Math.min(w, h * face.aspect));
+        var high = Math.floor(wide / face.aspect);
+        stage.style.width = wide + "px";
+        stage.style.height = high + "px";
+        stage.style.left = Math.floor((w - wide) / 2) + "px";
+        stage.style.top = Math.floor((h - high) / 2) + "px";
+      },
+      update: function (ctx) {
+        var v = ctx.v[e.sensor];
+        var angle = plan.angleAt(typeof v === "number" ? v : e.min).toFixed(1);
+        if (angle !== lastAngle) {
+          lastAngle = angle;
+          turn.style.transform = "rotate(" + angle + "deg)";
+        }
+        counters.set(valueCounter, v, undefined, ctx.snap);
+        setZone(value, valueBase, C.zoneOf(v, e.warnFrom, e.redFrom));
+        if (head.sub) setText(head.sub, textOf(ctx, e.subtitle));
+        if (!loadId) return;
+        var load = ctx.v[loadId];
+        var lf = C.frac(load, 0, 100);
+        if (lightLoad) lightLoad(C.ledsLit(lf, lightCount));
+        if (sideFill && lf.toFixed(3) !== lastScale) {
+          lastScale = lf.toFixed(3);
+          sideFill.style.transform = "scaleY(" + lastScale + ")";
+        }
+        if (sideCounter) counters.set(sideCounter, load, undefined, ctx.snap);
+        if (stripCounter) counters.set(stripCounter, load, undefined, ctx.snap);
+        if (miniCounter) counters.set(miniCounter, load, undefined, ctx.snap);
+      },
+    };
+  }
+
   /* ---- ring: a closed arc with the value inside ---------------------------------------------- */
 
-  function buildRing(e, node) {
+  /* Dark slides a dash along the arc; the other themes light up segments. */
+  function buildRing(e, node, theme) {
     header(node, e, false);
     var box = html("div", "ringb", node);
     var d = C.arcPath(48, 135, 405, 60, 60);
     var face = svg("svg", { viewBox: "0 0 120 120" }, box);
-    svg("path", { class: "trk", d: d }, face);
-    var fill = svg("path", { class: "fl", d: d, pathLength: "100" }, face);
+    var segs = null;
+    var light = null;
+    var fill = null;
+    var lastZone = null;
+    if (theme === "dark") {
+      svg("path", { class: "trk", d: d }, face);
+      fill = svg("path", { class: "fl", d: d, pathLength: "100" }, face);
+    } else {
+      svg("circle", { class: "plate", cx: 60, cy: 60, r: 39 }, face);
+      segs = F.segments(face, "sg", 60, 60, 48, 135, 405, RING_SEGMENTS, 10);
+    }
     var vt = svg("text", { class: "vt", x: "60", y: "68" }, face);
     var counter = counters.create(textNode(svg("tspan", {}, vt), ""), dec(e.sensor), "", "");
     textNode(svg("tspan", { class: "u", dx: "3" }, vt), e.unit);
@@ -224,13 +392,25 @@
       node: node,
       update: function (ctx) {
         var v = ctx.v[e.sensor];
-        var off = (100 - C.frac(v, e.min, maxOf(e, ctx)) * 100).toFixed(1);
+        var f = C.frac(v, e.min, maxOf(e, ctx));
+        counters.set(counter, v, undefined, ctx.snap);
+        var zone = C.zoneOf(v, e.warnFrom, e.redFrom);
+        if (segs) {
+          if (zone !== lastZone) {
+            lastZone = zone;
+            light = lighter(segs, function () {
+              return zone ? "sg " + zone : "sg";
+            });
+          }
+          light(C.ledsLit(f, RING_SEGMENTS));
+          return;
+        }
+        var off = (100 - f * 100).toFixed(1);
         if (off !== lastOff) {
           lastOff = off;
           fill.style.strokeDashoffset = off;
         }
-        counters.set(counter, v, undefined, ctx.snap);
-        setZone(fill, "fl", C.zoneOf(v, e.warnFrom, e.redFrom));
+        setZone(fill, "fl", zone);
       },
     };
   }
@@ -268,7 +448,7 @@
 
   /* ---- number and text: one big value, sized once at layout time ------------------------------- */
 
-  function buildNumber(e, node, compact) {
+  function buildNumber(e, node, compact, theme) {
     node.className += " num" + (compact ? " tx" : "");
     textNode(html("span", "lb0", node), e.label);
     var sub = e.subtitle ? textNode(html("span", "nsub", node), "") : null;
@@ -277,7 +457,9 @@
     var counter = counters.create(textNode(nv, ""), dec(e.sensor), "", "");
     var chars = C.widestChars(e.min, e.max, dec(e.sensor));
     nv.style.minWidth = chars + "ch";
-    var nu = e.unit ? html("span", "nu", box) : null;
+    // The instrument themes do not print a unit that only repeats the label ("FPS" / "FPS").
+    var shown = theme === "dark" || e.unit !== e.label;
+    var nu = e.unit && shown ? html("span", "nu", box) : null;
     if (nu) textNode(nu, e.unit);
     var second = null;
     if (e.secondary) {
@@ -509,8 +691,6 @@
   /* ---- entry points ---------------------------------------------------------------------------------------------- */
 
   var BUILDERS = {
-    needle: buildNeedle,
-    ring: buildRing,
     leds: buildLeds,
     bar: buildBar,
     graph: buildGraph,
@@ -521,8 +701,10 @@
   /* Builds the widget of indicator `e` (a validated entry of a page's `indicators`). It is
    * display-only: the returned object has `node`, `update(ctx)` and sometimes `fit()`/`push(ctx)`;
    * `ctx` is `{ v: values by sensor id, max: real totals, snap: jump without rolling }`. */
-  function build(e) {
-    var node = html("div", "el " + e.style);
+  function build(e, theme) {
+    var look = F.themeName(theme);
+    // "t" marks the widgets of the instrument themes for the rules they share.
+    var node = html("div", "el " + e.style + (look === "dark" ? "" : " t"));
     if (typeof e.color === "string" && COLOR_RE.test(e.color))
       node.style.setProperty("--c", e.color);
     var row = C.SENSORS[e.sensor];
@@ -530,8 +712,12 @@
     if (e.style === "number" || e.style === "text") {
       return row && row.kind === "text"
         ? buildTextValue(e, node)
-        : buildNumber(e, node, e.style === "text");
+        : buildNumber(e, node, e.style === "text", look);
     }
+    if (e.style === "needle") {
+      return F.face(look) ? buildDial(e, node, look) : buildNeedle(e, node);
+    }
+    if (e.style === "ring") return buildRing(e, node, look);
     if (!fixed) return { node: node, update: function () {} };
     return fixed(e, node);
   }
