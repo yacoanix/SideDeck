@@ -237,8 +237,10 @@
         lights.push(html("i", i >= 13 ? "rd" : i >= 9 ? "am" : "", row));
       }
       var pct = html("span", "loadp", top);
-      stripCounter = liveValue(pct, "", e, loadId, "", "");
-      textNode(html("small", "", pct), "%");
+      var figure = html("span", "", pct);
+      stripCounter = liveValue(figure, "", e, loadId, "", "");
+      textNode(html("small", "", figure), " %");
+      textNode(html("span", "lb0", pct), S.load);
     }
     var body = html("div", "gbody", node);
     var column = html("div", "dcol", body);

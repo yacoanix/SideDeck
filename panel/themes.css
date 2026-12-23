@@ -874,9 +874,6 @@
 [data-theme="hifi"] .dl .tk2 {
   stroke: #1c1004;
 }
-[data-theme="hifi"] .dl .ndl {
-  fill: var(--needle);
-}
 [data-theme="hifi"] .dial0 {
   stop-color: #d39a48;
 }
@@ -1046,26 +1043,14 @@
 .loadp {
   display: flex;
   flex-direction: column;
-  flex-wrap: wrap;
-  align-content: flex-end;
-  height: 2.4rem;
+  align-items: flex-end;
   min-width: 3.6rem;
   font-size: 1.6rem;
-  line-height: 1.4rem;
-  text-align: right;
+  line-height: 1;
 }
 .loadp small {
   font-size: 0.8rem;
   color: var(--label);
-}
-.loadp .lb0 {
-  width: 100%;
-  line-height: 1rem;
-}
-.loadp {
-  flex-direction: row;
-  justify-content: flex-end;
-  align-items: baseline;
 }
 [data-theme="racing"] .num:not(.tx) .nv {
   color: var(--c, #ffb000);
