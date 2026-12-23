@@ -11,6 +11,8 @@ use super::{Cpu, Gpu, Partial};
 use serde::Deserialize;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Largest response accepted (a big machine produces a few hundred KB).
@@ -20,6 +22,8 @@ const TOTAL_TIMEOUT: Duration = Duration::from_millis(900);
 /// Pause after a failed attempt, so LHM not running costs one cheap connect every few seconds.
 const RETRY_AFTER: Duration = Duration::from_secs(5);
 const MAX_DEPTH: usize = 12;
+/// A reading older than this is not used.
+const MAX_AGE: Duration = Duration::from_secs(3);
 
 /// Why LHM could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +64,79 @@ impl Client {
                 None
             }
         }
+    }
+}
+
+type Latest = Mutex<Option<(Partial, Instant)>>;
+
+/// The reading, unless it is missing or older than [`MAX_AGE`] at `now`.
+fn fresh(latest: Option<&(Partial, Instant)>, now: Instant) -> Option<Partial> {
+    latest
+        .filter(|(_, at)| now.saturating_duration_since(*at) <= MAX_AGE)
+        .map(|(partial, _)| partial.clone())
+}
+
+/// A thread that reads LHM when asked, so a slow or missing server never delays the caller.
+/// The thread ends when this is dropped, after at most the request it is already making.
+struct Poller {
+    request: SyncSender<()>,
+    latest: Arc<Latest>,
+}
+
+impl Poller {
+    fn spawn(mut read: impl FnMut() -> Option<Partial> + Send + 'static) -> Self {
+        // One pending request at most: a slow server never builds up a queue.
+        let (request, requests) = sync_channel(1);
+        let latest = Arc::new(Latest::default());
+        let slot = Arc::downgrade(&latest);
+        let spawned = std::thread::Builder::new()
+            .name("sidedeck-lhm".into())
+            .spawn(move || {
+                while requests.recv().is_ok() && slot.strong_count() > 0 {
+                    let reading = read().map(|partial| (partial, Instant::now()));
+                    let Some(latest) = slot.upgrade() else {
+                        break;
+                    };
+                    *latest.lock().unwrap_or_else(PoisonError::into_inner) = reading;
+                }
+            });
+        if let Err(e) = spawned {
+            eprintln!("sidedeck: cannot start the LibreHardwareMonitor thread: {e}");
+        }
+        Self { request, latest }
+    }
+
+    /// The latest fresh reading, and a request for the next one. Never waits for the server.
+    fn take(&self) -> Option<Partial> {
+        let latest = self.latest.lock().unwrap_or_else(PoisonError::into_inner);
+        let reading = fresh(latest.as_ref(), Instant::now());
+        drop(latest);
+        // Full means a request is already waiting.
+        let _ = self.request.try_send(());
+        reading
+    }
+}
+
+/// The LHM source as the sampler sees it: follows the settings and never blocks.
+#[derive(Default)]
+pub struct Source {
+    poller: Option<(u16, Poller)>,
+}
+
+impl Source {
+    /// The latest reading from `port`; `None` when disabled or LHM has not answered recently.
+    pub fn read(&mut self, enabled: bool, port: u16) -> Option<Partial> {
+        if !enabled || self.poller.as_ref().is_some_and(|(p, _)| *p != port) {
+            self.poller = None;
+        }
+        if !enabled {
+            return None;
+        }
+        let (_, poller) = self.poller.get_or_insert_with(|| {
+            let mut client = Client::new(port);
+            (port, Poller::spawn(move || client.read()))
+        });
+        poller.take()
     }
 }
 
@@ -378,6 +455,107 @@ mod tests {
             {"id": 31, "Text": "Temperatures", "Children": [
               {"id": 32, "Text": "GPU Core", "Value": "40.0 \u00b0C", "Children": []}]}]}
         ]}]}"#;
+
+    fn reading(temp: f32) -> Partial {
+        Partial {
+            cpu: Cpu {
+                temp: Some(temp),
+                ..Cpu::default()
+            },
+            ..Partial::default()
+        }
+    }
+
+    /// Answers every request with a CPU temperature of `temp`.
+    fn serve(temp: u8) -> u16 {
+        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let _ = stream.read(&mut [0u8; 1024]);
+                let body = format!(
+                    r#"{{"Children":[{{"Text":"cpu","Children":[{{"Text":"Temperatures",
+                    "Children":[{{"Text":"CPU Package","Value":"{temp} C","Children":[]}}]}}]}}]}}"#
+                );
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\n\r\n{body}");
+            }
+        });
+        port
+    }
+
+    fn wait_for(mut done: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(Instant::now() < deadline, "timed out");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_server_that_never_answers_does_not_delay_the_caller() {
+        // Connections are accepted by the backlog and never answered.
+        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut source = Source::default();
+        let started = Instant::now();
+        for _ in 0..20 {
+            assert_eq!(source.read(true, port), None);
+        }
+        assert!(
+            started.elapsed() < CONNECT_TIMEOUT,
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_port_change_and_disable_and_enable_follow_the_settings() {
+        let (first, second) = (serve(41), serve(52));
+        let mut source = Source::default();
+        let temp = |p: Option<Partial>| p.and_then(|p| p.cpu.temp);
+        wait_for(|| temp(source.read(true, first)) == Some(41.0));
+        // The old port's value is not carried over.
+        assert_eq!(source.read(true, second), None);
+        wait_for(|| temp(source.read(true, second)) == Some(52.0));
+        assert_eq!(source.read(false, second), None);
+        assert!(source.poller.is_none());
+        assert_eq!(source.read(true, second), None);
+        wait_for(|| temp(source.read(true, second)) == Some(52.0));
+    }
+
+    #[test]
+    fn requests_do_not_pile_up_and_the_thread_ends_with_the_poller() {
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let alive = Arc::new(());
+        let calls = Arc::new(Mutex::new(0));
+        let (held, count) = (alive.clone(), calls.clone());
+        let poller = Poller::spawn(move || {
+            let _held = &held;
+            *count.lock().unwrap() += 1;
+            let _ = gate.recv();
+            Some(reading(50.0))
+        });
+        poller.take();
+        wait_for(|| *calls.lock().unwrap() == 1);
+        for _ in 0..10 {
+            assert_eq!(poller.take(), None);
+        }
+        drop(poller);
+        release.send(()).unwrap();
+        wait_for(|| Arc::strong_count(&alive) == 1);
+        assert_eq!(*calls.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn readings_expire() {
+        let at = Instant::now();
+        let latest = (reading(50.0), at);
+        assert_eq!(fresh(Some(&latest), at + MAX_AGE), Some(reading(50.0)));
+        let late = at + MAX_AGE + Duration::from_millis(1);
+        assert_eq!(fresh(Some(&latest), late), None);
+        assert_eq!(fresh(None, at), None);
+    }
 
     #[test]
     fn parses_cpu_package_values() {

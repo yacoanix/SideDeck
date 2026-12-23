@@ -33,6 +33,8 @@ const BYTES_PER_MB: u64 = 1024 * 1024;
 const PRIMARY_GPU: u32 = 0;
 /// Sampling period.
 const TICK: Duration = Duration::from_secs(1);
+/// Sampling starts this long before the publishing deadline.
+const SAMPLE_LEAD: Duration = Duration::from_millis(100);
 /// Ticks without an entry that keep the game's last values (a loading hitch).
 const HELD_TICKS: u8 = 2;
 /// The list of games Windows knows is read again at most this often.
@@ -423,7 +425,7 @@ struct Sampler {
     nvml: nvml::Nvml,
     cpu: cpu::CpuReader,
     service: service::Source,
-    lhm: lhm::Client,
+    lhm: lhm::Source,
     system: system::SystemReader,
     /// Name of the last foreground process looked up.
     foreground: Option<(u32, Option<String>)>,
@@ -443,7 +445,7 @@ impl Sampler {
             nvml: nvml::Nvml::default(),
             cpu: cpu::CpuReader::default(),
             service: service::Source::default(),
-            lhm: lhm::Client::new(config.lhm_port),
+            lhm: lhm::Source::default(),
             system: system::SystemReader::default(),
             foreground: None,
             gate: Gate::default(),
@@ -451,14 +453,6 @@ impl Sampler {
             games: (HashSet::new(), None),
             config,
         }
-    }
-
-    /// Switches to new settings, reconnecting the LibreHardwareMonitor client when its port changed.
-    fn apply(&mut self, config: SensorsConfig) {
-        if config.lhm_port != self.config.lhm_port {
-            self.lhm = lhm::Client::new(config.lhm_port);
-        }
-        self.config = config;
     }
 
     /// Whether the foreground process is a game. Its name and the list of games are only
@@ -499,7 +493,7 @@ impl Sampler {
         let playing = foreground.filter(|_| game);
         let own_fps = self.own_fps(&service.processes, playing);
         let own_fps = self.hold.apply(own_fps, playing, service.fps_state);
-        let lhm = self.config.lhm_enabled.then(|| self.lhm.read()).flatten();
+        let lhm = self.lhm.read(self.config.lhm_enabled, self.config.lhm_port);
         let mahm = self
             .config
             .afterburner_enabled
@@ -529,6 +523,18 @@ impl Sampler {
     }
 }
 
+/// The publishing deadline after `previous`, which was just served at `now`. Counting from the
+/// previous deadline keeps small delays from adding up. After a stall longer than a period the
+/// schedule starts over, so missed ticks are not sent in a burst.
+fn next_deadline(previous: Instant, now: Instant) -> Instant {
+    let next = previous + TICK;
+    if next > now { next } else { now + TICK }
+}
+
+fn sleep_until(at: Instant) {
+    std::thread::sleep(at.saturating_duration_since(Instant::now()));
+}
+
 /// Starts the 1 Hz sampler on its own thread and returns the receiving side. The value is
 /// `None` until the first reading is ready. The thread ends when every receiver is dropped.
 pub fn spawn_sampler(
@@ -539,16 +545,21 @@ pub fn spawn_sampler(
         .name("sidedeck-sensors".into())
         .spawn(move || {
             let mut sampler = Sampler::new(settings.borrow_and_update().clone());
+            // Sampling runs ahead of the deadline and the send waits for it, so the beat does
+            // not depend on how long the sources took.
+            let mut deadline = Instant::now() + SAMPLE_LEAD;
             loop {
-                let started = Instant::now();
+                sleep_until(deadline - SAMPLE_LEAD);
                 // Settings saved from the editor apply on the next tick.
                 if settings.has_changed().unwrap_or(false) {
-                    sampler.apply(settings.borrow_and_update().clone());
+                    sampler.config = settings.borrow_and_update().clone();
                 }
-                if tx.send(Some(Arc::new(sampler.sample()))).is_err() {
+                let snapshot = Arc::new(sampler.sample());
+                sleep_until(deadline);
+                if tx.send(Some(snapshot)).is_err() {
                     break;
                 }
-                std::thread::sleep(TICK.saturating_sub(started.elapsed()));
+                deadline = next_deadline(deadline, Instant::now());
             }
         });
     if let Err(e) = spawned {
@@ -975,6 +986,26 @@ mod tests {
             assert_eq!(hold.apply(None, pid, state), None);
             assert_eq!(hold.apply(None, Some(10), ok), None);
         }
+    }
+
+    #[test]
+    fn uneven_work_does_not_shift_the_schedule() {
+        let start = Instant::now();
+        let mut deadline = start;
+        for (tick, late_ms) in [0, 260, 3, 900, 0, 999].into_iter().enumerate() {
+            assert_eq!(deadline, start + TICK * tick as u32);
+            deadline = next_deadline(deadline, deadline + Duration::from_millis(late_ms));
+        }
+    }
+
+    #[test]
+    fn a_long_stall_skips_the_missed_ticks() {
+        let start = Instant::now();
+        let woke = start + Duration::from_millis(3_600_250);
+        let next = next_deadline(start, woke);
+        assert_eq!(next, woke + TICK);
+        assert_eq!(next_deadline(next, next), next + TICK);
+        assert_eq!(next_deadline(start, start + TICK), start + TICK * 2);
     }
 
     /// Manual check against the real machine: `cargo test live_snapshot -- --ignored --nocapture`.
