@@ -1,6 +1,7 @@
 //! Sensor snapshot: hardware readings merged per field from SideDeck's own readers (NVML, Windows
-//! counters), the optional LibreHardwareMonitor web server and MSI Afterburner, plus RTSS for the
-//! FPS and the driverless system readings (disk, network, uptime), sampled once per second.
+//! counters), the sensor service (CPU and frame rates), the optional LibreHardwareMonitor web
+//! server and MSI Afterburner, RTSS as a second FPS source and the driverless system readings
+//! (disk, network, uptime), sampled once per second.
 
 pub mod afterburner;
 pub mod catalog;
@@ -18,7 +19,8 @@ use crate::config::SensorsConfig;
 use afterburner::{GPU_INDEX_AGGREGATE, MahmData};
 use rtss::{AppFps, RtssError};
 use serde::Serialize;
-use service::ServiceState;
+use service::{FpsService, ServiceState};
+use sidedeck_sensors_ipc::{FpsList, ProcessFps};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -107,6 +109,10 @@ pub struct Ram {
 #[serde(rename_all = "camelCase")]
 pub struct Fps {
     pub value: Option<f32>,
+    /// Average over the last 30 s; only from SideDeck's own measurement.
+    pub avg: Option<f32>,
+    /// 1% low over the last 30 s; only from SideDeck's own measurement.
+    pub low: Option<f32>,
     pub app: Option<String>,
 }
 
@@ -122,6 +128,8 @@ pub struct Sources {
     pub rtss: bool,
     /// The CPU temperature and power service.
     pub cpu_service: ServiceState,
+    /// The same service's frame measurements.
+    pub fps_service: FpsService,
 }
 
 /// Device names that do not change while the app runs.
@@ -272,12 +280,48 @@ pub fn merge(layers: &[&Partial]) -> Partial {
     out
 }
 
+/// SideDeck's own measurement of the foreground application.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OwnFps {
+    pub process: ProcessFps,
+    pub app: Option<String>,
+}
+
+/// The entry of the foreground process. Nothing else is ever used: a game in the background
+/// does not show its FPS as if it were in front.
+pub fn foreground_entry(list: &FpsList, foreground: Option<u32>) -> Option<ProcessFps> {
+    let pid = foreground?;
+    list.as_slice().iter().find(|p| p.pid == pid).copied()
+}
+
+/// Own measurement first, RTSS as the fallback; no values when neither sees the foreground
+/// application present.
+fn select_fps(own: Option<&OwnFps>, rtss: &Result<Option<AppFps>, RtssError>) -> Fps {
+    let tenth = |v: f32| (v * 10.0).round() / 10.0;
+    match (own, rtss) {
+        (Some(own), _) => Fps {
+            value: Some(tenth(own.process.fps)),
+            avg: own.process.avg.map(tenth),
+            low: own.process.low1.map(tenth),
+            app: own.app.clone(),
+        },
+        (None, Ok(Some(app))) => Fps {
+            value: Some(app.fps),
+            app: Some(app.app.clone()),
+            ..Fps::default()
+        },
+        _ => Fps::default(),
+    }
+}
+
 /// Raw output of every source for one tick; `None` means the source does not answer or is
 /// disabled.
 pub struct Readings<'a> {
     pub native: Option<&'a Partial>,
     pub service: Option<&'a Partial>,
     pub service_state: ServiceState,
+    pub fps_state: FpsService,
+    pub own_fps: Option<OwnFps>,
     pub lhm: Option<&'a Partial>,
     pub mahm: Option<&'a MahmData>,
     /// `Err` when RTSS does not answer, `Ok(None)` when it runs without a hooked game.
@@ -301,13 +345,6 @@ pub fn build_snapshot(r: &Readings, names: &Names, ram: Option<(u64, u64)>) -> S
     merged.gpu.name = merged.gpu.name.or_else(|| names.gpu.clone());
     merged.cpu.name = merged.cpu.name.or_else(|| names.cpu.clone());
 
-    let fps_out = match &r.fps {
-        Ok(Some(app)) => Fps {
-            value: Some(app.fps),
-            app: Some(app.app.clone()),
-        },
-        _ => Fps::default(),
-    };
     Snapshot {
         gpu: merged.gpu,
         cpu: merged.cpu,
@@ -315,7 +352,7 @@ pub fn build_snapshot(r: &Readings, names: &Names, ram: Option<(u64, u64)>) -> S
             used_mb: ram.map(|(total, avail)| total.saturating_sub(avail) / BYTES_PER_MB),
             total_mb: ram.map(|(total, _)| total / BYTES_PER_MB),
         },
-        fps: fps_out,
+        fps: select_fps(r.own_fps.as_ref(), &r.fps),
         system: r.system.clone(),
         sources: Sources {
             native: r.native.is_some(),
@@ -323,6 +360,7 @@ pub fn build_snapshot(r: &Readings, names: &Names, ram: Option<(u64, u64)>) -> S
             afterburner: r.mahm.is_some(),
             rtss: r.fps.is_ok(),
             cpu_service: r.service_state,
+            fps_service: r.fps_state,
         },
     }
 }
@@ -336,6 +374,8 @@ struct Sampler {
     service: service::Source,
     lhm: lhm::Client,
     system: system::SystemReader,
+    /// Name of the last foreground process looked up.
+    foreground: Option<(u32, Option<String>)>,
 }
 
 impl Sampler {
@@ -350,6 +390,7 @@ impl Sampler {
             service: service::Source::default(),
             lhm: lhm::Client::new(config.lhm_port),
             system: system::SystemReader::default(),
+            foreground: None,
             config,
         }
     }
@@ -362,6 +403,19 @@ impl Sampler {
         self.config = config;
     }
 
+    /// The service's entry for the foreground window, with its executable name.
+    fn own_fps(&mut self, processes: &FpsList) -> Option<OwnFps> {
+        let process = foreground_entry(processes, win::foreground_pid())?;
+        // Looked up again only when the foreground process changes.
+        if self.foreground.as_ref().is_none_or(|f| f.0 != process.pid) {
+            self.foreground = Some((process.pid, win::process_name(process.pid)));
+        }
+        Some(OwnFps {
+            process,
+            app: self.foreground.as_ref().and_then(|f| f.1.clone()),
+        })
+    }
+
     /// Reads every enabled source once and builds a snapshot.
     fn sample(&mut self) -> Snapshot {
         let gpu = self.nvml.read();
@@ -370,7 +424,8 @@ impl Sampler {
             gpu: gpu.unwrap_or_default(),
             cpu: cpu.unwrap_or_default(),
         });
-        let (service_state, service) = self.service.read();
+        let service = self.service.read();
+        let own_fps = self.own_fps(&service.processes);
         let lhm = self.config.lhm_enabled.then(|| self.lhm.read()).flatten();
         let mahm = self
             .config
@@ -385,8 +440,10 @@ impl Sampler {
         build_snapshot(
             &Readings {
                 native: native.as_ref(),
-                service: service.as_ref(),
-                service_state,
+                service: service.cpu.as_ref(),
+                service_state: service.cpu_state,
+                fps_state: service.fps_state,
+                own_fps,
                 lhm: lhm.as_ref(),
                 mahm: mahm.as_ref(),
                 fps,
@@ -472,6 +529,8 @@ mod tests {
             native,
             service: None,
             service_state: ServiceState::NotInstalled,
+            fps_state: FpsService::NotInstalled,
+            own_fps: None,
             lhm,
             mahm,
             fps: Err(RtssError::Unavailable),
@@ -736,6 +795,56 @@ mod tests {
         assert_eq!(snap.gpu.name.as_deref(), Some("Native GPU"));
         let snap = build_snapshot(&readings(None, None, None), &names(), None);
         assert_eq!(snap.gpu.name.as_deref(), Some("Registry GPU"));
+    }
+
+    fn list(pids: &[u32]) -> FpsList {
+        let mut list = FpsList::default();
+        for &pid in pids {
+            list.push(ProcessFps {
+                pid,
+                fps: pid as f32 + 0.04,
+                avg: Some(100.0),
+                low1: Some(80.06),
+            });
+        }
+        list
+    }
+
+    #[test]
+    fn only_the_foreground_process_is_picked() {
+        let processes = list(&[10, 20]);
+        assert_eq!(foreground_entry(&processes, Some(20)).unwrap().pid, 20);
+        assert_eq!(foreground_entry(&processes, Some(30)), None);
+        assert_eq!(foreground_entry(&processes, None), None);
+    }
+
+    #[test]
+    fn own_fps_wins_over_rtss_which_is_the_fallback() {
+        let rtss = Ok(Some(AppFps {
+            fps: 30.0,
+            app: "rtss.exe".into(),
+        }));
+        let own = OwnFps {
+            process: list(&[60]).as_slice()[0],
+            app: Some("game.exe".into()),
+        };
+        let fps = select_fps(Some(&own), &rtss);
+        assert_eq!(
+            (fps.value, fps.avg, fps.low, fps.app.as_deref()),
+            (Some(60.0), Some(100.0), Some(80.1), Some("game.exe"))
+        );
+        let fallback = select_fps(None, &rtss);
+        assert_eq!(
+            (fallback.value, fallback.avg, fallback.low),
+            (Some(30.0), None, None)
+        );
+        assert_eq!(fallback.app.as_deref(), Some("rtss.exe"));
+        // No presents and no RTSS: no value, not zero.
+        assert_eq!(select_fps(None, &Ok(None)), Fps::default());
+        assert_eq!(
+            select_fps(None, &Err(RtssError::Unavailable)),
+            Fps::default()
+        );
     }
 
     /// Manual check against the real machine: `cargo test live_snapshot -- --ignored --nocapture`.

@@ -127,6 +127,7 @@ impl<D: Driver> Monitor<D> {
             temp,
             power,
             timestamp_ms,
+            fps: None,
         };
         let Some(cpu) = self.cpu else {
             return frame(State::UnsupportedCpu, None, None);

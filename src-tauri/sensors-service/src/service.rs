@@ -1,5 +1,6 @@
 //! Windows service plumbing: the SCM dispatcher, the sampling loop, install and uninstall.
 
+use crate::fps::{EtwTracer, FpsMonitor, SERVICE_SESSION, stop_session};
 use crate::location::under_program_files;
 use crate::monitor::Monitor;
 use crate::pawnio::PawnIo;
@@ -27,11 +28,12 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{PCWSTR, PWSTR};
 
-const DISPLAY_NAME: &str = "SideDeck CPU sensors";
+const DISPLAY_NAME: &str = "SideDeck sensors";
 const DESCRIPTION: &str =
-    "Reads CPU temperature and power through PawnIO while SideDeck is listening.";
+    "Reads CPU temperature, power and frame rates while SideDeck is listening.";
 /// The only privilege kept. Opening PawnIO's device needs the SYSTEM identity (its DACL allows
-/// SYSTEM and Administrators), not a privilege.
+/// SYSTEM and Administrators), and so does controlling and reading a real-time ETW session
+/// (LocalSystem is one of the accounts allowed): neither needs a privilege.
 const PRIVILEGES: &str = "SeChangeNotifyPrivilege";
 const TICK: Duration = Duration::from_secs(1);
 const PIPE_RETRY: Duration = Duration::from_secs(30);
@@ -45,7 +47,7 @@ fn wide(s: &str) -> Vec<u16> {
 }
 
 /// Running as SYSTEM from a folder a user can write to would hand them SYSTEM.
-fn protected_exe() -> Result<PathBuf, String> {
+pub(crate) fn protected_exe() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     under_program_files(&exe).ok_or_else(|| {
         format!(
@@ -113,6 +115,9 @@ fn sample_loop() {
     // SAFETY: pseudo handle of the current thread.
     unsafe { SetThreadAffinityMask(GetCurrentThread(), 1) };
     let mut monitor = Monitor::new(PawnIo::default(), crate::cpu::detect());
+    // A crash leaves the trace session running.
+    stop_session(SERVICE_SESSION);
+    let mut fps = FpsMonitor::new(EtwTracer::new(SERVICE_SESSION));
     let server = loop {
         match Server::start(&ServerOptions::service()) {
             Ok(server) => break server,
@@ -125,11 +130,15 @@ fn sample_loop() {
         let started = Instant::now();
         if server.clients() == 0 {
             monitor.idle();
+            fps.idle();
         } else {
-            server.publish(&monitor.tick(started, unix_ms()));
+            let mut frame = monitor.tick(started, unix_ms());
+            frame.fps = Some(fps.tick(started));
+            server.publish(&frame);
         }
         if stopped_within(TICK.saturating_sub(started.elapsed())) {
-            // Returning drops `monitor`, which closes the driver handle.
+            // Returning drops `monitor`, which closes the driver handle, and `fps`, which
+            // stops the trace session.
             return;
         }
     }

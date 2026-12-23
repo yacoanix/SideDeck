@@ -1,4 +1,4 @@
-//! Link between the privileged CPU sensor service and the unprivileged app: a named pipe that
+//! Link between the privileged sensor service (CPU and FPS) and the unprivileged app: a named pipe that
 //! only carries data from the service to the client. See `docs/architecture.md`.
 
 #![cfg(windows)]
@@ -8,7 +8,10 @@ mod protocol;
 mod server;
 
 pub use client::{Client, Link, Reading, ServiceProcess, query_service};
-pub use protocol::{FRAME_LEN, Frame, State};
+pub use protocol::{
+    FRAME_LEN, FpsList, FpsReport, FpsState, Frame, MAX_FPS, MAX_PROCESSES, ProcessFps, State,
+    V1_LEN,
+};
 pub use server::{Server, ServerOptions};
 
 /// Name of the Windows service.

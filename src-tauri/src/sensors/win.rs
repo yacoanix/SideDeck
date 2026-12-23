@@ -4,6 +4,9 @@
 #![allow(unsafe_code)]
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
 use windows::Win32::System::Memory::{
     FILE_MAP_READ, MEMORY_BASIC_INFORMATION, MapViewOfFile, OpenFileMappingW, UnmapViewOfFile,
     VirtualQuery,
@@ -124,6 +127,34 @@ pub fn foreground_pid() -> Option<u32> {
     }
 }
 
+/// Executable file name of a process, from a process list snapshot: the process itself is not
+/// opened, so anti-cheat protected games are never touched.
+pub fn process_name(pid: u32) -> Option<String> {
+    // SAFETY: the snapshot handle is closed below; `entry` carries its own size.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut found = None;
+        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+        while more && found.is_none() {
+            if entry.th32ProcessID == pid {
+                let len = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                found = Some(String::from_utf16_lossy(&entry.szExeFile[..len]));
+            }
+            more = Process32NextW(snapshot, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+        found
+    }
+}
+
 /// Milliseconds since boot (wraps every ~49 days), the clock RTSS timestamps use.
 pub fn tick_count() -> u32 {
     // SAFETY: no arguments.
@@ -224,4 +255,16 @@ pub fn gpu_name() -> Option<String> {
         }
     }
     best.map(|(_, name)| name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_a_process_without_opening_it() {
+        let name = process_name(std::process::id()).unwrap();
+        assert!(name.to_lowercase().ends_with(".exe"), "{name}");
+        assert_eq!(process_name(u32::MAX), None);
+    }
 }

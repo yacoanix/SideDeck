@@ -1,10 +1,11 @@
-//! The privileged half of SideDeck's CPU sensors: a Windows service that reads temperature and
-//! package power through the PawnIO driver and only ever writes them to a pipe. It takes no
-//! input from anyone.
+//! The privileged half of SideDeck's sensors: a Windows service that reads CPU temperature and
+//! package power through the PawnIO driver, measures frame rates with its own ETW session, and
+//! only ever writes them to a pipe. It takes no input from anyone.
 
 #![cfg(windows)]
 
 pub mod cpu;
+mod fps;
 mod location;
 pub mod monitor;
 mod pawnio;
@@ -12,7 +13,8 @@ mod service;
 
 use std::process::ExitCode;
 
-/// `install`, `uninstall` (both need an elevated prompt) or `service` (used by Windows).
+/// `install`, `uninstall`, `probe-fps <seconds>` (all need an elevated prompt) or `service`
+/// (used by Windows).
 pub fn run(args: impl Iterator<Item = String>) -> ExitCode {
     // SAFETY: restricts later DLL loads of this process to System32.
     let _ = unsafe {
@@ -25,7 +27,13 @@ pub fn run(args: impl Iterator<Item = String>) -> ExitCode {
         ["service"] => service::dispatch(),
         ["install"] => service::install(),
         ["uninstall"] => service::uninstall(),
-        _ => Err("usage: sidedeck-sensors.exe install | uninstall".to_owned()),
+        ["probe-fps", seconds] => match seconds.parse() {
+            Ok(seconds @ 1..=600) => service::protected_exe().and_then(|_| fps::probe(seconds)),
+            _ => Err("probe-fps takes a number of seconds from 1 to 600".to_owned()),
+        },
+        _ => {
+            Err("usage: sidedeck-sensors.exe install | uninstall | probe-fps <seconds>".to_owned())
+        }
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
