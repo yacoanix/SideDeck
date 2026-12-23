@@ -6,11 +6,22 @@ export interface AdbDevice {
   reversed: boolean;
 }
 
+export type CpuServiceState =
+  | "notInstalled"
+  | "stopped"
+  | "waiting"
+  | "untrusted"
+  | "pawnIoMissing"
+  | "unsupportedCpu"
+  | "driverError"
+  | "ok";
+
 export interface Sources {
   native: boolean;
   lhm: boolean;
   afterburner: boolean;
   rtss: boolean;
+  cpuService: CpuServiceState;
 }
 
 /** Wi-Fi mode as the PC reports it. */

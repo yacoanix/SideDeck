@@ -9,6 +9,7 @@ pub mod lhm;
 mod nvml;
 mod perf;
 pub mod rtss;
+pub mod service;
 pub mod system;
 mod win;
 mod winsys;
@@ -17,6 +18,7 @@ use crate::config::SensorsConfig;
 use afterburner::{GPU_INDEX_AGGREGATE, MahmData};
 use rtss::{AppFps, RtssError};
 use serde::Serialize;
+use service::ServiceState;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -118,6 +120,8 @@ pub struct Sources {
     pub lhm: bool,
     pub afterburner: bool,
     pub rtss: bool,
+    /// The CPU temperature and power service.
+    pub cpu_service: ServiceState,
 }
 
 /// Device names that do not change while the app runs.
@@ -257,8 +261,8 @@ impl Cpu {
     }
 }
 
-/// Merges the sources per field. `layers` is ordered by priority (native, LibreHardwareMonitor,
-/// Afterburner): the first source that has a value for a field wins. Pure.
+/// Merges the sources per field. `layers` is ordered by priority (native, sensor service,
+/// LibreHardwareMonitor, Afterburner): the first source that has a value for a field wins. Pure.
 pub fn merge(layers: &[&Partial]) -> Partial {
     let mut out = Partial::default();
     for layer in layers {
@@ -272,6 +276,8 @@ pub fn merge(layers: &[&Partial]) -> Partial {
 /// disabled.
 pub struct Readings<'a> {
     pub native: Option<&'a Partial>,
+    pub service: Option<&'a Partial>,
+    pub service_state: ServiceState,
     pub lhm: Option<&'a Partial>,
     pub mahm: Option<&'a MahmData>,
     /// `Err` when RTSS does not answer, `Ok(None)` when it runs without a hooked game.
@@ -286,6 +292,7 @@ pub fn build_snapshot(r: &Readings, names: &Names, ram: Option<(u64, u64)>) -> S
     let empty = Partial::default();
     let layers = [
         r.native.unwrap_or(&empty),
+        r.service.unwrap_or(&empty),
         r.lhm.unwrap_or(&empty),
         mahm.as_ref().unwrap_or(&empty),
     ];
@@ -315,6 +322,7 @@ pub fn build_snapshot(r: &Readings, names: &Names, ram: Option<(u64, u64)>) -> S
             lhm: r.lhm.is_some(),
             afterburner: r.mahm.is_some(),
             rtss: r.fps.is_ok(),
+            cpu_service: r.service_state,
         },
     }
 }
@@ -325,6 +333,7 @@ struct Sampler {
     names: Names,
     nvml: nvml::Nvml,
     cpu: cpu::CpuReader,
+    service: service::Source,
     lhm: lhm::Client,
     system: system::SystemReader,
 }
@@ -338,6 +347,7 @@ impl Sampler {
             },
             nvml: nvml::Nvml::default(),
             cpu: cpu::CpuReader::default(),
+            service: service::Source::default(),
             lhm: lhm::Client::new(config.lhm_port),
             system: system::SystemReader::default(),
             config,
@@ -360,6 +370,7 @@ impl Sampler {
             gpu: gpu.unwrap_or_default(),
             cpu: cpu.unwrap_or_default(),
         });
+        let (service_state, service) = self.service.read();
         let lhm = self.config.lhm_enabled.then(|| self.lhm.read()).flatten();
         let mahm = self
             .config
@@ -374,6 +385,8 @@ impl Sampler {
         build_snapshot(
             &Readings {
                 native: native.as_ref(),
+                service: service.as_ref(),
+                service_state,
                 lhm: lhm.as_ref(),
                 mahm: mahm.as_ref(),
                 fps,
@@ -457,6 +470,8 @@ mod tests {
     ) -> Readings<'a> {
         Readings {
             native,
+            service: None,
+            service_state: ServiceState::NotInstalled,
             lhm,
             mahm,
             fps: Err(RtssError::Unavailable),
@@ -657,6 +672,25 @@ mod tests {
         assert_eq!(snap.cpu.cores[1].load, Some(12.0));
         assert_eq!(snap.cpu.name.as_deref(), Some("Test CPU"));
         assert!(snap.sources.native && snap.sources.lhm && snap.sources.afterburner);
+    }
+
+    #[test]
+    fn the_service_beats_the_third_party_sources_for_cpu_readings() {
+        let (l, data) = (lhm_partial(), sample_data());
+        let mut service = Partial::default();
+        service.cpu.temp = Some(55.0);
+        let r = Readings {
+            service: Some(&service),
+            service_state: ServiceState::Ok,
+            ..readings(None, Some(&l), Some(&data))
+        };
+        let snap = build_snapshot(&r, &names(), None);
+        assert_eq!(snap.cpu.temp, Some(55.0));
+        // What the service misses still comes from the others.
+        assert_eq!(snap.cpu.power, Some(47.0));
+        assert_eq!(snap.sources.cpu_service, ServiceState::Ok);
+        let json = serde_json::to_value(&snap).unwrap();
+        assert_eq!(json["sources"]["cpuService"], "ok");
     }
 
     #[test]

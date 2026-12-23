@@ -55,6 +55,9 @@
         {available(status.sources.afterburner)}, {t("status.rtss")}
         {available(status.sources.rtss)}
       </li>
+      <li>
+        {t("status.cpuService")}: {t(`status.cpuService.${status.sources.cpuService}`)}
+      </li>
       <li>{t("pairing.title")}: {t("status.paired", { count: status.pairedDevices })}</li>
     </ul>
   {/if}

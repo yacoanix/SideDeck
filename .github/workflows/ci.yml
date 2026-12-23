@@ -55,13 +55,13 @@ jobs:
       - run: pnpm version:check
       - name: cargo fmt
         working-directory: src-tauri
-        run: cargo fmt --check
+        run: cargo fmt --all --check
       - name: cargo clippy
         working-directory: src-tauri
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
       - name: cargo test
         working-directory: src-tauri
-        run: cargo test
+        run: cargo test --workspace
 
   audit:
     runs-on: ubuntu-22.04

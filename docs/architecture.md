@@ -210,7 +210,7 @@ WebView, and a re-pairing simply replaces the native one. When the PC revokes th
   },
   "ram": { "usedMb": 20667, "totalMb": 32768 },
   "fps": { "value": 143.9, "app": "game.exe" },
-  "sources": { "native": true, "lhm": false, "afterburner": true, "rtss": true }
+  "sources": { "native": true, "lhm": false, "afterburner": true, "rtss": true, "cpuService": "ok" }
 }
 ```
 
@@ -306,7 +306,8 @@ shows its black overlay.
 
 The device can only ask "press button `<id>`". Everything executed is defined in the PC's local
 config. Localhost by default, token always (even over USB), TLS + pinning on both USB and Wi-Fi, `Origin`/`Host`
-checks, no drivers, no admin rights. See [SECURITY.md](../SECURITY.md).
+checks, no admin rights in the app, and one kernel driver
+(PawnIO) used only by the separate sensor service below. See [SECURITY.md](../SECURITY.md).
 
 ## Burn-in protection
 
@@ -315,6 +316,117 @@ minutes per cycle, no transition); the panel goes fully black while the WebSocke
 disconnected (tap to see the reason) and releases its wake lock; labels and frames are dim, only
 changing values are bright, never pure white; screen off when the PC is off, locked or the device is disconnected;
 screensaver optional and off by default; a warning only for OLED/AMOLED screens.
+
+## CPU sensor service
+
+`sidedeck-sensors.exe` (`src-tauri/sensors-service`) is a small Windows service, without Tauri, that
+reads CPU temperature and package power through the [PawnIO](https://pawnio.eu) driver. It is the one
+approved exception to "no drivers, no admin": the app stays unprivileged and never installs, starts
+or elevates it. The pipe protocol, server and client are in `src-tauri/sensors-ipc`.
+
+```
+PawnIO.sys <- PawnIOLib.dll <- sidedeck-sensors.exe (LocalSystem) -> named pipe -> SideDeck (user)
+```
+
+### What is read
+
+- Only AMD family 17h, 19h and 1Ah models that Linux `k10temp` names (`cpu.rs`). Anything else
+  reports "unsupported" and the driver is never opened. Intel is not implemented: it would be a
+  second `Supported` variant using the official `IntelMSR` module, once it can be tested.
+- Temperature: Tctl (SMN `0x59800`) minus k10temp's offset for the few models that have one, held
+  under `Global\Access_PCI` (100 ms timeout; the sample is skipped when it is not obtained).
+- Power: RAPL package energy (MSR `0xC001029B`, unit `0xC0010299`) divided by the time between
+  samples. The thread is pinned to one processor, so on a multi-socket board it is one socket.
+- Module: the official signed `AMDFamily17.bin` (`sensors-service/module/`), only its two read
+  functions. No write function is called and no other module is shipped.
+- 1 Hz, only while a pipe client is connected; otherwise the driver handle is closed.
+- On a driver error the handle is closed and the next attempt waits 5 s, doubling up to 5 minutes.
+
+### Privileges
+
+PawnIO's device has the DACL `D:P(A;;GA;;;SY)(A;;GA;;;BA)` (from its INF), so the reader has to be
+SYSTEM or an administrator. The service runs as **LocalSystem** with:
+
+- `RequiredPrivileges` = `SeChangeNotifyPrivilege` only (the SCM removes every other privilege). The
+  PawnIO driver source performs no privilege check.
+- Service SID type **unrestricted**. A restricted SID gives a write-restricted token, which the
+  device's DACL would refuse, because the device is opened for reading and writing.
+
+Rejected: `LocalService` or a virtual account (the device refuses them); loosening the device ACL
+(it would open the driver to more processes).
+
+It refuses to install or run unless its own exe, with links resolved, is under Program Files.
+`PawnIOLib.dll` is loaded only from the `InstallLocation` of PawnIO's HKLM uninstall entry, only if
+that is under Program Files, and only with a valid Authenticode signature from `namazso.eu`
+(organization `namazso`). Pinning a file hash was rejected: every PawnIO update would break it.
+Revocation is not checked online. Talking to the driver with `DeviceIoControl` directly, without the
+DLL, was rejected for now: the DLL is PawnIO's public interface.
+
+### Pipe
+
+`\\.\pipe\SideDeck.Sensors.v1`, outbound only (`PIPE_ACCESS_OUTBOUND`), byte mode, remote clients
+rejected, first-instance flag, 4 instances, 256-byte buffer. DACL:
+
+```
+D:P(A;;GA;;;SY)(A;;0x120089;;;IU)
+```
+
+SYSTEM has full control; interactive users get `FILE_GENERIC_READ`, which does not include
+`FILE_CREATE_PIPE_INSTANCE`. The service never reads from a client. Each instance has its own thread
+with a 500 ms write timeout, after which the client is disconnected.
+
+Frames are 24 bytes, little-endian, one per second:
+
+| offset | size | field                                                     |
+| ------ | ---- | --------------------------------------------------------- |
+| 0      | 4    | magic `SDSN`                                              |
+| 4      | 2    | version (1)                                               |
+| 6      | 1    | state: 0 ok, 1 unsupported CPU, 2 PawnIO missing, 3 error |
+| 7      | 1    | flags: bit 0 temperature present, bit 1 power present     |
+| 8      | 4    | temperature, degrees Celsius (f32, -55 to 150)            |
+| 12     | 4    | package power, watts (f32, 0 to 1500)                     |
+| 16     | 8    | Unix time in milliseconds (u64)                           |
+
+The app rejects any other size, magic, version, state, flag or out-of-range value and drops the
+connection; frames more than 5 s away from the clock are ignored. Before reading it checks that the
+pipe's server process id (`GetNamedPipeServerProcessId`) is the pid the service control manager
+reports for `SideDeckSensors`, and it opens the pipe with anonymous impersonation level.
+
+### Threat model
+
+| Threat                                           | Answer                                                                                       |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| A user process asks the service to do something  | There is no input: outbound pipe, no parameters, no control codes besides stop and shutdown  |
+| The tablet reaches the service                   | It cannot; only the app reads the pipe, and remote pipe clients are rejected                 |
+| Replacing the exe or DLL to gain SYSTEM          | Program Files only, quoted service path, DLL signature, imports and loads from System32      |
+| Another program poses as the service             | Server pid check against the SCM; first-instance flag                                        |
+| A program takes the pipe name before the service | The service retries; the app ignores the impostor (sensors unavailable)                      |
+| A client stops reading or takes every instance   | Write timeout. A local program can still deny the sensors to others; accepted                |
+| A program holds `Access_PCI`                     | Temperature samples are skipped                                                              |
+| Bugs in PawnIO itself                            | Out of our hands; any administrator process can already open it. Only the signed module runs |
+
+The mutex is created with full access for everyone, as other monitoring tools do and expect.
+
+### Installing by hand (testers)
+
+The installer does not do this yet. It needs PawnIO installed, and an elevated prompt:
+
+```
+cargo build --release -p sidedeck-sensors          (in src-tauri, not elevated)
+mkdir "%ProgramFiles%\SideDeck Sensors"
+copy target\release\sidedeck-sensors.exe "%ProgramFiles%\SideDeck Sensors\"
+"%ProgramFiles%\SideDeck Sensors\sidedeck-sensors.exe" install
+sc start SideDeckSensors
+```
+
+To remove it:
+
+```
+"%ProgramFiles%\SideDeck Sensors\sidedeck-sensors.exe" uninstall
+rmdir /s /q "%ProgramFiles%\SideDeck Sensors"
+```
+
+PawnIO stays installed.
 
 ## Data sources
 
@@ -341,7 +453,8 @@ SideDeck reads what Windows and the display driver expose without drivers or adm
   `\Processor Frequency` (opened with `PdhAddEnglishCounterW`, independent of the Windows language).
   Per-thread clocks are not available natively.
 - **RAM** from `GlobalMemoryStatusEx`; CPU and GPU names from the registry.
-- CPU temperature and power need a kernel driver and are `null` natively.
+- CPU temperature and power need a kernel driver: they come from the sensor service (below) or, if
+  it is not there, from the optional sources.
 
 ### LibreHardwareMonitor (optional)
 
@@ -358,8 +471,9 @@ for 5 s, so LHM not running costs almost nothing.
 
 ### Merging
 
-Each field is taken from the first source that has a value: native, then LibreHardwareMonitor, then
-Afterburner (so CPU temperature/power come from LHM, else Afterburner). Per-thread entries are merged
+Each field is taken from the first source that has a value: native, then the sensor service, then
+LibreHardwareMonitor, then Afterburner (so CPU temperature/power come from the service, else LHM,
+else Afterburner). Per-thread entries are merged
 by index. The registry names are the last resort. FPS only comes from RTSS. `sources` tells which
 sources currently answer; the optional ones can be disabled in `config.json`:
 
