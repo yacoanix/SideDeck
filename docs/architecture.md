@@ -475,6 +475,27 @@ fallback when there is no such entry. With neither, the value is empty, never ze
 process's. Presents made by a child process of the foreground application are **not** attributed to it
 (walking parent pids would give the desktop every game Explorer launched).
 
+**Games only.** The app shows FPS only for a game in the foreground, so the desktop shows none
+(`src-tauri/src/sensors/gate.rs`; the service is not involved). In order:
+
+1. Never for a fixed list of programs that are not games: browsers, Explorer and shell hosts,
+   terminals, SideDeck, animated wallpapers, video players, chat apps and launchers.
+2. Yes if Windows knows the executable as a game: its file name matches that of a
+   `MatchedExeFullPath` under `HKCU\System\GameConfigStore\Children` (read only, at most once a
+   minute, when the foreground process changes).
+3. Yes if its window covers its whole monitor (exclusive or borderless full screen). A maximized
+   window with a title bar or sizing border does not count, also with an auto-hidden taskbar.
+4. Otherwise no value.
+
+When the game's entry is missing for a moment (a loading hitch), the app repeats its last values for
+at most 2 samples, only for that same process and while the service still reports OK.
+
+An accepted process stays accepted while it is in the foreground. While the service measures frames
+the same rule applies to the RivaTuner fallback; without that measurement RivaTuner is shown as
+before. Limits: a windowed game Windows does not know shows "--"; a program not on the list counts
+when it is full screen; matching is by file name, so a generic name such as `javaw.exe` (listed for
+Minecraft) accepts every program of that name.
+
 **What the service sees and sends.** ETW gives it, for every process of every user, when it presents
 (with window and swap chain addresses, which are used as opaque keys). It does not see frame contents,
 window titles or input, and it sends only pids and frame rates. Any interactive user of the PC can read

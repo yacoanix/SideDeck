@@ -6,6 +6,7 @@
 pub mod afterburner;
 pub mod catalog;
 mod cpu;
+mod gate;
 pub mod lhm;
 mod nvml;
 mod perf;
@@ -17,11 +18,12 @@ mod winsys;
 
 use crate::config::SensorsConfig;
 use afterburner::{GPU_INDEX_AGGREGATE, MahmData};
+use gate::Gate;
 use rtss::{AppFps, RtssError};
 use serde::Serialize;
 use service::{FpsService, ServiceState};
 use sidedeck_sensors_ipc::{FpsList, ProcessFps};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
@@ -31,6 +33,10 @@ const BYTES_PER_MB: u64 = 1024 * 1024;
 const PRIMARY_GPU: u32 = 0;
 /// Sampling period.
 const TICK: Duration = Duration::from_secs(1);
+/// Ticks without an entry that keep the game's last values (a loading hitch).
+const HELD_TICKS: u8 = 2;
+/// The list of games Windows knows is read again at most this often.
+const GAMES_REFRESH: Duration = Duration::from_secs(60);
 
 /// Everything the panel can display, as sent over the WebSocket. Missing values are `null`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -287,6 +293,37 @@ pub struct OwnFps {
     pub app: Option<String>,
 }
 
+/// Bridges short gaps in the service's entries for one process.
+#[derive(Debug, Default)]
+struct Hold {
+    last: Option<OwnFps>,
+    missing: u8,
+}
+
+impl Hold {
+    /// `own` is this tick's entry and `pid` the foreground game. The last entry of that same
+    /// process is repeated for at most [`HELD_TICKS`] ticks while the service still measures.
+    fn apply(
+        &mut self,
+        own: Option<OwnFps>,
+        pid: Option<u32>,
+        service: FpsService,
+    ) -> Option<OwnFps> {
+        if own.is_some() {
+            self.missing = 0;
+            self.last.clone_from(&own);
+            return own;
+        }
+        let same = self.last.as_ref().map(|l| l.process.pid) == pid;
+        if service == FpsService::Ok && same && self.missing < HELD_TICKS {
+            self.missing += 1;
+            return self.last.clone();
+        }
+        self.last = None;
+        None
+    }
+}
+
 /// The entry of the foreground process. Nothing else is ever used: a game in the background
 /// does not show its FPS as if it were in front.
 pub fn foreground_entry(list: &FpsList, foreground: Option<u32>) -> Option<ProcessFps> {
@@ -311,6 +348,20 @@ fn select_fps(own: Option<&OwnFps>, rtss: &Result<Option<AppFps>, RtssError>) ->
             ..Fps::default()
         },
         _ => Fps::default(),
+    }
+}
+
+/// While the service measures frames, RTSS is held to the same games-only rule; otherwise a
+/// browser would come back through it. Without that measurement RTSS is left as it is.
+fn gate_rtss(
+    rtss: Result<Option<AppFps>, RtssError>,
+    service: FpsService,
+    allowed: bool,
+) -> Result<Option<AppFps>, RtssError> {
+    if service == FpsService::Ok && !allowed {
+        rtss.map(|_| None)
+    } else {
+        rtss
     }
 }
 
@@ -376,6 +427,10 @@ struct Sampler {
     system: system::SystemReader,
     /// Name of the last foreground process looked up.
     foreground: Option<(u32, Option<String>)>,
+    gate: Gate,
+    hold: Hold,
+    /// Executable names Windows lists as games, and when they were read.
+    games: (HashSet<String>, Option<Instant>),
 }
 
 impl Sampler {
@@ -391,6 +446,9 @@ impl Sampler {
             lhm: lhm::Client::new(config.lhm_port),
             system: system::SystemReader::default(),
             foreground: None,
+            gate: Gate::default(),
+            hold: Hold::default(),
+            games: (HashSet::new(), None),
             config,
         }
     }
@@ -403,15 +461,26 @@ impl Sampler {
         self.config = config;
     }
 
-    /// The service's entry for the foreground window, with its executable name.
-    fn own_fps(&mut self, processes: &FpsList) -> Option<OwnFps> {
-        let process = foreground_entry(processes, win::foreground_pid())?;
-        // Looked up again only when the foreground process changes.
-        if self.foreground.as_ref().is_none_or(|f| f.0 != process.pid) {
-            self.foreground = Some((process.pid, win::process_name(process.pid)));
+    /// Whether the foreground process is a game. Its name and the list of games are only
+    /// looked up again when the foreground process changes.
+    fn foreground_game(&mut self, pid: Option<u32>) -> bool {
+        if let Some(pid) = pid
+            && self.foreground.as_ref().is_none_or(|f| f.0 != pid)
+        {
+            self.foreground = Some((pid, win::process_name(pid)));
+            if self.games.1.is_none_or(|at| at.elapsed() >= GAMES_REFRESH) {
+                self.games = (win::registered_games(), Some(Instant::now()));
+            }
         }
+        let name = self.foreground.as_ref().and_then(|f| f.1.as_deref());
+        self.gate
+            .allows(pid, name, &self.games.0, win::foreground_window().as_ref())
+    }
+
+    /// The service's entry for the foreground game, with its executable name.
+    fn own_fps(&self, processes: &FpsList, pid: Option<u32>) -> Option<OwnFps> {
         Some(OwnFps {
-            process,
+            process: foreground_entry(processes, pid)?,
             app: self.foreground.as_ref().and_then(|f| f.1.clone()),
         })
     }
@@ -425,7 +494,11 @@ impl Sampler {
             cpu: cpu.unwrap_or_default(),
         });
         let service = self.service.read();
-        let own_fps = self.own_fps(&service.processes);
+        let foreground = win::foreground_pid();
+        let game = self.foreground_game(foreground);
+        let playing = foreground.filter(|_| game);
+        let own_fps = self.own_fps(&service.processes, playing);
+        let own_fps = self.hold.apply(own_fps, playing, service.fps_state);
         let lhm = self.config.lhm_enabled.then(|| self.lhm.read()).flatten();
         let mahm = self
             .config
@@ -437,6 +510,7 @@ impl Sampler {
         } else {
             Err(RtssError::Unavailable)
         };
+        let fps = gate_rtss(fps, service.fps_state, game);
         build_snapshot(
             &Readings {
                 native: native.as_ref(),
@@ -845,6 +919,62 @@ mod tests {
             select_fps(None, &Err(RtssError::Unavailable)),
             Fps::default()
         );
+    }
+
+    #[test]
+    fn rtss_follows_the_games_only_rule_while_the_service_measures() {
+        let rtss = || {
+            Ok(Some(AppFps {
+                fps: 30.0,
+                app: "chrome.exe".into(),
+            }))
+        };
+        assert_eq!(gate_rtss(rtss(), FpsService::Ok, false), Ok(None));
+        assert_eq!(gate_rtss(rtss(), FpsService::Ok, true), rtss());
+        for state in [
+            FpsService::NotInstalled,
+            FpsService::ServiceOutdated,
+            FpsService::Error,
+        ] {
+            assert_eq!(gate_rtss(rtss(), state, false), rtss());
+        }
+        let absent = Err(RtssError::Unavailable);
+        assert_eq!(gate_rtss(absent.clone(), FpsService::Ok, false), absent);
+    }
+
+    #[test]
+    fn a_short_gap_keeps_the_last_value_of_the_same_process_only() {
+        let own = |pid| {
+            Some(OwnFps {
+                process: list(&[pid]).as_slice()[0],
+                app: None,
+            })
+        };
+        let ok = FpsService::Ok;
+        let mut hold = Hold::default();
+        assert_eq!(hold.apply(None, Some(10), ok), None);
+        assert_eq!(hold.apply(own(10), Some(10), ok), own(10));
+        assert_eq!(hold.apply(None, Some(10), ok), own(10));
+        assert_eq!(hold.apply(None, Some(10), ok), own(10));
+        assert_eq!(hold.apply(None, Some(10), ok), None);
+        assert_eq!(hold.apply(None, Some(10), ok), None);
+        // A new entry starts the count again.
+        hold.apply(own(10), Some(10), ok);
+        hold.apply(None, Some(10), ok);
+        hold.apply(own(10), Some(10), ok);
+        hold.apply(None, Some(10), ok);
+        assert_eq!(hold.apply(None, Some(10), ok), own(10));
+        // Never to another process, no game in front, or a service that stopped measuring.
+        for (pid, state) in [
+            (Some(20), ok),
+            (None, ok),
+            (Some(10), FpsService::Error),
+            (Some(10), FpsService::Waiting),
+        ] {
+            hold.apply(own(10), Some(10), ok);
+            assert_eq!(hold.apply(None, pid, state), None);
+            assert_eq!(hold.apply(None, Some(10), ok), None);
+        }
     }
 
     /// Manual check against the real machine: `cargo test live_snapshot -- --ignored --nocapture`.
