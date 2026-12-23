@@ -6,6 +6,7 @@ use crate::error::{AppError, Result};
 use crate::images;
 use crate::lan::LanStatus;
 use crate::security::pair_tag;
+use crate::security::qr::{self, QrMatrix};
 use crate::sensors::Sources;
 use crate::sensors::catalog::SensorInfo;
 use crate::state::{AdbDevice, AppState, lock};
@@ -45,6 +46,8 @@ pub struct PairingCode {
     /// with the code so it can authenticate this PC before sending the code.
     pub tag: String,
     pub expires_in_secs: u64,
+    /// The pairing QR; absent while Wi-Fi mode is not serving.
+    pub qr: Option<QrMatrix>,
 }
 
 /// Returns the current server, adb, pairing and sensor-source status.
@@ -78,7 +81,15 @@ pub fn new_pairing_code(state: State<'_, Arc<AppState>>) -> Result<PairingCode> 
     let issued = issue_pairing_code(&state)?;
     #[cfg(debug_assertions)]
     crate::devpair::announce("editor", &issued);
-    Ok(issued.0)
+    let (mut code, fingerprint) = issued;
+    let listening = lock(&state.runtime).lan.listening.clone();
+    code.qr = qr::for_listeners(
+        &code.code,
+        &fingerprint,
+        &listening,
+        &crate::lan::discovery::pc_name(),
+    );
+    Ok(code)
 }
 
 /// Generates a pairing code through the one real code path (expiry and lockout included).
@@ -90,6 +101,7 @@ pub(crate) fn issue_pairing_code(state: &AppState) -> Result<(PairingCode, [u8; 
         tag: pair_tag(&code, &fingerprint),
         code,
         expires_in_secs: ttl.as_secs(),
+        qr: None,
     };
     Ok((issued, fingerprint))
 }

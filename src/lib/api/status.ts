@@ -69,6 +69,8 @@ export interface PairingCode {
   /** Four Crockford base32 characters typed with the code so the device can authenticate this PC. */
   tag: string;
   expiresInSecs: number;
+  /** The pairing QR (rows of `0`/`1` modules); null while Wi-Fi mode is not serving. */
+  qr: { rows: string[] } | null;
 }
 
 /** Error shape serialized by the Rust `AppError`. */

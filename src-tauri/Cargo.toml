@@ -47,6 +47,8 @@ tauri-plugin-dialog = "2"
 # Button images: only the four accepted input formats; SVG without fonts or embedded rasters.
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 resvg = { version = "0.51", default-features = false }
+# Pairing QR: a small dependency-free encoder (MIT, Nayuki).
+qrcodegen = "1.8"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [

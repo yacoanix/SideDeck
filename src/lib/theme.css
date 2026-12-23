@@ -8,6 +8,9 @@
   --color-accent: #ff9f1a;
   --color-warn: #ffb347;
   --color-danger: #ff6b6b;
+  /* A QR is read by a camera: dark on light, whatever the theme. */
+  --color-qr-light: #ffffff;
+  --color-qr-dark: #000000;
   --font-sans: system-ui, sans-serif;
   --font-mono: ui-monospace, Consolas, monospace;
 }

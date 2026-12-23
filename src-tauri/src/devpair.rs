@@ -64,6 +64,7 @@ mod tests {
             code: "123456".into(),
             tag: "K7QF".into(),
             expires_in_secs: 120,
+            qr: None,
         };
         let block = format_block("usb", &code, &[0xAB; 32]);
         assert!(block.starts_with("[dev] pairing code (usb): 123456-K7QF"));
