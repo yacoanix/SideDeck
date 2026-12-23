@@ -13,23 +13,13 @@
   --td: 1000ms;
   --te: linear;
 }
-[data-theme="terminal"] {
-  --card: #010901;
-  --line: #0d3a1a;
-  --label: #1c8a41;
-  --value: #5af58f;
-  --accent: #39ff88;
-  --fill: #1fa850;
-  --bar: #06180b;
-  --warn: #ffcf40;
-}
 html,
 body {
   margin: 0;
   height: 100%;
   background: var(--bg);
   color: var(--value);
-  font-family: sans-serif;
+  font-family: var(--font, sans-serif);
   font-size: clamp(12px, 2vmin, 22px);
   font-variant-numeric: tabular-nums;
   overflow: hidden;

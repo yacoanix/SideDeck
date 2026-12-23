@@ -9,10 +9,13 @@ export const PANEL_NAV = 39.4;
 
 /** Moves the panel's document-level rules to the shadow host of the preview. */
 export function scopePanelCss(css: string): string {
-  return css
-    .replace(/\[data-theme="terminal"\]/g, ':host([data-theme="terminal"])')
-    .replace(/:root\b/g, ":host")
-    .replace(/^html,\s*\r?\nbody\b/m, ":host");
+  return (
+    css
+      // A theme's `body` rule is a host rule too: a shadow root has no body.
+      .replace(/(\[data-theme\^?="[A-Za-z]+"\])(\s+body\b)?/g, ":host($1)")
+      .replace(/:root\b/g, ":host")
+      .replace(/^html,\s*\r?\nbody\b/m, ":host")
+  );
 }
 
 /** A made-up reading in the shape the PC sends to the panel (display only). */

@@ -313,6 +313,7 @@
   var layoutSig = "";
   var micEls = [];
   var micMuted = false;
+  var theme = "dark"; // the look of dials and rings, fixed while a layout is built
   var folders = []; // open folder pages, innermost last
   var topPages = [];
   var topDom = Object.create(null); // top-level page id -> index in `pages`
@@ -434,7 +435,7 @@
       var item = items[n];
       if (!item || typeof item !== "object") continue;
       try {
-        var ind = SDInd.build(item);
+        var ind = SDInd.build(item, theme);
         var cells = C.cssArea(C.place(item, n, columns));
         ind.node.style.gridColumn = cells.column;
         ind.node.style.gridRow = cells.row;
@@ -531,12 +532,11 @@
       loadedBuild = layout.build;
     }
     SDInd.setAnimation(layout.animation);
-    document.documentElement.setAttribute(
-      "data-theme",
-      layout.theme === "terminal" ? "terminal" : "dark",
-    );
-    if (raw === layoutSig) return;
-    layoutSig = raw;
+    theme = window.SDFaces.themeName(layout.theme);
+    document.documentElement.setAttribute("data-theme", theme);
+    var sig = theme + raw; // another theme draws other faces: rebuild
+    if (sig === layoutSig) return;
+    layoutSig = sig;
     var list = Array.isArray(layout.pages) ? layout.pages : [];
     topPages = list;
     pruneImages(list);

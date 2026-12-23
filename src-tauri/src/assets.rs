@@ -20,6 +20,8 @@ macro_rules! asset {
 static ASSETS: &[Asset] = &[
     asset!("/", "text/html; charset=utf-8", "index.html"),
     asset!("/panel.css", "text/css; charset=utf-8", "panel.css"),
+    asset!("/themes.css", "text/css; charset=utf-8", "themes.css"),
+    asset!("/faces.js", "text/javascript; charset=utf-8", "faces.js"),
     asset!("/core.js", "text/javascript; charset=utf-8", "core.js"),
     asset!(
         "/indicators.js",
@@ -82,6 +84,14 @@ mod tests {
         for src in html.split("src=\"").skip(1) {
             let file = src.split('"').next().unwrap();
             assert!(find(&format!("/{file}")).is_some(), "{file}");
+        }
+    }
+
+    #[test]
+    fn every_panel_stylesheet_the_page_loads_is_embedded() {
+        let html = std::str::from_utf8(find("/").unwrap().bytes).unwrap();
+        for file in ["panel.css", "themes.css"] {
+            assert!(html.contains(file) && find(&format!("/{file}")).is_some());
         }
     }
 

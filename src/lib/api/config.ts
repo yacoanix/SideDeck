@@ -1,7 +1,17 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-export type Theme = "terminal" | "dark";
+/** Looks of the tablet panel, in the order the settings list them. Mirrors the Rust `Theme`. */
+export const THEMES = [
+  "dark",
+  "sport",
+  "classic",
+  "classicDay",
+  "aviation",
+  "hifi",
+  "racing",
+] as const;
+export type Theme = (typeof THEMES)[number];
 /** How the panel animates value changes (display only). */
 export type Animation = "continuous" | "smooth" | "off";
 export type MediaKey =
