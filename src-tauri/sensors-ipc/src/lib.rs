@@ -1,13 +1,17 @@
 //! Link between the privileged sensor service (CPU and FPS) and the unprivileged app: a named pipe that
-//! only carries data from the service to the client. See `docs/architecture.md`.
+//! only carries data from the service to the client, plus the little both sides need to know about
+//! installation (protected folders, the bundled PawnIO setup). See `docs/architecture.md`.
 
 #![cfg(windows)]
 
 mod client;
+mod location;
+pub mod pawnio_setup;
 mod protocol;
 mod server;
 
 pub use client::{Client, Link, Reading, ServiceProcess, query_service};
+pub use location::{is_inside, program_files, under_program_files};
 pub use protocol::{
     FRAME_LEN, FpsList, FpsReport, FpsState, Frame, MAX_FPS, MAX_PROCESSES, ProcessFps, State,
     V1_LEN,

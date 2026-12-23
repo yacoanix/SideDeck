@@ -1,4 +1,4 @@
-//! "Is this under Program Files?", for the service's own exe and for the PawnIO library.
+//! "Is this under Program Files?", for everything that runs elevated.
 
 use std::path::{Path, PathBuf};
 use windows::Win32::System::Com::CoTaskMemFree;
@@ -15,8 +15,9 @@ pub fn program_files() -> Option<PathBuf> {
     }
 }
 
-/// Both paths must already be canonical.
-fn is_inside(path: &Path, folder: &Path) -> bool {
+/// Compares whole components, ignoring case. Both paths must already be canonical (or at least
+/// free of `..`).
+pub fn is_inside(path: &Path, folder: &Path) -> bool {
     let lower = |p: &Path| {
         p.components()
             .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
