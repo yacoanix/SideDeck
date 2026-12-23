@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 
-import { errorMessage, getStatus, newPairingCode } from "./status";
+import { errorMessage, getStatus, installPawnIo, newPairingCode, openReleasesPage } from "./status";
 
 describe("status api", () => {
   beforeEach(() => invoke.mockReset());
@@ -18,6 +18,16 @@ describe("status api", () => {
     expect(issued.code).toBe("123456");
     expect(issued.tag).toBe("PWN5");
     expect(invoke).toHaveBeenLastCalledWith("new_pairing_code");
+  });
+
+  it("sends nothing with the setup commands", async () => {
+    invoke.mockResolvedValueOnce("openedWebsite");
+    expect(await installPawnIo()).toBe("openedWebsite");
+    expect(invoke).toHaveBeenLastCalledWith("install_pawnio");
+
+    invoke.mockResolvedValueOnce(undefined);
+    await openReleasesPage();
+    expect(invoke).toHaveBeenLastCalledWith("open_releases_page");
   });
 
   it("extracts the message of a serialized AppError", () => {

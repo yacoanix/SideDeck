@@ -1,6 +1,6 @@
 //! CPU temperature, package power and frame rates from the SideDeck sensor service
 //! (`sidedeck-sensors.exe`), read over its one-way pipe. The app never installs, starts or elevates
-//! anything, and never sends the service anything.
+//! anything from here (see `setup`), and never sends the service anything.
 
 use super::{Cpu, Gpu, Partial};
 use serde::Serialize;
