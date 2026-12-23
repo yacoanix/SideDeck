@@ -91,19 +91,136 @@ export function materialize(page: Page): Page {
   };
 }
 
+/** Why a page cannot take explicit placements, or `null` when it can. An index-based page may hold
+ * more buttons than cells or than `MAX_ELEMENTS`; the PC refuses that once they are placed. */
+function unplaceable(page: Page): "count" | "grid" | null {
+  if (usesPlacement(page)) return null;
+  if (page.buttons.length > MAX_ELEMENTS) return "count";
+  return elements(page).every((e) => inGrid(e.rect, page.columns, page.rows)) ? null : "grid";
+}
+
 /** Moves or resizes an element; `null` if it would leave the grid, overlap or get too small. */
 export function setRect(page: Page, id: string, rect: Rect): Page | null {
   const element = elements(page).find((e) => e.id === id);
   if (!element || rect.w < element.min.w || rect.h < element.min.h) return null;
-  if (!fits(page, rect, id)) return null;
+  if (!fits(page, rect, id) || unplaceable(page)) return null;
   const full = materialize(page);
   return element.kind === "button"
     ? { ...full, buttons: full.buttons.map((b) => (b.id === id ? { ...b, ...rect } : b)) }
     : { ...full, indicators: full.indicators.map((i) => (i.id === id ? { ...i, ...rect } : i)) };
 }
 
-export function removeElement(page: Page, id: string): Page {
+/** What moving, swapping or resizing an element would do to the page. */
+export type Arrangement =
+  | { kind: "none" }
+  | { kind: "move" | "resize"; page: Page }
+  | { kind: "swap"; page: Page; other: string }
+  | { kind: "blocked"; reason: "blocked" | "swap" | "count" | "grid" };
+
+const BLOCKED: Arrangement = { kind: "blocked", reason: "blocked" };
+
+const sameRect = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+
+function placedAs(page: Page, id: string, rect: Rect, kind: "move" | "resize"): Arrangement {
+  const element = elements(page).find((e) => e.id === id);
+  if (!element) return BLOCKED;
+  if (sameRect(element.rect, rect)) return { kind: "none" };
+  const reason = unplaceable(page);
+  const next = setRect(page, id, rect);
+  if (next) return { kind, page: next };
+  return reason && fits(page, rect, id) ? { kind: "blocked", reason } : BLOCKED;
+}
+
+/** Where two elements go when they trade places, each keeping its size: first one another's top
+ * left corner; for two in the same row or column, also their order reversed within the same span. */
+function swapRects(a: Rect, b: Rect): [Rect, Rect][] {
+  const out: [Rect, Rect][] = [
+    [
+      { ...a, x: b.x, y: b.y },
+      { ...b, x: a.x, y: a.y },
+    ],
+  ];
+  for (const [axis, across, size] of [
+    ["x", "y", "w"],
+    ["y", "x", "h"],
+  ] as const) {
+    if (a[across] !== b[across]) continue;
+    const aFirst = a[axis] < b[axis];
+    const [first, second] = aFirst ? [a, b] : [b, a];
+    const lead = { ...second, [axis]: first[axis] };
+    const trail = { ...first, [axis]: second[axis] + second[size] - first[size] };
+    out.push(aFirst ? [trail, lead] : [lead, trail]);
+  }
+  return out;
+}
+
+/** Trades the places of two elements, if both end up in valid free cells. */
+export function swapElements(page: Page, id: string, other: string): Arrangement {
+  const all = elements(page);
+  const a = all.find((e) => e.id === id);
+  const b = all.find((e) => e.id === other);
+  if (!a || !b || a === b) return { kind: "blocked", reason: "swap" };
+
+  // Index-based pages only hold one-cell buttons: trading their order trades their cells.
+  if (!usesPlacement(page)) {
+    const buttons = [...page.buttons];
+    const i = all.indexOf(a);
+    const j = all.indexOf(b);
+    [buttons[i], buttons[j]] = [buttons[j], buttons[i]];
+    return { kind: "swap", other, page: { ...page, buttons } };
+  }
+
+  const rest = all.filter((e) => e !== a && e !== b);
+  const free = (r: Rect) =>
+    inGrid(r, page.columns, page.rows) && !rest.some((e) => overlaps(r, e.rect));
+  const spot = swapRects(a.rect, b.rect).find(
+    ([ra, rb]) => free(ra) && free(rb) && !overlaps(ra, rb),
+  );
+  if (!spot) return { kind: "blocked", reason: "swap" };
   const full = materialize(page);
+  const rects = new Map([
+    [id, spot[0]],
+    [other, spot[1]],
+  ]);
+  return {
+    kind: "swap",
+    other,
+    page: {
+      ...full,
+      buttons: full.buttons.map((e) => ({ ...e, ...rects.get(e.id) })),
+      indicators: full.indicators.map((e) => ({ ...e, ...rects.get(e.id) })),
+    },
+  };
+}
+
+/** Drops the element `id` at `rect`; `onto` is the element under the pointer, if any, which asks
+ * for a swap instead. */
+export function moveElement(page: Page, id: string, rect: Rect, onto?: string): Arrangement {
+  if (onto && onto !== id) return swapElements(page, id, onto);
+  return placedAs(page, id, rect, "move");
+}
+
+/** One keyboard step: moves into free cells, or swaps with the single neighbour in the way. */
+export function stepElement(page: Page, id: string, dx: number, dy: number): Arrangement {
+  const element = elements(page).find((e) => e.id === id);
+  if (!element) return BLOCKED;
+  const rect = { ...element.rect, x: element.rect.x + dx, y: element.rect.y + dy };
+  if (!inGrid(rect, page.columns, page.rows)) return BLOCKED;
+  const inWay = elements(page).filter((e) => e.id !== id && overlaps(rect, e.rect));
+  return inWay.length === 1
+    ? swapElements(page, id, inWay[0].id)
+    : placedAs(page, id, rect, "move");
+}
+
+export function resizeElement(page: Page, id: string, rect: Rect): Arrangement {
+  return placedAs(page, id, rect, "resize");
+}
+
+/** Removes an element; the others stay in their cells. An index-based page stays index based when
+ * that already holds (the last button) or when it could not be placed anyway. */
+export function removeElement(page: Page, id: string): Page {
+  const last = !usesPlacement(page) && page.buttons.at(-1)?.id === id;
+  const full = last || unplaceable(page) ? page : materialize(page);
   return {
     ...full,
     buttons: full.buttons.filter((b) => b.id !== id),
@@ -130,6 +247,24 @@ export function addButton(page: Page, button: Button): AddResult {
   const ready = prepare(page);
   if (!ready.ok) return ready;
   const spot = firstFit(ready.page, BUTTON_MIN);
+  if (!spot) return { ok: false, reason: "room" };
+  return {
+    ok: true,
+    page: { ...ready.page, buttons: [...ready.page.buttons, { ...button, ...spot }] },
+  };
+}
+
+/** Adds a button in a given free cell (the first free one if it has been taken meanwhile). The
+ * page stays index based when the cell is the next one by index. */
+export function placeButton(page: Page, button: Button, cell: { x: number; y: number }): AddResult {
+  const rect = { x: cell.x, y: cell.y, ...BUTTON_MIN };
+  const next = cell.y * page.columns + cell.x === page.buttons.length;
+  if (!usesPlacement(page) && next && inGrid(rect, page.columns, page.rows)) {
+    return { ok: true, page: { ...page, buttons: [...page.buttons, button] } };
+  }
+  const ready = prepare(page);
+  if (!ready.ok) return ready;
+  const spot = fits(ready.page, rect) ? rect : firstFit(ready.page, BUTTON_MIN);
   if (!spot) return { ok: false, reason: "room" };
   return {
     ok: true,
