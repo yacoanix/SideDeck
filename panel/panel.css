@@ -13,6 +13,15 @@
   --td: 1000ms;
   --te: linear;
 }
+/* Dark: labels, device names, units and scale numbers in a grey that reads (4.8:1 on a card),
+ * still well below the values; wider room for the readouts so their figures grow. */
+[data-theme="dark"] {
+  --text2: #857c6d;
+}
+[data-theme="dark"] .num.tx {
+  padding-left: 0.25rem;
+  padding-right: 0.25rem;
+}
 html,
 body {
   margin: 0;
@@ -144,7 +153,7 @@ h2 {
   font-size: 0.7rem;
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: var(--label);
+  color: var(--text2, var(--label));
 }
 .hd {
   flex: none;
@@ -167,7 +176,7 @@ h2 {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 0.75rem;
-  color: var(--label);
+  color: var(--text2, var(--label));
 }
 .hot {
   color: var(--warn) !important;
@@ -216,7 +225,7 @@ h2 {
   stroke-width: 1.6;
 }
 .dial .tl {
-  fill: var(--label);
+  fill: var(--text2, var(--label));
   font-size: 12px;
   text-anchor: middle;
   dominant-baseline: middle;
@@ -238,7 +247,7 @@ h2 {
 }
 .dial .vt .u {
   font-size: 15px;
-  fill: var(--label);
+  fill: var(--text2, var(--label));
 }
 .dial .vt.hot {
   fill: var(--warn) !important;
@@ -347,7 +356,7 @@ h2 {
 }
 .ring .vt .u {
   font-size: 13px;
-  fill: var(--label);
+  fill: var(--text2, var(--label));
 }
 
 /* leds */
@@ -417,7 +426,7 @@ h2 {
   text-align: right;
 }
 .num .nu {
-  color: var(--label);
+  color: var(--text2, var(--label));
   white-space: nowrap;
 }
 .num .ns,
@@ -429,7 +438,7 @@ h2 {
   overflow: hidden;
   white-space: nowrap;
   font-size: 0.75rem;
-  color: var(--label);
+  color: var(--text2, var(--label));
 }
 .num .ns span {
   color: var(--value);

@@ -155,7 +155,7 @@
     }
     var nd = svg("g", { class: "nd" }, dial);
     nd.style.transform = "rotate(" + C.needleAngle(0) + "deg)";
-    svg("polygon", { points: "90,96.5 " + (100 + r - 12) + ",100 90,103.5" }, nd);
+    svg("polygon", { points: "90,95.1 " + (100 + r - 12) + ",100 90,104.9" }, nd);
     svg("circle", { class: "hub", cx: "100", cy: "100", r: "7" }, dial);
     var vt = svg("text", { class: "vt", x: "100", y: mode === "mini" ? "193" : "170" }, dial);
     var valueCounter = counters.create(textNode(svg("tspan", {}, vt), ""), dec(e.sensor), "", "");
