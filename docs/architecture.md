@@ -601,6 +601,17 @@ sensors is the CPU. Mapped: CPU package temperature (`CPU Package`, else `Core (
 `Core Max`), CPU package power, CPU total load, and every GPU field. A failed attempt is not retried
 for 5 s, so LHM not running costs almost nothing.
 
+LHM is read on its own thread, so it never delays the sampler: each tick takes the latest reading
+and asks for the next one (one request at a time). Its values are therefore one tick old, and are
+dropped after 3 s.
+
+### Publishing schedule
+
+Snapshots are published once per second on fixed deadlines, each counted from the previous one.
+The sources are sampled 100 ms ahead of the deadline and the send waits for it, so the beat does not
+depend on how long they take. After a stall of more than a period (suspend) the schedule starts
+over instead of sending the missed snapshots in a burst.
+
 ### Merging
 
 Each field is taken from the first source that has a value: native, then the sensor service, then
