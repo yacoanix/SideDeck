@@ -621,6 +621,16 @@ h2 {
   font-size: 1.2rem;
 }
 
+/* A button waiting for its second tap. An outline, which no theme overrides; no animation. */
+.key.armed {
+  outline: 4px solid var(--caution);
+  outline-offset: -4px;
+}
+#app .key.armed .lb {
+  color: var(--caution);
+  font-weight: bold;
+}
+
 /* Folders: a full-screen page with an automatic back button */
 #folder {
   position: absolute;

@@ -124,6 +124,7 @@
     }
   }
   document.addEventListener("visibilitychange", function () {
+    disarm(); // a button armed before the screen went away must not stay armed
     if (document.visibilityState === "visible") {
       requestWakeLock();
       render(true);
@@ -194,6 +195,7 @@
     want = next;
     mode = next === "live" && asleep ? "off" : next;
     next = mode;
+    if (next !== "live") disarm();
     pairForm.hidden = next !== "pair";
     app.hidden = next !== "live";
     off.hidden = next !== "off";
@@ -217,6 +219,7 @@
   var swiped = false;
 
   function go(i, animate) {
+    disarm();
     index = clamp(i, 0, Math.max(0, pages.length - 1));
     // The track is only promoted to its own layer while it moves (see settle below), so the
     // idle sensor page does not keep a large composited layer that is re-rastered every tick.
@@ -284,6 +287,7 @@
         touch.state = Math.abs(mx) > Math.abs(my) ? 2 : 3;
         if (touch.state === 2) {
           swiped = true;
+          disarm();
           track.style.transition = "none";
           track.style.willChange = "transform";
         }
@@ -345,6 +349,32 @@
       socket.send(JSON.stringify({ type: "press", id: id }));
       if (navigator.vibrate) navigator.vibrate(15);
     }
+  }
+
+  /* Buttons that need confirmation: the first tap arms them, a second one within CONFIRM_MS
+   * sends the press. Only one is armed at a time. */
+  var CONFIRM_MS = 3000;
+  var armed = null; // { el, label, text, timer }
+
+  function disarm() {
+    if (!armed) return;
+    clearTimeout(armed.timer);
+    armed.el.classList.remove("armed");
+    armed.label.textContent = armed.text;
+    armed = null;
+  }
+
+  function arm(el, label) {
+    disarm();
+    armed = {
+      el: el,
+      label: label,
+      text: label.textContent,
+      timer: setTimeout(disarm, CONFIRM_MS),
+    };
+    label.textContent = S.confirm;
+    el.classList.add("armed");
+    if (navigator.vibrate) navigator.vibrate(15);
   }
 
   /* Pictures of the buttons, sent by the PC once per connection: id -> data: URI. */
@@ -409,10 +439,14 @@
     var act = b.action && typeof b.action === "object" ? b.action : null;
     el.addEventListener("click", function () {
       if (swiped) return;
+      var confirmed = armed !== null && armed.el === el;
+      disarm(); // any tap ends a pending confirmation
       if (act && act.kind === "folder" && Array.isArray(act.pages) && act.pages.length) {
         openFolder(act.pages[0]);
       } else if (act && act.kind === "openPage") {
         openPage(String(act.pageId));
+      } else if (b.confirm === true && !confirmed) {
+        arm(el, lb);
       } else {
         press(b.id);
       }
@@ -462,6 +496,7 @@
 
   /* Folders are built on demand and thrown away on close, so they cost nothing while closed. */
   function showFolder() {
+    disarm();
     var box = $("folder");
     var grid = $("fgrid");
     // Forget the keys of the page being replaced.
