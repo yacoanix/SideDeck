@@ -71,8 +71,6 @@ pub struct SensorsConfig {
     pub lhm_port: u16,
     /// Fill remaining gaps from the MSI Afterburner shared memory.
     pub afterburner_enabled: bool,
-    /// Read the FPS from the RivaTuner shared memory.
-    pub rtss_enabled: bool,
 }
 
 impl Default for SensorsConfig {
@@ -81,7 +79,6 @@ impl Default for SensorsConfig {
             lhm_enabled: true,
             lhm_port: DEFAULT_LHM_PORT,
             afterburner_enabled: true,
-            rtss_enabled: true,
         }
     }
 }
@@ -1049,12 +1046,45 @@ mod tests {
 
         let custom = load_json(
             "config-sensors-custom",
-            r#"{"sensors":{"lhmEnabled":false,"lhmPort":0,"rtssEnabled":false}}"#,
+            r#"{"sensors":{"lhmEnabled":false,"lhmPort":0}}"#,
         );
-        assert!(!custom.sensors.lhm_enabled && !custom.sensors.rtss_enabled);
+        assert!(!custom.sensors.lhm_enabled);
         assert!(custom.sensors.afterburner_enabled);
         // A zero port cannot work and falls back to the LibreHardwareMonitor default.
         assert_eq!(custom.sensors.lhm_port, DEFAULT_LHM_PORT);
+    }
+
+    #[test]
+    fn a_leftover_rtss_setting_is_ignored_and_the_rest_is_kept() {
+        let dir = temp_dir("config-leftover-rtss");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("config.json"),
+            r#"{"schemaVersion":1,"port":50000,"theme":"hifi",
+                "sensors":{"lhmEnabled":false,"lhmPort":9000,"afterburnerEnabled":false,
+                           "rtssEnabled":false},
+                "pages":[{"id":"p","name":"P"}]}"#,
+        )
+        .unwrap();
+        let config = load_or_create(&dir).unwrap();
+        assert_eq!(config.port, 50000);
+        assert_eq!(config.theme, Theme::Hifi);
+        assert_eq!(
+            config.sensors,
+            SensorsConfig {
+                lhm_enabled: false,
+                lhm_port: 9000,
+                afterburner_enabled: false,
+            }
+        );
+        assert_eq!(config.pages.len(), 1);
+        assert_eq!(config.pages[0].id, "p");
+        // The next save drops the key.
+        save(&dir, &config).unwrap();
+        let saved = std::fs::read_to_string(dir.join("config.json")).unwrap();
+        assert!(!saved.contains("rtss"), "{saved}");
+        assert_eq!(load_or_create(&dir).unwrap(), config);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn ids(config: &Config) -> Vec<String> {
@@ -1304,6 +1334,9 @@ mod tests {
     fn legacy_config_loads_unchanged_and_gains_the_sensors_page() {
         let original: Config = serde_json::from_str(LEGACY_FIXTURE).unwrap();
         assert_eq!(original.schema_version, 0);
+        // The fixture still has the retired `rtssEnabled` key.
+        assert!(LEGACY_FIXTURE.contains("rtssEnabled"));
+        assert_eq!(original.sensors, SensorsConfig::default());
         let config = load_json("config-legacy", LEGACY_FIXTURE);
         assert_eq!(config.theme, Theme::Dark);
         assert_eq!(config.schema_version, SCHEMA_VERSION);

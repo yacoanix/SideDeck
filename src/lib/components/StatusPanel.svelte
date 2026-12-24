@@ -87,8 +87,7 @@
         {t("status.sources")}: {t("status.native")}
         {available(status.sources.native)}, {t("status.lhm")}
         {available(status.sources.lhm)}, {t("status.afterburner")}
-        {available(status.sources.afterburner)}, {t("status.rtss")}
-        {available(status.sources.rtss)}
+        {available(status.sources.afterburner)}
       </li>
       <li>
         {t("status.cpuService")}: {t(`status.cpuService.${status.sources.cpuService}`)}
