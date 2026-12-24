@@ -41,6 +41,13 @@ Todavía no hay ninguna versión publicada: el instalador se compila desde el c�
   pone en negro (y baja la retroiluminación) mientras el PC está desconectado o bloqueado, y la
   app pregunta si la pantalla es OLED/AMOLED para mostrar el aviso solo en esos casos.
 - Un panel ligero (HTML/CSS/JS plano) pensado para hardware antiguo.
+- **Relojes analógicos con aguja** estilo coche y otros indicadores (anillo, LEDs, número, gráfica),
+  con temas.
+- Un **panel editable**: las páginas son cuadrículas que mezclan botones e indicadores, con vista
+  previa en vivo.
+- **Imágenes en los botones:** una imagen o SVG tuyo, el icono de un programa o un paquete de
+  iconos incluido.
+- **Actualizaciones desde la app** del PC: listas, activas a partir de la primera versión publicada.
 - **Temperatura y consumo de la CPU y FPS en juego** con el servicio de sensores propio de
   SideDeck: la CPU con el driver firmado [PawnIO](https://pawnio.eu) (solo AMD por ahora) y los FPS
   con eventos ETW de Windows. El instalador configura el servicio y PawnIO.
@@ -50,8 +57,6 @@ Todavía no hay ninguna versión publicada: el instalador se compila desde el c�
 - **Las lecturas de GPU AMD e Intel** y **la temperatura y el consumo de CPU Intel** no se hacen
   de forma nativa. MSI Afterburner y LibreHardwareMonitor siguen como alternativas
   opcionales por ahora.
-- Previsto: relojes analógicos con aguja estilo coche, un panel editable (una cuadrícula que
-  mezcla botones e indicadores), imágenes en los botones y actualización automática.
 
 ## Conectar la tablet
 

@@ -41,6 +41,10 @@ No release is published yet: you build the installer from source (see
   while the PC is disconnected or locked, and the app asks whether the screen is OLED/AMOLED so
   the warning is shown only for those.
 - A lightweight panel (plain HTML/CSS/JS) meant for old hardware.
+- **Car-style analog gauges** and other indicators (ring, LEDs, number, chart), with themes.
+- An **editable panel**: pages are grids that mix buttons and indicators, with a live preview.
+- **Images on buttons:** your own picture or SVG, a program's icon or a bundled icon pack.
+- **In-app updates** of the PC app: ready, active from the first published release.
 - **CPU temperature, power and in-game FPS** from SideDeck's own sensor service: CPU readings
   through the signed [PawnIO](https://pawnio.eu) driver (AMD only for now) and FPS through Windows
   ETW events. The installer sets up the service and PawnIO.
@@ -49,8 +53,6 @@ No release is published yet: you build the installer from source (see
 
 - **AMD and Intel GPU readings** and **Intel CPU temperature and power** are not read natively.
   MSI Afterburner and LibreHardwareMonitor remain as optional fallbacks for now.
-- Planned: car-style analog gauges, an editable panel (a grid mixing buttons and indicators),
-  images on buttons, and auto-update.
 
 ## Connecting the tablet
 
