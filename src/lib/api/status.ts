@@ -63,6 +63,8 @@ export interface Status {
   pairedDevices: number;
   pairingCodeActive: boolean;
   sources: Sources;
+  /** CPU temperature and power are experimental on Intel. */
+  intelCpu: boolean;
   pawnIo: PawnIoState;
   lan: LanStatus;
   lanPort: number;

@@ -49,12 +49,15 @@ Todavía no hay ninguna versión publicada: el instalador se compila desde el c�
   iconos incluido.
 - **Actualizaciones desde la app** del PC: listas, activas a partir de la primera versión publicada.
 - **Temperatura y consumo de la CPU y FPS en juego** con el servicio de sensores propio de
-  SideDeck: la CPU con el driver firmado [PawnIO](https://pawnio.eu) (solo AMD por ahora) y los FPS
+  SideDeck: la CPU con el driver firmado [PawnIO](https://pawnio.eu) (AMD; Intel es experimental) y los FPS
   con eventos ETW de Windows. El instalador configura el servicio y PawnIO.
+- **La temperatura y el consumo de CPU Intel son experimentales:** nunca se han probado en hardware
+  Intel. Si tienes un PC con Intel, abre una incidencia con el modelo de tu CPU y cómo se comparan
+  los valores con [HWiNFO](https://www.hwinfo.com) en reposo y bajo carga, también si aparece `--`.
 
 ### Todavía no disponible
 
-- **Las lecturas de GPU AMD e Intel** y **la temperatura y el consumo de CPU Intel** no se hacen
+- **Las lecturas de GPU AMD e Intel** no se hacen
   de forma nativa. MSI Afterburner y LibreHardwareMonitor siguen como alternativas
   opcionales por ahora.
 

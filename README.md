@@ -46,12 +46,15 @@ No release is published yet: you build the installer from source (see
 - **Images on buttons:** your own picture or SVG, a program's icon or a bundled icon pack.
 - **In-app updates** of the PC app: ready, active from the first published release.
 - **CPU temperature, power and in-game FPS** from SideDeck's own sensor service: CPU readings
-  through the signed [PawnIO](https://pawnio.eu) driver (AMD only for now) and FPS through Windows
+  through the signed [PawnIO](https://pawnio.eu) driver (AMD; Intel is experimental) and FPS through Windows
   ETW events. The installer sets up the service and PawnIO.
+- **Intel CPU temperature and power are experimental:** they have never been tried on Intel
+  hardware. If you have an Intel PC, please open an issue with your CPU model and how the values
+  compare with [HWiNFO](https://www.hwinfo.com) at idle and under load, also if they show `--`.
 
 ### Not available yet
 
-- **AMD and Intel GPU readings** and **Intel CPU temperature and power** are not read natively.
+- **AMD and Intel GPU readings** are not read natively.
   MSI Afterburner and LibreHardwareMonitor remain as optional fallbacks for now.
 
 ## Connecting the tablet
