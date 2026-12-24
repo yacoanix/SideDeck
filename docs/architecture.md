@@ -548,9 +548,11 @@ The mutex is created with full access for everyone, as other monitoring tools do
 
 One NSIS installer, per-machine only (`installMode: perMachine`): it always asks for elevation and
 installs under Program Files, and refuses any other folder, because the service runs as SYSTEM from
-there and the installer runs programs from there. A per-user mode was dropped: it could not include
-the service. There is no in-place migration of a per-user copy from earlier builds (none was
-released); the installer only tells the user to remove it, because nothing in a user-writable folder
+there and the installer runs programs from there. The directory page explains this and keeps the
+Install button disabled for any other folder; silent and passive installs, which skip the page,
+are refused when the installation starts (both use `windows/install-dir.nsh`). A per-user mode was
+dropped: it could not include the service. There is no in-place migration of a per-user copy from
+earlier builds (none was released); the installer only tells the user to remove it, because nothing in a user-writable folder
 may run elevated.
 
 `scripts/prepare-bundle.mjs` (Tauri's `beforeBundleCommand`) builds the service and fetches the
