@@ -80,6 +80,20 @@ class Prefs(context: Context) {
             editor.apply()
         }
 
+    /**
+     * Stores both channels of a scanned pairing, the port and the mode in one write. False, with nothing changed,
+     * when the Keystore refuses to seal any of the tokens.
+     */
+    fun storeScanned(plan: QrPairing.Plan, fingerprint: String, token: String): Boolean {
+        val entries = scannedEntries(plan, fingerprint, token, TokenVault::seal) ?: return false
+        val editor = prefs.edit()
+        for ((key, value) in entries) {
+            if (value is Int) editor.putInt(key, value) else editor.putString(key, value.toString())
+        }
+        editor.apply()
+        return true
+    }
+
     /** True once the WebView storage of older versions (which kept the USB token) has been wiped. */
     var legacyWebDataCleared: Boolean
         get() = prefs.getBoolean(KEY_LEGACY_CLEARED, false)
@@ -126,5 +140,27 @@ class Prefs(context: Context) {
         private const val KEY_LEGACY_CLEARED = "legacy_web_data_cleared"
         private const val SLOT_WIFI = "wifi"
         private const val SLOT_USB = "usb"
+
+        /** The values [storeScanned] writes, or null when a token cannot be sealed. Pure, unit tested. */
+        internal fun scannedEntries(
+            plan: QrPairing.Plan,
+            fingerprint: String,
+            token: String,
+            seal: (slot: String, token: String) -> String?,
+        ): Map<String, Any>? {
+            val entries = mutableMapOf<String, Any>(KEY_MODE to plan.mode)
+            plan.usbPort?.let {
+                entries[KEY_USB_TOKEN] = seal(SLOT_USB, token) ?: return null
+                entries[KEY_USB_FP] = fingerprint
+                entries[KEY_PORT] = it
+            }
+            plan.wifi?.let {
+                entries[KEY_WIFI_TOKEN] = seal(SLOT_WIFI, token) ?: return null
+                entries[KEY_WIFI_FP] = fingerprint
+                entries[KEY_WIFI_HOST] = it.host
+                entries[KEY_WIFI_PORT] = it.port
+            }
+            return entries
+        }
     }
 }

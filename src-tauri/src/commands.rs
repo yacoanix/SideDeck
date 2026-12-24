@@ -49,7 +49,7 @@ pub struct PairingCode {
     /// with the code so it can authenticate this PC before sending the code.
     pub tag: String,
     pub expires_in_secs: u64,
-    /// The pairing QR; absent while Wi-Fi mode is not serving.
+    /// The pairing QR, for USB and, while Wi-Fi mode serves, for the network too.
     pub qr: Option<QrMatrix>,
 }
 
@@ -102,9 +102,12 @@ pub fn new_pairing_code(state: State<'_, Arc<AppState>>) -> Result<PairingCode> 
     crate::devpair::announce("editor", &issued);
     let (mut code, fingerprint) = issued;
     let listening = lock(&state.runtime).lan.listening.clone();
+    let config = state.config();
     code.qr = qr::for_listeners(
         &code.code,
         &fingerprint,
+        config.port,
+        config.lan_port,
         &listening,
         &crate::lan::discovery::pc_name(),
     );

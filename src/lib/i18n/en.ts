@@ -202,11 +202,11 @@ export const en = {
   "pairing.expires": "Expires in {seconds} s",
   "pairing.expired": "Code expired",
   "pairing.qr.hint":
-    "Or scan this with the SideDeck app (Set up Wi-Fi, Scan QR). It contains the code: do not share or photograph it.",
+    "Or scan this with the SideDeck app (Pair over USB or Set up Wi-Fi, Scan QR): one scan pairs every connection that works now. It contains the code: do not share or photograph it.",
   "pairing.qr.label": "Pairing QR code",
   "pairing.qr.expired": "QR expired. Generate a new code.",
-  "pairing.qr.needsWifi":
-    "To pair by scanning a QR, turn on Wi-Fi mode (Settings) on a Private network, then generate a new code.",
+  "pairing.qr.usbOnly":
+    "To pair over the network too, turn on Wi-Fi mode (Settings) on a Private network and generate a new code.",
   "page.list": "Pages",
   "page.reset": "Reset default page",
   "page.reset.confirm":

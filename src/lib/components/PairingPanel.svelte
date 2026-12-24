@@ -14,10 +14,14 @@
   let error = $state("");
   /** Fingerprint of this PC's certificate: the tablet shows it too, and the user compares both. */
   let fingerprint = $state("");
+  /** Wi-Fi mode serves nothing, so the QR can only pair over USB. */
+  let usbOnly = $state(false);
 
-  async function loadFingerprint() {
+  async function loadLan() {
     try {
-      fingerprint = (await getStatus()).lan.fingerprint;
+      const { lan } = await getStatus();
+      fingerprint = lan.fingerprint;
+      usbOnly = lan.listening.length === 0;
     } catch {
       // The status panel reports problems; the code works without it.
     }
@@ -31,7 +35,7 @@
       qr = issued.qr ? qrShape(issued.qr.rows) : null;
       secondsLeft = issued.expiresInSecs;
       error = "";
-      void loadFingerprint();
+      void loadLan();
     } catch (e) {
       error = errorMessage(e);
     }
@@ -46,7 +50,7 @@
   });
 
   onMount(() => {
-    void loadFingerprint();
+    void loadLan();
     const timer = setInterval(() => {
       if (secondsLeft > 0) secondsLeft -= 1;
     }, 1000);
@@ -68,10 +72,9 @@
     <p class="muted">
       {secondsLeft > 0 ? t("pairing.expires", { seconds: secondsLeft }) : t("pairing.expired")}
     </p>
-    {#if !qr}
-      <p class="muted">{t("pairing.qr.needsWifi")}</p>
-    {:else if secondsLeft > 0}
+    {#if qr && secondsLeft > 0}
       <p class="muted">{t("pairing.qr.hint")}</p>
+      {#if usbOnly}<p class="muted">{t("pairing.qr.usbOnly")}</p>{/if}
       <svg
         class="qr"
         viewBox="0 0 {qr.size} {qr.size}"
@@ -82,7 +85,7 @@
         <rect width={qr.size} height={qr.size} />
         <path d={qr.path} />
       </svg>
-    {:else}
+    {:else if qr}
       <p class="qr expired">{t("pairing.qr.expired")}</p>
     {/if}
   {/if}
