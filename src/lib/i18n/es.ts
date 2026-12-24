@@ -171,6 +171,7 @@ export const es: Record<MessageKey, string> = {
   "status.cpuService.driverError": "error del controlador PawnIO, reintentando",
   "status.cpuService.ok": "correcto",
   "status.cpuService.appOutdated": "más nuevo que esta app: actualiza SideDeck",
+  "status.cpuExperimental": "experimental en Intel",
   "status.fpsService": "FPS en juego",
   "status.fpsService.notInstalled": "servicio de sensores no instalado",
   "status.fpsService.stopped": "el servicio de sensores está parado",
