@@ -103,7 +103,7 @@ function open(language = "en") {
           { id: "plain", label: "Plain" },
         ],
       },
-      { id: "other", columns: 1, rows: 1, buttons: [] },
+      { id: "other", columns: 1, rows: 1, buttons: [{ id: "elsewhere", label: "Else" }] },
     ],
   };
   const push = (message: unknown) => socket.onmessage?.({ data: JSON.stringify(message) });
@@ -141,7 +141,11 @@ function open(language = "en") {
   }
   const presses = () =>
     sent.filter((s) => s.includes('"press"')).map((s) => (JSON.parse(s) as { id: string }).id);
-  return { tap, swipe, advance, armed, label, presses, push, key, layout };
+  /** A tap on the first button of the second page. */
+  function tapOther() {
+    byId("track").children[1].children[0].emit("click", { timeStamp: now });
+  }
+  return { tap, tapOther, swipe, advance, armed, label, presses, push, key, layout };
 }
 
 describe("panel press confirmation", () => {
@@ -243,6 +247,25 @@ describe("panel press confirmation", () => {
     expect(old.classes.has("armed")).toBe(false);
     panel.tap(0);
     expect(panel.presses()).toEqual([]);
+  });
+
+  it("disarms on an automatic page switch and never presses what moved under the finger", () => {
+    const panel = open();
+    panel.tap(0);
+    panel.advance(600);
+    panel.push({ type: "autoPage", id: "other" });
+    expect(panel.armed(0)).toBe(false);
+    expect(panel.label(0)).toBe("Off");
+    panel.tapOther(); // the confirming tap, already on its way
+    expect(panel.presses()).toEqual([]);
+    panel.advance(1000);
+    panel.tapOther(); // a deliberate tap on the new page
+    expect(panel.presses()).toEqual(["elsewhere"]);
+    // Back on the first page the button starts over.
+    panel.push({ type: "autoPage", id: null });
+    panel.tap(0);
+    expect(panel.presses()).toEqual(["elsewhere"]);
+    expect(panel.armed(0)).toBe(true);
   });
 
   it("says it in Spanish", () => {

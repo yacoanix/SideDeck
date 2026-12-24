@@ -324,7 +324,8 @@ out first); `displayOff` posts `SC_MONITORPOWER` without waiting for any window;
 
 **Confirmation.** `"confirm": true` on a button (omitted when false) makes the panel arm it on the first tap and
 send the press on a second one within 3 s (one sooner than 500 ms is taken for an accidental double tap and
-ignored, without extending the 3 s); swiping or changing page disarms it. `restart` and `shutdown` always
+ignored, without extending the 3 s); swiping or changing page disarms it. When an automatic page switch disarms
+a button, taps on buttons are also ignored for 1 s, so the second tap cannot press what moved under the finger. `restart` and `shutdown` always
 confirm. The layout carries only that flag: texts, steps, targets and commands never reach the device. The
 confirmation is a panel feature against accidental taps, not a security check on the PC.
 

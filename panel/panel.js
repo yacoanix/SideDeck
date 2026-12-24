@@ -442,7 +442,7 @@
     }
     var act = b.action && typeof b.action === "object" ? b.action : null;
     el.addEventListener("click", function (e) {
-      if (swiped) return;
+      if (swiped || shielded) return;
       var confirmed = armed !== null && armed.el === el;
       // Too soon to be deliberate: stay armed, and the window still counts from the first tap.
       if (confirmed && e.timeStamp - armed.at < CONFIRM_MIN_MS) return;
@@ -583,8 +583,21 @@
   var touching = false;
   var settleTimer = 0;
 
+  // Set for a moment after an automatic move interrupted a confirmation: the second tap may
+  // already be on its way, and it must not press whatever is under the finger now.
+  var SHIELD_MS = 1000;
+  var shielded = false;
+  var shieldTimer = 0;
+
   function moveTo(i, stack) {
     var redraw = folders.length || stack.length;
+    if (armed && (redraw || i !== index)) {
+      shielded = true;
+      clearTimeout(shieldTimer);
+      shieldTimer = setTimeout(function () {
+        shielded = false;
+      }, SHIELD_MS);
+    }
     folders = stack.slice();
     if (redraw) showFolder();
     go(i, mode === "live" && i !== index);
