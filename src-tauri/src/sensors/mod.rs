@@ -16,6 +16,9 @@ pub mod system;
 mod win;
 mod winsys;
 
+pub(crate) use win::{process_name, process_names, visible_windows};
+
+use crate::autopage::{self, Foreground};
 use crate::config::SensorsConfig;
 use afterburner::{GPU_INDEX_AGGREGATE, MahmData};
 use gate::Gate;
@@ -401,6 +404,8 @@ struct Sampler {
     system: system::SystemReader,
     /// Name of the last foreground process looked up.
     foreground: Option<(u32, Option<String>)>,
+    /// What the automatic page switching saw on the last tick.
+    seen: Option<Foreground>,
     gate: Gate,
     hold: Hold,
     /// Executable names Windows lists as games, and when they were read.
@@ -420,6 +425,7 @@ impl Sampler {
             lhm: lhm::Source::default(),
             system: system::SystemReader::default(),
             foreground: None,
+            seen: None,
             gate: Gate::default(),
             hold: Hold::default(),
             games: (HashSet::new(), None),
@@ -463,6 +469,15 @@ impl Sampler {
         let foreground = win::foreground_pid();
         let game = self.foreground_game(foreground);
         let playing = foreground.filter(|_| game);
+        self.seen = foreground.and_then(|pid| {
+            autopage::observe(
+                pid,
+                std::process::id(),
+                self.foreground.as_ref().and_then(|f| f.1.as_deref()),
+                win::foreground_class().as_deref(),
+                game,
+            )
+        });
         let own_fps = self.own_fps(&service.processes, playing);
         let own_fps = self.hold.apply(own_fps, playing, service.fps_state);
         let lhm = self.lhm.read(self.config.lhm_enabled, self.config.lhm_port);
@@ -502,8 +517,10 @@ fn sleep_until(at: Instant) {
 
 /// Starts the 1 Hz sampler on its own thread and returns the receiving side. The value is
 /// `None` until the first reading is ready. The thread ends when every receiver is dropped.
+/// Each tick also reports the program in front to `foreground` (it never enters a snapshot).
 pub fn spawn_sampler(
     mut settings: watch::Receiver<SensorsConfig>,
+    foreground: watch::Sender<Option<Foreground>>,
 ) -> watch::Receiver<Option<Arc<Snapshot>>> {
     let (tx, rx) = watch::channel(None);
     let spawned = std::thread::Builder::new()
@@ -524,6 +541,7 @@ pub fn spawn_sampler(
                 if tx.send(Some(snapshot)).is_err() {
                     break;
                 }
+                let _ = foreground.send(sampler.seen.take());
                 deadline = next_deadline(deadline, Instant::now());
             }
         });

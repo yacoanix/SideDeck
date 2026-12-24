@@ -166,6 +166,7 @@ mod tests {
                 rows: 3,
                 buttons,
                 indicators: Vec::new(),
+                auto_show: None,
             }],
             ..Config::default()
         }

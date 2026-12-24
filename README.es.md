@@ -31,6 +31,8 @@ Todavía no hay ninguna versión publicada: el instalador se compila desde el c�
   hilo y reloj de la CPU, y RAM.
 - **Páginas de botones** en la tablet, editadas en la app del PC: abrir programas, atajos de
   teclado, teclas multimedia, silenciar el micrófono, carpetas y enlaces a otras páginas.
+- **Páginas automáticas:** la tablet muestra la página que elijas mientras un programa concreto, o
+  cualquier juego, está en primer plano en el PC, y después vuelve.
 - **App de bandeja y ventana de edición** en el PC (páginas, botones, dispositivos, emparejamiento,
   ajustes; en inglés y español).
 - **Modo USB** mediante `adb reverse`, con TLS, fijado del certificado y un token que solo puede

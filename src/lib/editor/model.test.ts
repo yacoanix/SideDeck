@@ -16,6 +16,10 @@ import {
   validColor,
   validPort,
   liveFolderPages,
+  autoShowRule,
+  LIMITS,
+  notChosen,
+  programIssue,
 } from "./model";
 import { replaceButton } from "./layout";
 import { formatTimestamp } from "./format";
@@ -135,6 +139,7 @@ describe("editor model", () => {
       animation: "continuous",
       sensors: { lhmEnabled: true, lhmPort: 8085, afterburnerEnabled: true },
       pages: [top],
+      autoPages: true,
       schemaVersion: 1,
     };
     expect(danglingLinks(config)).toEqual(["l"]);
@@ -169,6 +174,39 @@ describe("editor model", () => {
     expect(formatTimestamp(0)).toBe("-");
     expect(formatTimestamp(Number.NaN)).toBe("-");
     expect(formatTimestamp(1_700_000_000, "en-US")).toContain("2023");
+  });
+});
+
+describe("automatic page rules", () => {
+  it("accept bare executable names only, once each and up to the limit", () => {
+    expect(programIssue("obs64.exe", [])).toBeNull();
+    expect(programIssue("My Game.EXE", ["obs64.exe"])).toBeNull();
+    for (const name of [
+      "",
+      ".exe",
+      "obs64",
+      " a.exe",
+      "C:\\a.exe",
+      "bin/a.exe",
+      "*.exe",
+      "a\n.exe",
+      `${"a".repeat(LIMITS.programName)}.exe`,
+    ]) {
+      expect(programIssue(name, []), name).toBe("error.program.invalid");
+    }
+    expect(programIssue("OBS64.exe", ["obs64.exe"])).toBe("error.program.duplicate");
+    const full = Array.from({ length: LIMITS.programs }, (_, i) => `p${i}.exe`);
+    expect(programIssue("more.exe", full)).toBe("error.program.full");
+  });
+
+  it("leave no empty rule behind", () => {
+    expect(autoShowRule([], false)).toBeNull();
+    expect(autoShowRule([], true)).toEqual({ games: true });
+    expect(autoShowRule(["a.exe"], false)).toEqual({ programs: ["a.exe"] });
+  });
+
+  it("offer the open programs that are not chosen yet", () => {
+    expect(notChosen(["Code.exe", "obs64.exe"], ["OBS64.EXE"])).toEqual(["Code.exe"]);
   });
 });
 

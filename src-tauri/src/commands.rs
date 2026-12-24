@@ -223,6 +223,18 @@ pub async fn pick_path(app: AppHandle, folder: bool) -> Result<Option<String>> {
         .map(|p| p.to_string_lossy().into_owned()))
 }
 
+/// Executable names (no paths, titles or ids) of the programs with a visible window, to pick
+/// the programs of a page rule. Only the editor window may ask.
+#[tauri::command]
+pub async fn list_programs(window: tauri::WebviewWindow) -> Result<Vec<String>> {
+    if window.label() != tray::EDITOR_LABEL {
+        return Err(AppError::Input("only the editor may list programs".into()));
+    }
+    tauri::async_runtime::spawn_blocking(crate::autopage::open_programs)
+        .await
+        .map_err(|e| AppError::Input(format!("listing programs failed: {e}")))
+}
+
 /// Runs blocking image work away from the async runtime.
 async fn image_task<T: Send + 'static>(
     task: impl FnOnce() -> Result<T> + Send + 'static,

@@ -127,7 +127,16 @@ export interface Button {
   h?: number | null;
 }
 
+/** When the panel shows a page by itself; absent when the page has no rule. */
+export interface AutoShow {
+  /** Executable file names such as `obs64.exe`. */
+  programs?: string[];
+  /** Any program taken for a game. */
+  games?: boolean;
+}
+
 export interface Page {
+  autoShow?: AutoShow | null;
   id: string;
   name: string;
   columns: number;
@@ -153,6 +162,8 @@ export interface Config {
   adbAutoOpen: boolean;
   theme: Theme;
   animation: Animation;
+  /** Let the panel change page with the program in front (needs page rules). */
+  autoPages: boolean;
   sensors: SensorsConfig;
   pages: Page[];
   schemaVersion: number;
@@ -230,6 +241,11 @@ export async function onPairingRequested(handler: () => void): Promise<() => voi
 /** Runs `handler` when the autostart setting changes from the tray menu. */
 export async function onAutostartChanged(handler: (enabled: boolean) => void): Promise<() => void> {
   return listen<boolean>("autostart-changed", (event) => handler(event.payload));
+}
+
+/** Executable names of the programs that have a window open on the PC. */
+export function listPrograms(): Promise<string[]> {
+  return invoke<string[]>("list_programs");
 }
 
 /** The sensors an indicator may use, with unit, range and availability. */

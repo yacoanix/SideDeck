@@ -236,13 +236,19 @@
     track.style.transform = "translate(" + -index * 100 + "%,0)";
   });
 
+  // A page change asked by the user (as opposed to an automatic one).
+  function userGo(i) {
+    if (i >= 0 && i < pages.length && i !== index) autoPage.manual();
+    go(i, true);
+  }
+
   function addNav(label) {
     var b = document.createElement("button");
     b.type = "button";
     b.textContent = label;
     var n = navButtons.length;
     b.addEventListener("click", function () {
-      go(n, true);
+      userGo(n);
     });
     nav.appendChild(b);
     navButtons.push(b);
@@ -300,7 +306,7 @@
       var next = index;
       if (dx < -touch.w * 0.2 || (dx < -30 && v < -0.4)) next++;
       else if (dx > touch.w * 0.2 || (dx > 30 && v > 0.4)) next--;
-      go(next, true);
+      userGo(next);
     }
     touch.state = 0;
   }
@@ -308,8 +314,8 @@
   view.addEventListener("touchcancel", touchEnd, { passive: true });
   document.addEventListener("keydown", function (e) {
     if (mode !== "live") return;
-    if (e.key === "ArrowRight") go(index + 1, true);
-    else if (e.key === "ArrowLeft") go(index - 1, true);
+    if (e.key === "ArrowRight") userGo(index + 1);
+    else if (e.key === "ArrowLeft") userGo(index - 1);
   });
 
   /* ---- deck pages ------------------------------------------------------------------------- */
@@ -489,10 +495,12 @@
     render(true);
   }
   function openFolder(page) {
+    autoPage.manual();
     folders.push(page);
     showFolder();
   }
   $("back").addEventListener("click", function () {
+    autoPage.manual();
     folders.pop();
     showFolder();
   });
@@ -513,6 +521,7 @@
   }
 
   function openPage(id) {
+    autoPage.manual();
     var top = id in topDom ? topDom[id] : -1;
     folders = [];
     if (top >= 0) {
@@ -524,6 +533,59 @@
     if (page) folders = [page];
     showFolder();
   }
+
+  /* ---- automatic page switching: the PC names a page, the user's own choice wins ------------ */
+
+  // A finger on the screen holds automatic changes back; the delay after lifting it lets the
+  // tap's click reach the button it was aimed at first.
+  var TOUCH_SETTLE_MS = 350;
+  var touching = false;
+  var settleTimer = 0;
+
+  function moveTo(i, stack) {
+    var redraw = folders.length || stack.length;
+    folders = stack.slice();
+    if (redraw) showFolder();
+    go(i, mode === "live" && i !== index);
+  }
+
+  var autoPage = C.makeAutoPage({
+    busy: function () {
+      return touching;
+    },
+    has: function (id) {
+      return id in topDom;
+    },
+    place: function () {
+      var page = topPages[index];
+      return { id: page ? page.id : "", folders: folders.slice() };
+    },
+    show: function (id) {
+      moveTo(topDom[id], []);
+    },
+    restore: function (back) {
+      if (back.id in topDom) moveTo(topDom[back.id], back.folders);
+    },
+  });
+
+  document.addEventListener(
+    "touchstart",
+    function () {
+      clearTimeout(settleTimer);
+      touching = true;
+    },
+    { passive: true },
+  );
+  function lifted(e) {
+    if (e.touches && e.touches.length) return;
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(function () {
+      touching = false;
+      autoPage.apply();
+    }, TOUCH_SETTLE_MS);
+  }
+  document.addEventListener("touchend", lifted, { passive: true });
+  document.addEventListener("touchcancel", lifted, { passive: true });
 
   // Files of the PC build this page was loaded from. A different build in a later layout means
   // the PC app was updated while this page stayed open: reload to get the new files.
@@ -571,6 +633,7 @@
     needFit = true;
     fitAll();
     go(index, false);
+    autoPage.layout();
   }
 
   function ack(msg) {
@@ -621,6 +684,8 @@
           backoff = BACKOFF_MIN;
           go(index, false);
         }
+      } else if (msg.type === "autoPage") {
+        autoPage.set(typeof msg.id === "string" ? msg.id : null);
       } else if (msg.type === "image") {
         onImage(msg);
       } else if (msg.type === "sensors") {

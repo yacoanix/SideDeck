@@ -31,6 +31,7 @@ const config: Config = {
   adbAutoOpen: false,
   theme: "dark",
   animation: "continuous",
+  autoPages: true,
   sensors: { lhmEnabled: true, lhmPort: 8085, afterburnerEnabled: true },
   pages: [],
   schemaVersion: 1,

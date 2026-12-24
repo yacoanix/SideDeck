@@ -45,6 +45,8 @@ pub struct Config {
     pub theme: Theme,
     /// How the panel animates value changes (display only).
     pub animation: Animation,
+    /// Let the panel change page with the program in front (does nothing without page rules).
+    pub auto_pages: bool,
     /// Pages shown on the panel, in order.
     pub pages: Vec<Page>,
     /// Version of the config layout. Files written before the editable panel have none (0) and
@@ -150,6 +152,50 @@ pub struct Page {
     /// Read-only sensor displays. Absent in files written before the editable panel.
     #[serde(default, deserialize_with = "lenient_indicators")]
     pub indicators: Vec<Indicator>,
+    /// When the panel shows this page by itself. Top-level pages only; never sent to a device.
+    #[serde(
+        default,
+        deserialize_with = "lenient_auto_show",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub auto_show: Option<AutoShow>,
+}
+
+/// Programs that bring a page to the panel while they are in front.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AutoShow {
+    /// Executable file names such as `obs64.exe`, matched ignoring case.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub programs: Vec<String>,
+    /// Any program taken for a game.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub games: bool,
+}
+
+/// An unreadable rule is no rule: it must not cost the user the rest of the file.
+fn lenient_auto_show<'de, D: Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<AutoShow>, D::Error> {
+    let value = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(value.and_then(|v| serde_json::from_value(v).ok()))
+}
+
+/// Most program names in one page rule.
+const MAX_PROGRAMS: usize = 10;
+/// Longest program name, in characters.
+const MAX_PROGRAM_CHARS: usize = 128;
+
+/// A bare executable file name: no folder, drive or wildcard.
+fn valid_program(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    lower.len() > ".exe".len()
+        && lower.ends_with(".exe")
+        && name.trim() == name
+        && !too_long(name, MAX_PROGRAM_CHARS)
+        && !name
+            .chars()
+            .any(|c| c.is_control() || r#"\/:*?"<>|"#.contains(c))
 }
 
 /// A button. The device only ever sends the `id`; the `action` never leaves the PC.
@@ -248,6 +294,7 @@ impl Default for Config {
             sensors: SensorsConfig::default(),
             theme: Theme::default(),
             animation: Animation::default(),
+            auto_pages: true,
             pages: vec![sensors_page(), example_page()],
             schema_version: SCHEMA_VERSION,
         }
@@ -313,6 +360,7 @@ fn example_page() -> Page {
             ),
         ],
         indicators: Vec::new(),
+        auto_show: None,
     }
 }
 
@@ -425,6 +473,7 @@ pub fn sensors_page() -> Page {
             bar("ram", SensorId::Ram, 0, "RAM"),
             bar("vram", SensorId::GpuVram, 6, "VRAM"),
         ],
+        auto_show: None,
     }
 }
 
@@ -492,6 +541,7 @@ impl Sanitizer {
         *pages = kept;
         for page in pages.iter_mut() {
             self.page_fields(page);
+            self.auto_show(page, depth);
             let buttons = std::mem::take(&mut page.buttons);
             page.buttons = buttons
                 .into_iter()
@@ -593,6 +643,38 @@ impl Sanitizer {
                 .push(format!("page \"{}\": the name is too long", page.id));
             truncate(&mut page.name, MAX_NAME_CHARS);
         }
+    }
+
+    /// Keeps the valid names of a page rule; a rule left empty is removed.
+    fn auto_show(&mut self, page: &mut Page, depth: usize) {
+        let Some(mut rule) = page.auto_show.take() else {
+            return;
+        };
+        if depth > 0 {
+            self.issues.push(format!(
+                "page \"{}\": only top-level pages can be shown automatically",
+                page.id
+            ));
+            return;
+        }
+        let mut seen = HashSet::new();
+        let count = rule.programs.len();
+        rule.programs
+            .retain(|p| valid_program(p) && seen.insert(p.to_lowercase()));
+        if rule.programs.len() != count {
+            self.issues.push(format!(
+                "page \"{}\": program names must be distinct file names ending in .exe",
+                page.id
+            ));
+        }
+        if rule.programs.len() > MAX_PROGRAMS {
+            self.issues.push(format!(
+                "page \"{}\": too many programs (the limit is {MAX_PROGRAMS})",
+                page.id
+            ));
+            rule.programs.truncate(MAX_PROGRAMS);
+        }
+        page.auto_show = Some(rule).filter(|r| r.games || !r.programs.is_empty());
     }
 
     fn button(&mut self, mut button: Button, depth: usize) -> Option<Button> {
@@ -1328,6 +1410,81 @@ mod tests {
     // ---- editable panel: schema, migration and layout validation ----
 
     const LEGACY_FIXTURE: &str = include_str!("testdata/config-v0.json");
+
+    #[test]
+    fn page_rules_take_bare_executable_names_only() {
+        for name in ["obs64.exe", "My Game.EXE", "a.exe"] {
+            assert!(valid_program(name), "{name}");
+        }
+        let long = format!("{}.exe", "a".repeat(MAX_PROGRAM_CHARS));
+        for name in [
+            "",
+            ".exe",
+            "obs64",
+            " obs64.exe",
+            r"C:\obs64.exe",
+            r"..\obs64.exe",
+            "bin/obs64.exe",
+            "c:obs64.exe",
+            "*.exe",
+            "a\n.exe",
+            long.as_str(),
+        ] {
+            assert!(!valid_program(name), "{name}");
+        }
+    }
+
+    fn with_rule(rule: &str) -> Config {
+        serde_json::from_str(&format!(
+            r#"{{"schemaVersion":1,"pages":[{{"id":"p","name":"P","autoShow":{rule}}}]}}"#
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_page_rule_is_validated_and_omitted_when_empty() {
+        let good = with_rule(r#"{"programs":["obs64.exe"],"games":true}"#);
+        assert_eq!(good.clone().validated().unwrap(), good);
+        for empty in [r#"{}"#, r#"{"programs":[],"games":false}"#] {
+            let config = with_rule(empty).validated().unwrap();
+            assert_eq!(config.pages[0].auto_show, None, "{empty}");
+            assert!(!serde_json::to_string(&config).unwrap().contains("autoShow"));
+        }
+        for bad in [
+            r#"{"programs":["C:\\x.exe"]}"#,
+            r#"{"programs":["a.exe","A.EXE"]}"#,
+        ] {
+            assert!(with_rule(bad).validated().is_err(), "{bad}");
+        }
+        let many: Vec<String> = (0..=MAX_PROGRAMS).map(|n| format!("p{n}.exe")).collect();
+        let many = with_rule(&serde_json::json!({ "programs": many }).to_string());
+        assert!(many.clone().validated().is_err());
+        let kept = many.sanitized().pages[0].auto_show.clone().unwrap();
+        assert_eq!(kept.programs.len(), MAX_PROGRAMS);
+        // Garbage costs the rule, not the file.
+        let damaged = with_rule(r#"{"programs":"obs64.exe"}"#);
+        assert_eq!(damaged.pages.len(), 1);
+        assert_eq!(damaged.pages[0].auto_show, None);
+        assert!(Config::default().auto_pages);
+    }
+
+    #[test]
+    fn folder_pages_cannot_be_shown_automatically() {
+        let config: Config = serde_json::from_str(
+            r#"{"pages":[{"id":"p","name":"P","buttons":[{"id":"d","label":"d","action":
+              {"kind":"folder","pages":[{"id":"s","name":"S","autoShow":{"games":true}}]}}]}]}"#,
+        )
+        .unwrap();
+        assert!(config.validated().is_err());
+    }
+
+    #[test]
+    fn the_panel_never_learns_the_rules() {
+        let config = with_rule(r#"{"programs":["secret-tool.exe"],"games":true}"#);
+        let sent = config.panel_pages().to_string();
+        assert!(!sent.contains("secret-tool"), "{sent}");
+        assert!(!sent.contains("autoShow"), "{sent}");
+    }
 
     fn page_by_id<'a>(config: &'a Config, id: &str) -> &'a Page {
         config.pages.iter().find(|p| p.id == id).unwrap()

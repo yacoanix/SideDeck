@@ -23,7 +23,8 @@ Files:
 - `indicators.js`: builds the display-only widgets (needle, ring, leds, number, text, bar, graph,
   cores, limits). The static face is built once; a tick only moves transforms and dash offsets,
   toggles classes and writes text that changed.
-- `panel.js`: connection, navigation, folders, buttons, pixel shift and power handling.
+- `panel.js`: connection, navigation, folders, buttons, automatic page switching, pixel shift and power
+  handling.
 
 Display settings live in `SDCore.SETTINGS` (animation 1 s linear, rolling numbers capped at 30 fps
 (the Android app renders at 20 fps, which limits them further), EMA alpha 0.5); they are constants for now and the knobs a settings screen would turn.

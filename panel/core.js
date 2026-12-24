@@ -531,7 +531,55 @@
     return Math.max(4, Math.round(3 * dpr));
   }
 
+  /* Automatic page switching. The PC only says which page id it wants (or null); `host` moves the
+   * screens. `back` is the place to return to, set exactly while a page shown this way is still
+   * the user's screen; `acted` is the last wish dealt with, so a page the user left by hand is
+   * not forced on them again until the wish changes. While `host.busy()` (a finger is down)
+   * nothing moves; `apply` is called again afterwards. */
+  function makeAutoPage(host) {
+    var want = null;
+    var acted = null;
+    var back = null;
+    function apply() {
+      if (want === acted || host.busy()) return;
+      if (want === null) {
+        if (back) host.restore(back);
+        back = null;
+      } else {
+        if (!host.has(want)) return; // waits for the layout that has it
+        if (!back) back = host.place();
+        host.show(want);
+      }
+      acted = want;
+    }
+    return {
+      set: function (id) {
+        want = id;
+        apply();
+      },
+      apply: apply,
+      /* The user changed page. A wish still held back by that same gesture loses to it. */
+      manual: function () {
+        back = null;
+        if (host.busy()) acted = want;
+      },
+      /* The screens were rebuilt. */
+      layout: function () {
+        if (back) back.folders = []; // they belonged to the old layout
+        if (acted !== null && !host.has(acted)) {
+          if (back) host.restore(back);
+          back = null;
+          acted = null;
+        } else if (back) {
+          host.show(acted); // it may have moved
+        }
+        apply();
+      },
+    };
+  }
+
   root.SDCore = {
+    makeAutoPage: makeAutoPage,
     shiftPath: shiftPath,
     shiftRadius: shiftRadius,
     isImageId: isImageId,

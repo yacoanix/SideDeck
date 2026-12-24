@@ -491,6 +491,11 @@ pub fn layout_message(config: &Config) -> serde_json::Value {
     })
 }
 
+/// The page the panel should show by itself, or `null` to go back: a page id and nothing else.
+fn auto_page_message(id: Option<&str>) -> serde_json::Value {
+    serde_json::json!({ "type": "autoPage", "id": id })
+}
+
 fn power_message(locked: bool) -> serde_json::Value {
     serde_json::json!({ "type": "power", "screen": if locked { "off" } else { "on" } })
 }
@@ -551,6 +556,12 @@ async fn client(
     let mut power = state.locked.clone();
     let locked = *power.borrow_and_update();
     if !send_json(&mut socket, &power_message(locked)).await {
+        return;
+    }
+    // After the layout, so the device knows the page the id names.
+    let mut auto_page = state.auto_page.subscribe();
+    let page = auto_page.borrow_and_update().clone();
+    if !send_json(&mut socket, &auto_page_message(page.as_deref())).await {
         return;
     }
     let mut pictures = ImageQueue::default();
@@ -649,6 +660,15 @@ async fn client(
                 }
                 let locked = *power.borrow_and_update();
                 if !send_json(&mut socket, &power_message(locked)).await {
+                    return;
+                }
+            }
+            changed = auto_page.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                let page = auto_page.borrow_and_update().clone();
+                if !send_json(&mut socket, &auto_page_message(page.as_deref())).await {
                     return;
                 }
             }
@@ -1237,6 +1257,34 @@ mod tests {
         .unwrap();
         config.port = port;
         Arc::new(config)
+    }
+
+    #[tokio::test]
+    async fn the_automatic_page_is_sent_on_connect_and_on_change_as_an_id_only() {
+        let (port, state, _fp) = start().await;
+        let (_id, token) = lock(&state.devices).add("Tablet", 0).unwrap();
+        state.auto_page.send_replace(Some("sensors".into()));
+        let auto = |got: Vec<serde_json::Value>| -> Vec<serde_json::Value> {
+            got.into_iter()
+                .filter(|m| m["type"] == "autoPage")
+                .collect()
+        };
+
+        let mut ws = ws_hello(port, &token).await;
+        let got = messages(&mut ws).await;
+        assert_eq!(got[0]["type"], "layout");
+        assert_eq!(
+            auto(got),
+            [serde_json::json!({ "type": "autoPage", "id": "sensors" })]
+        );
+        state.auto_page.send_replace(None);
+        assert_eq!(
+            auto(messages(&mut ws).await),
+            [serde_json::json!({ "type": "autoPage", "id": null })]
+        );
+        // The device cannot ask for a page: it is ignored like any unknown message.
+        send_text(&mut ws, r#"{"type":"autoPage","id":"example"}"#).await;
+        assert!(auto(messages(&mut ws).await).is_empty());
     }
 
     #[tokio::test]

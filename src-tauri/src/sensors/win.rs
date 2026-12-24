@@ -5,7 +5,8 @@
 
 use super::gate::{Rect, Window};
 use std::collections::HashSet;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, RECT};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, RECT};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
@@ -22,10 +23,11 @@ use windows::Win32::System::Registry::{
 };
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_STYLE, GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
-    IsZoomed, WS_CAPTION, WS_THICKFRAME,
+    EnumWindows, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongW,
+    GetWindowRect, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible, IsZoomed,
+    WS_CAPTION, WS_EX_TOOLWINDOW, WS_THICKFRAME,
 };
-use windows::core::{PCWSTR, PWSTR};
+use windows::core::{BOOL, PCWSTR, PWSTR};
 
 /// Failure to obtain a copy of a shared-memory mapping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,32 +136,111 @@ pub fn foreground_pid() -> Option<u32> {
     }
 }
 
-/// Executable file name of a process, from a process list snapshot: the process itself is not
-/// opened, so anti-cheat protected games are never touched.
-pub fn process_name(pid: u32) -> Option<String> {
+/// Walks a process list snapshot (no process is opened) with each id and executable file name;
+/// `visit` returns whether to go on.
+fn for_each_process(mut visit: impl FnMut(u32, &[u16]) -> bool) {
     // SAFETY: the snapshot handle is closed below; `entry` carries its own size.
     unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return;
+        };
         let mut entry = PROCESSENTRY32W {
             dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
             ..Default::default()
         };
-        let mut found = None;
         let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
-        while more && found.is_none() {
-            if entry.th32ProcessID == pid {
-                let len = entry
-                    .szExeFile
-                    .iter()
-                    .position(|&c| c == 0)
-                    .unwrap_or(entry.szExeFile.len());
-                found = Some(String::from_utf16_lossy(&entry.szExeFile[..len]));
-            }
-            more = Process32NextW(snapshot, &mut entry).is_ok();
+        while more {
+            let len = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            more = visit(entry.th32ProcessID, &entry.szExeFile[..len])
+                && Process32NextW(snapshot, &mut entry).is_ok();
         }
         let _ = CloseHandle(snapshot);
-        found
     }
+}
+
+/// Executable file name of a process, from a process list snapshot: the process itself is not
+/// opened, so anti-cheat protected games are never touched.
+pub fn process_name(pid: u32) -> Option<String> {
+    let mut found = None;
+    for_each_process(|id, name| {
+        if id == pid {
+            found = Some(String::from_utf16_lossy(name));
+        }
+        found.is_none()
+    });
+    found
+}
+
+/// Every process id with its executable file name.
+pub fn process_names() -> Vec<(u32, String)> {
+    let mut all = Vec::new();
+    for_each_process(|id, name| {
+        all.push((id, String::from_utf16_lossy(name)));
+        true
+    });
+    all
+}
+
+fn class_name(hwnd: HWND) -> Option<String> {
+    // Class names are at most 256 characters.
+    let mut name = [0u16; 257];
+    // SAFETY: the buffer's length is passed with it.
+    let len = unsafe { GetClassNameW(hwnd, &mut name) };
+    let len = usize::try_from(len).ok().filter(|&l| l > 0)?;
+    Some(String::from_utf16_lossy(&name[..len.min(name.len())]))
+}
+
+/// Window class of the foreground window.
+pub fn foreground_class() -> Option<String> {
+    // SAFETY: a plain query; a null handle makes the class lookup fail.
+    class_name(unsafe { GetForegroundWindow() })
+}
+
+unsafe extern "system" fn collect_window(hwnd: HWND, out: LPARAM) -> BOOL {
+    // SAFETY: `out` is the vector `visible_windows` passes, alive for the whole enumeration.
+    let out = unsafe { &mut *(out.0 as *mut Vec<(u32, String)>) };
+    // SAFETY: plain window queries with valid out pointers; a window that closed meanwhile
+    // makes them fail.
+    unsafe {
+        let mut cloaked = 0u32;
+        let _ = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            std::ptr::from_mut(&mut cloaked).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        let tool = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0;
+        if IsWindowVisible(hwnd).as_bool()
+            && GetWindowTextLengthW(hwnd) > 0
+            && !tool
+            && cloaked == 0
+        {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if let Some(class) = class_name(hwnd) {
+                out.push((pid, class));
+            }
+        }
+    }
+    BOOL(1)
+}
+
+/// Process id and class of every window the user can see: titled, not a tool window, not hidden
+/// by the system (suspended store apps, other virtual desktops).
+pub fn visible_windows() -> Vec<(u32, String)> {
+    let mut windows: Vec<(u32, String)> = Vec::new();
+    // SAFETY: the callback only runs during this call, while `windows` is borrowed by it alone.
+    let _ = unsafe {
+        EnumWindows(
+            Some(collect_window),
+            LPARAM(std::ptr::from_mut(&mut windows) as isize),
+        )
+    };
+    windows
 }
 
 /// Size and frame of the foreground window and of its monitor.
