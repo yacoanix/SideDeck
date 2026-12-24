@@ -9,7 +9,7 @@ PawnIO 2.2.0, by namazso <admin@namazso.eu> - https://pawnio.eu
   Source code: https://github.com/namazso/PawnIO/tree/2.2.0 (with its PawnPP submodule). The
   SideDeck release that offers this installer also attaches a copy of that source.
 
-AMDFamily17 module of PawnIO.Modules 0.2.12, by namazso and contributors
+AMDFamily17 and IntelMSR modules of PawnIO.Modules 0.2.12, by namazso and contributors
   Embedded unmodified in sidedeck-sensors.exe.
-  GNU LGPL version 2.1 or later (LGPL-2.1.txt). Source code: folder "AMDFamily17", and
+  GNU LGPL version 2.1 or later (LGPL-2.1.txt). Source code: folders "AMDFamily17" and "IntelMSR", and
   https://github.com/namazso/PawnIO.Modules/tree/0.2.12

@@ -148,6 +148,10 @@ FunctionEnd
   File "/oname=$INSTDIR\licenses\AMDFamily17\AMDFamily17.p" "${TAURIDIR}\sensors-service\module\AMDFamily17.p"
   File "/oname=$INSTDIR\licenses\AMDFamily17\README.md" "${TAURIDIR}\sensors-service\module\README.md"
   File "/oname=$INSTDIR\licenses\AMDFamily17\COPYING" "${TAURIDIR}\sensors-service\module\COPYING"
+  CreateDirectory "$INSTDIR\licenses\IntelMSR"
+  File "/oname=$INSTDIR\licenses\IntelMSR\IntelMSR.p" "${TAURIDIR}\sensors-service\module\IntelMSR.p"
+  File "/oname=$INSTDIR\licenses\IntelMSR\README.md" "${TAURIDIR}\sensors-service\module\README.md"
+  File "/oname=$INSTDIR\licenses\IntelMSR\COPYING" "${TAURIDIR}\sensors-service\module\COPYING"
 !macroend
 
 ; Installs or replaces the service, then PawnIO. A failure never aborts the installation: the
@@ -232,6 +236,10 @@ FunctionEnd
   Delete "$INSTDIR\licenses\AMDFamily17\README.md"
   Delete "$INSTDIR\licenses\AMDFamily17\COPYING"
   RMDir "$INSTDIR\licenses\AMDFamily17"
+  Delete "$INSTDIR\licenses\IntelMSR\IntelMSR.p"
+  Delete "$INSTDIR\licenses\IntelMSR\README.md"
+  Delete "$INSTDIR\licenses\IntelMSR\COPYING"
+  RMDir "$INSTDIR\licenses\IntelMSR"
   RMDir "$INSTDIR\licenses"
   RMDir "$INSTDIR"
 !macroend

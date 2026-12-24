@@ -275,11 +275,15 @@ mod tests {
     /// The CPU readings do not depend on the session.
     #[test]
     fn a_dead_session_does_not_touch_cpu_readings() {
+        use crate::cpu::Supported;
         use crate::monitor::{Driver, Fault as CpuFault, Monitor, Session};
         struct NoCpu;
         struct Never;
         impl Session for Never {
             fn read_tctl(&mut self) -> Result<Option<u32>, CpuFault> {
+                Err(CpuFault::Failed)
+            }
+            fn read_package_thermal(&mut self) -> Result<(u64, u64), CpuFault> {
                 Err(CpuFault::Failed)
             }
             fn read_power_unit(&mut self) -> Result<u64, CpuFault> {
@@ -291,7 +295,7 @@ mod tests {
         }
         impl Driver for NoCpu {
             type Session = Never;
-            fn open(&mut self) -> Result<Never, CpuFault> {
+            fn open(&mut self, _: Supported) -> Result<Never, CpuFault> {
                 Ok(Never)
             }
         }

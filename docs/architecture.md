@@ -365,15 +365,38 @@ PawnIO.sys <- PawnIOLib.dll <- sidedeck-sensors.exe (LocalSystem) -> named pipe 
 
 ### What is read
 
-- Only AMD family 17h, 19h and 1Ah models that Linux `k10temp` names (`cpu.rs`). Anything else
-  reports "unsupported" and the driver is never opened. Intel is not implemented: it would be a
-  second `Supported` variant using the official `IntelMSR` module, once it can be tested.
+- AMD family 17h, 19h and 1Ah models that Linux `k10temp` names, and, **experimentally**, the
+  client Core models of Linux's RAPL list (`cpu.rs`). Anything else reports "unsupported" and the
+  driver is never opened.
+
+**AMD**
+
 - Temperature: Tctl (SMN `0x59800`) minus k10temp's offset for the few models that have one, held
   under `Global\Access_PCI` (100 ms timeout; the sample is skipped when it is not obtained).
 - Power: RAPL package energy (MSR `0xC001029B`, unit `0xC0010299`) divided by the time between
   samples. The thread is pinned to one processor, so on a multi-socket board it is one socket.
-- Module: the official signed `AMDFamily17.bin` (`sensors-service/module/`), only its two read
-  functions. No write function is called and no other module is shipped.
+
+**Intel (experimental, never run on hardware)**
+
+- Sandy Bridge to Panther Lake client Core models (family 6), with CPUID leaf 6 reporting the digital
+  thermal sensor (EAX bit 0) and package thermal management (bit 6). Servers and Atom are left out.
+- Temperature: TjMax (`MSR_TEMPERATURE_TARGET` `0x1A2`, bits 23:16) minus the digital readout of
+  `IA32_PACKAGE_THERM_STATUS` (`0x1B1`, from bit 16), as Linux `intel_tcc` does. There is no value
+  when bit 31 (reading valid) is clear, TjMax is outside 70-125 or the result is not above 0.
+- Power: `MSR_PKG_ENERGY_STATUS` (`0x611`) with the unit of `MSR_RAPL_POWER_UNIT` (`0x606`); more
+  than 1000 W is discarded.
+- These MSRs belong to the package, so the core that reads them does not matter. No
+  `Global\Access_PCI`: MSR reads do not go through PCI space.
+- The hypervisor bit is not checked: Windows sets it on real machines with Hyper-V or memory
+  integrity. Virtual machines normally lack the thermal bits or fail the reads.
+- The pipe protocol does not say the vendor: the app asks its own CPU to mark the status as
+  experimental.
+
+**Both**
+
+- Modules: the official signed `AMDFamily17.bin` and `IntelMSR.bin` (`sensors-service/module/`);
+  only the one of the CPU's vendor is loaded, and only read functions are called (`IntelMSR` also has
+  a write function, never used). No other module is shipped.
 - 1 Hz, only while a pipe client is connected; otherwise the driver handle is closed.
 - On a driver error the handle is closed and the next attempt waits 5 s, doubling up to 5 minutes.
 
@@ -557,12 +580,12 @@ may run elevated.
 PawnIO setup pinned in `src-tauri/sensors-ipc/pawnio.pin` (version, URL, SHA-256; publisher checked
 with Authenticode) into `src-tauri/bundle-extras`. `windows/hooks.nsh` adds them and the notices.
 
-| Installed file            | What it is                                        |
-| ------------------------- | ------------------------------------------------- |
-| `sidedeck.exe`            | The app                                           |
-| `sidedeck-sensors.exe`    | The service                                       |
-| `pawnio\PawnIO_setup.exe` | Official setup, unmodified                        |
-| `licenses\`               | Notices, licences and the AMDFamily17 module code |
+| Installed file            | What it is                                   |
+| ------------------------- | -------------------------------------------- |
+| `sidedeck.exe`            | The app                                      |
+| `sidedeck-sensors.exe`    | The service                                  |
+| `pawnio\PawnIO_setup.exe` | Official setup, unmodified                   |
+| `licenses\`               | Notices, licences and the PawnIO module code |
 
 **Install, repair, upgrade.** After the app's files, the installer stages the new service as
 `sidedeck-sensors-setup.exe` and runs its `setup-install`, which:

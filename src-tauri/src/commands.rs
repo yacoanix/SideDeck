@@ -32,6 +32,8 @@ pub struct Status {
     pub paired_devices: usize,
     pub pairing_code_active: bool,
     pub sources: Sources,
+    /// CPU temperature and power are experimental on Intel.
+    pub intel_cpu: bool,
     /// PawnIO as installed, compared with the bundled version.
     pub pawn_io: PawnIoState,
     /// Wi-Fi mode: switches, listening addresses and the certificate fingerprint.
@@ -72,6 +74,7 @@ pub fn get_status(state: State<'_, Arc<AppState>>) -> Result<Status> {
         paired_devices: lock(&state.devices).list().len(),
         pairing_code_active: lock(&state.pairing).has_active_code(Instant::now()),
         sources,
+        intel_cpu: crate::sensors::service::intel_cpu(),
         pawn_io: setup::pawnio_state(),
         lan: runtime.lan,
         lan_port: state.config().lan_port,

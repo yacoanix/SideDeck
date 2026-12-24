@@ -1,7 +1,7 @@
-//! The real hardware: the installed `PawnIOLib.dll` and the embedded AMD module. The only two
-//! module functions that can be called are reads.
+//! The real hardware: the installed `PawnIOLib.dll` and the embedded module of the CPU's vendor.
+//! The only two module functions that can be called are reads.
 
-use crate::cpu::{MSR_PACKAGE_ENERGY, MSR_RAPL_POWER_UNIT, SMN_TCTL};
+use crate::cpu::{self, SMN_TCTL, Supported};
 use crate::monitor::{Driver, Fault, Session};
 use sidedeck_sensors_ipc::under_program_files;
 use std::ffi::c_void;
@@ -34,8 +34,9 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{PCSTR, PCWSTR, w};
 
-/// Official signed module of PawnIO.Modules 0.2.12 (see `module/README.md`).
-const MODULE: &[u8] = include_bytes!("../module/AMDFamily17.bin");
+/// Official signed modules of PawnIO.Modules 0.2.12 (see `module/README.md`).
+const AMD_MODULE: &[u8] = include_bytes!("../module/AMDFamily17.bin");
+const INTEL_MODULE: &[u8] = include_bytes!("../module/IntelMSR.bin");
 /// Who must have signed `PawnIOLib.dll`: the certificate's common name and organization.
 const PUBLISHER: (&str, &str) = ("namazso.eu", "namazso");
 const PCI_MUTEX: &str = r"Global\Access_PCI";
@@ -262,11 +263,34 @@ impl Drop for PciMutex {
     }
 }
 
+/// The one module that is loaded on this CPU.
+fn module_for(cpu: Supported) -> &'static [u8] {
+    match cpu {
+        Supported::Amd { .. } => AMD_MODULE,
+        Supported::Intel { .. } => INTEL_MODULE,
+    }
+}
+
+/// Every MSR that can be read.
+#[derive(Clone, Copy)]
+#[repr(u32)]
+enum Msr {
+    AmdPowerUnit = cpu::MSR_AMD_RAPL_POWER_UNIT,
+    AmdPackageEnergy = cpu::MSR_AMD_PACKAGE_ENERGY,
+    IntelThermStatus = cpu::MSR_IA32_PACKAGE_THERM_STATUS,
+    IntelTemperatureTarget = cpu::MSR_TEMPERATURE_TARGET,
+    IntelPowerUnit = cpu::MSR_RAPL_POWER_UNIT,
+    IntelPackageEnergy = cpu::MSR_PKG_ENERGY_STATUS,
+}
+
 /// Open PawnIO executor with the module loaded; closed on drop.
 pub struct Executor {
     library: Library,
     handle: HANDLE,
-    mutex: PciMutex,
+    cpu: Supported,
+    /// AMD only: SMN goes through an index/data pair in PCI space that other tools share. MSR
+    /// reads are single instructions, so Intel needs no lock.
+    mutex: Option<PciMutex>,
 }
 
 impl Drop for Executor {
@@ -298,25 +322,46 @@ impl Executor {
             .ok_or(Fault::Failed)
     }
 
-    fn read_msr(&self, register: u32) -> Result<u64, Fault> {
-        self.read(b"ioctl_read_msr\0", register)
+    fn read_msr(&self, msr: Msr) -> Result<u64, Fault> {
+        self.read(b"ioctl_read_msr\0", msr as u32)
     }
 }
 
 impl Session for Executor {
     fn read_tctl(&mut self) -> Result<Option<u32>, Fault> {
         self.mutex
+            .as_ref()
+            .ok_or(Fault::Failed)?
             .locked(|| self.read(b"ioctl_read_smn\0", SMN_TCTL))?
             .map(|value| value.map(|v| v as u32))
             .transpose()
     }
 
+    // The package MSRs read the same from any core of the package, so which core the service
+    // is pinned to does not matter (hybrid parts included).
+    fn read_package_thermal(&mut self) -> Result<(u64, u64), Fault> {
+        match self.cpu {
+            Supported::Intel { .. } => Ok((
+                self.read_msr(Msr::IntelThermStatus)?,
+                self.read_msr(Msr::IntelTemperatureTarget)?,
+            )),
+            Supported::Amd { .. } => Err(Fault::Failed),
+        }
+    }
+
     fn read_power_unit(&mut self) -> Result<u64, Fault> {
-        self.read_msr(MSR_RAPL_POWER_UNIT)
+        self.read_msr(match self.cpu {
+            Supported::Amd { .. } => Msr::AmdPowerUnit,
+            Supported::Intel { .. } => Msr::IntelPowerUnit,
+        })
     }
 
     fn read_package_energy(&mut self) -> Result<u32, Fault> {
-        self.read_msr(MSR_PACKAGE_ENERGY).map(|v| v as u32)
+        self.read_msr(match self.cpu {
+            Supported::Amd { .. } => Msr::AmdPackageEnergy,
+            Supported::Intel { .. } => Msr::IntelPackageEnergy,
+        })
+        .map(|v| v as u32)
     }
 }
 
@@ -329,12 +374,15 @@ pub struct PawnIo {
 impl Driver for PawnIo {
     type Session = Executor;
 
-    fn open(&mut self) -> Result<Executor, Fault> {
+    fn open(&mut self, cpu: Supported) -> Result<Executor, Fault> {
         if self.library.is_none() {
             self.library = load_library();
         }
         let library = self.library.ok_or(Fault::Missing)?;
-        let mutex = PciMutex::open(PCI_MUTEX).ok_or(Fault::Failed)?;
+        let mutex = match cpu {
+            Supported::Amd { .. } => Some(PciMutex::open(PCI_MUTEX).ok_or(Fault::Failed)?),
+            Supported::Intel { .. } => None,
+        };
         let mut handle = HANDLE::default();
         // SAFETY: valid out pointer.
         let result = unsafe { (library.open)(&mut handle) };
@@ -344,10 +392,12 @@ impl Driver for PawnIo {
         let executor = Executor {
             library,
             handle,
+            cpu,
             mutex,
         };
+        let module = module_for(cpu);
         // SAFETY: handle is open and the module is a static slice.
-        let loaded = unsafe { (library.load)(handle, MODULE.as_ptr(), MODULE.len()) };
+        let loaded = unsafe { (library.load)(handle, module.as_ptr(), module.len()) };
         if loaded < 0 {
             return Err(Fault::Failed);
         }
@@ -361,15 +411,23 @@ mod tests {
     use sha2::{Digest, Sha256};
 
     #[test]
-    fn embedded_module_is_the_released_one() {
-        let hash: String = Sha256::digest(MODULE)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        assert_eq!(
-            hash,
-            "dae74615761b78bdf064dfb3e136252ddcc6fc727d88f14738d0e5800d427a91"
-        );
+    fn embedded_modules_are_the_released_ones() {
+        for (cpu, expected) in [
+            (
+                Supported::Amd { tctl_offset: 0.0 },
+                "dae74615761b78bdf064dfb3e136252ddcc6fc727d88f14738d0e5800d427a91",
+            ),
+            (
+                Supported::Intel { readout_mask: 0x7F },
+                "30a5a302283de1e080dfee99e686eca91d7e53e911095cb91a320fb961f1ce12",
+            ),
+        ] {
+            let hash: String = Sha256::digest(module_for(cpu))
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            assert_eq!(hash, expected, "{cpu:?}");
+        }
     }
 
     #[test]

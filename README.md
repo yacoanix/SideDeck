@@ -42,12 +42,15 @@ No release is published yet: you build the installer from source (see
   the warning is shown only for those.
 - A lightweight panel (plain HTML/CSS/JS) meant for old hardware.
 - **CPU temperature, power and in-game FPS** from SideDeck's own sensor service: CPU readings
-  through the signed [PawnIO](https://pawnio.eu) driver (AMD only for now) and FPS through Windows
+  through the signed [PawnIO](https://pawnio.eu) driver (AMD; Intel is experimental) and FPS through Windows
   ETW events. The installer sets up the service and PawnIO.
+- **Intel CPU temperature and power are experimental:** they have never been tried on Intel
+  hardware. If you have an Intel PC, please open an issue with your CPU model and how the values
+  compare with [HWiNFO](https://www.hwinfo.com) at idle and under load, also if they show `--`.
 
 ### Not available yet
 
-- **AMD and Intel GPU readings** and **Intel CPU temperature and power** are not read natively.
+- **AMD and Intel GPU readings** are not read natively.
   MSI Afterburner and LibreHardwareMonitor remain as optional fallbacks for now.
 - Planned: car-style analog gauges, an editable panel (a grid mixing buttons and indicators),
   images on buttons, and auto-update.

@@ -52,6 +52,13 @@ pub struct Sample {
     pub processes: FpsList,
 }
 
+/// The service's Intel support is experimental and the editor says so. Asked of this machine's
+/// CPU, so the pipe protocol does not have to carry it.
+pub fn intel_cpu() -> bool {
+    let leaf = std::arch::x86_64::__cpuid(0);
+    [leaf.ebx, leaf.edx, leaf.ecx].map(u32::to_le_bytes) == [*b"Genu", *b"ineI", *b"ntel"]
+}
+
 fn interpret(reading: Reading) -> Sample {
     let down = |cpu_state, fps_state| Sample {
         cpu_state,

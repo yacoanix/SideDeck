@@ -13,16 +13,18 @@ pub enum Fault {
     Failed,
 }
 
-/// Opens the driver and loads the read-only module.
+/// Opens the driver and loads the read-only module of the CPU's vendor.
 pub trait Driver {
     type Session: Session;
-    fn open(&mut self) -> Result<Self::Session, Fault>;
+    fn open(&mut self, cpu: Supported) -> Result<Self::Session, Fault>;
 }
 
-/// An open driver handle, closed on drop. Reads only.
+/// An open driver handle, closed on drop. Reads only, and no register can be chosen.
 pub trait Session {
-    /// The Tctl register, read under the PCI mutex; `None` when the mutex was not obtained.
+    /// AMD: the Tctl register, read under the PCI mutex; `None` when the mutex was not obtained.
     fn read_tctl(&mut self) -> Result<Option<u32>, Fault>;
+    /// Intel: `IA32_PACKAGE_THERM_STATUS` and `MSR_TEMPERATURE_TARGET`.
+    fn read_package_thermal(&mut self) -> Result<(u64, u64), Fault>;
     fn read_power_unit(&mut self) -> Result<u64, Fault>;
     fn read_package_energy(&mut self) -> Result<u32, Fault>;
 }
@@ -35,6 +37,8 @@ const MAX_READ: Duration = Duration::from_millis(500);
 const MAX_ENERGY_GAP: Duration = Duration::from_secs(10);
 /// The energy counter standing still this many ticks in a row is a fault.
 const MAX_STUCK: u32 = 5;
+/// No client Core CPU draws this much: more means the Intel reading is wrong.
+const MAX_INTEL_WATTS: f32 = 1000.0;
 
 struct Open<S> {
     session: S,
@@ -84,7 +88,7 @@ impl<D: Driver> Monitor<D> {
         now: Instant,
     ) -> Result<(Option<f32>, Option<f32>), Fault> {
         if self.open.is_none() {
-            let mut session = self.driver.open()?;
+            let mut session = self.driver.open(cpu)?;
             let unit = timed(|| session.read_power_unit())?;
             self.open = Some(Open {
                 unit_joules: cpu::energy_unit_joules(unit).ok_or(Fault::Failed)?,
@@ -95,10 +99,16 @@ impl<D: Driver> Monitor<D> {
         }
         let open = self.open.as_mut().ok_or(Fault::Failed)?;
 
-        let temp = match timed(|| open.session.read_tctl())? {
-            Some(0 | u32::MAX) => return Err(Fault::Failed),
-            Some(raw) => Some(cpu::tctl_celsius(raw) - cpu.tctl_offset),
-            None => None,
+        let temp = match cpu {
+            Supported::Amd { tctl_offset } => match timed(|| open.session.read_tctl())? {
+                Some(0 | u32::MAX) => return Err(Fault::Failed),
+                Some(raw) => Some(cpu::tctl_celsius(raw) - tctl_offset),
+                None => None,
+            },
+            Supported::Intel { readout_mask } => {
+                let (status, target) = timed(|| open.session.read_package_thermal())?;
+                cpu::package_celsius(status, target, readout_mask)
+            }
         };
 
         let energy = timed(|| open.session.read_package_energy())?;
@@ -106,7 +116,10 @@ impl<D: Driver> Monitor<D> {
         if let Some((previous, at)) = open.energy {
             let elapsed = now.saturating_duration_since(at);
             if elapsed <= MAX_ENERGY_GAP {
-                power = cpu::watts(previous, energy, open.unit_joules, elapsed.as_secs_f64());
+                power = cpu::watts(previous, energy, open.unit_joules, elapsed.as_secs_f64())
+                    .filter(|&watts| {
+                        !matches!(cpu, Supported::Intel { .. }) || watts <= MAX_INTEL_WATTS
+                    });
                 open.stuck = if previous == energy {
                     open.stuck + 1
                 } else {
@@ -170,8 +183,11 @@ mod tests {
         fail_read: bool,
         busy: bool,
         tctl: u32,
+        thermal: (u64, u64),
+        opened_for: Option<Supported>,
         energy: u32,
         step: u32,
+        unit: Option<u64>,
     }
 
     #[derive(Clone, Default)]
@@ -180,9 +196,10 @@ mod tests {
 
     impl Driver for SimDriver {
         type Session = SimSession;
-        fn open(&mut self) -> Result<SimSession, Fault> {
+        fn open(&mut self, cpu: Supported) -> Result<SimSession, Fault> {
             let mut sim = self.0.borrow_mut();
             sim.opens += 1;
+            sim.opened_for = Some(cpu);
             match sim.fail_open {
                 Some(fault) => Err(fault),
                 None => Ok(SimSession(self.0.clone())),
@@ -204,8 +221,15 @@ mod tests {
             }
             Ok((!sim.busy).then_some(sim.tctl))
         }
+        fn read_package_thermal(&mut self) -> Result<(u64, u64), Fault> {
+            let sim = self.0.borrow();
+            if sim.fail_read {
+                return Err(Fault::Failed);
+            }
+            Ok(sim.thermal)
+        }
         fn read_power_unit(&mut self) -> Result<u64, Fault> {
-            Ok(0x000A_1003)
+            Ok(self.0.borrow().unit.unwrap_or(0x000A_1003))
         }
         fn read_package_energy(&mut self) -> Result<u32, Fault> {
             let mut sim = self.0.borrow_mut();
@@ -221,8 +245,23 @@ mod tests {
             sim.tctl = 404 << 21;
             sim.step = 65 * 65536;
         }
-        let cpu = Some(Supported { tctl_offset: 10.0 });
+        let cpu = Some(Supported::Amd { tctl_offset: 10.0 });
         (Monitor::new(driver.clone(), cpu), driver, Instant::now())
+    }
+
+    const INTEL: Supported = Supported::Intel { readout_mask: 0x7F };
+
+    /// 45 degrees below a TjMax of 100, and 65 W.
+    fn setup_intel() -> (Monitor<SimDriver>, SimDriver, Instant) {
+        let driver = SimDriver::default();
+        {
+            let mut sim = driver.0.borrow_mut();
+            sim.thermal = (0x8000_0000 | (45 << 16), 100 << 16);
+            sim.unit = Some(0x000A_0E03);
+            sim.step = 65 << 14;
+        }
+        let monitor = Monitor::new(driver.clone(), Some(INTEL));
+        (monitor, driver, Instant::now())
     }
 
     fn at(start: Instant, seconds: u64) -> Instant {
@@ -320,6 +359,52 @@ mod tests {
             let (mut monitor, driver, start) = setup();
             driver.0.borrow_mut().tctl = raw;
             assert_eq!(monitor.tick(start, 0).state, State::DriverError);
+        }
+    }
+
+    #[test]
+    fn reads_an_intel_package() {
+        let (mut monitor, driver, start) = setup_intel();
+        let first = monitor.tick(start, 1);
+        assert_eq!(
+            (first.state, first.temp, first.power),
+            (State::Ok, Some(55.0), None)
+        );
+        assert_eq!(monitor.tick(at(start, 1), 2).power, Some(65.0));
+        assert_eq!(driver.0.borrow().opened_for, Some(INTEL));
+    }
+
+    #[test]
+    fn intel_values_that_make_no_sense_are_not_sent() {
+        let (mut monitor, driver, start) = setup_intel();
+        monitor.tick(start, 0);
+        {
+            let mut sim = driver.0.borrow_mut();
+            sim.thermal.0 = 45 << 16;
+            sim.step = 2000 << 14;
+        }
+        let frame = monitor.tick(at(start, 1), 0);
+        assert_eq!(
+            (frame.state, frame.temp, frame.power),
+            (State::Ok, None, None)
+        );
+    }
+
+    #[test]
+    fn a_failed_intel_read_or_a_zero_unit_gives_no_values() {
+        for break_it in [
+            |sim: &mut Sim| sim.fail_read = true,
+            |sim: &mut Sim| sim.unit = Some(0),
+        ] {
+            let (mut monitor, driver, start) = setup_intel();
+            break_it(&mut driver.0.borrow_mut());
+            let frame = monitor.tick(start, 0);
+            assert_eq!(
+                (frame.state, frame.temp, frame.power),
+                (State::DriverError, None, None)
+            );
+            let sim = driver.0.borrow();
+            assert_eq!(sim.opens, sim.closes);
         }
     }
 }

@@ -165,6 +165,7 @@ export const en = {
   "status.cpuService.driverError": "PawnIO driver error, retrying",
   "status.cpuService.ok": "OK",
   "status.cpuService.appOutdated": "newer than this app: update SideDeck",
+  "status.cpuExperimental": "experimental on Intel",
   "status.fpsService": "In-game FPS",
   "status.fpsService.notInstalled": "sensor service not installed",
   "status.fpsService.stopped": "sensor service not running",
