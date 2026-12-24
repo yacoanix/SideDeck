@@ -33,6 +33,8 @@ pub struct Config {
     pub lan_port: u16,
     /// Answer UDP discovery requests while Wi-Fi mode is on.
     pub discovery: bool,
+    /// Look for a newer SideDeck at startup and once a day.
+    pub check_updates: bool,
     /// Run `adb reverse` automatically for new devices.
     pub adb_auto_reverse: bool,
     /// Open the panel on the device automatically after `adb reverse`.
@@ -240,6 +242,7 @@ impl Default for Config {
             lan_enabled: false,
             lan_port: DEFAULT_LAN_PORT,
             discovery: true,
+            check_updates: true,
             adb_auto_reverse: true,
             adb_auto_open: false,
             sensors: SensorsConfig::default(),

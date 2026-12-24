@@ -9,6 +9,7 @@
     THEMES,
   } from "$lib/api/config";
   import PagePreview from "$lib/components/PagePreview.svelte";
+  import UpdateSettings from "$lib/components/UpdateSettings.svelte";
   import { errorMessage, getStatus, type LanStatus } from "$lib/api/status";
   import { validPort } from "$lib/editor/model";
   import { t } from "$lib/i18n";
@@ -198,6 +199,8 @@
     </label>
     <p class="muted">{t("settings.autostart.hint")}</p>
   </fieldset>
+
+  <UpdateSettings bind:checkUpdates={config.checkUpdates} />
 </section>
 
 <style>

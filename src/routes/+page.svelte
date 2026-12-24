@@ -16,6 +16,7 @@
   import PairingPanel from "$lib/components/PairingPanel.svelte";
   import SettingsPanel from "$lib/components/SettingsPanel.svelte";
   import StatusPanel from "$lib/components/StatusPanel.svelte";
+  import UpdateBanner from "$lib/components/UpdateBanner.svelte";
   import { EDITOR_ENV, type EditorEnv } from "$lib/editor/env";
   import { collectPages, validPort } from "$lib/editor/model";
   import { t } from "$lib/i18n";
@@ -120,6 +121,8 @@
       </button>
     </div>
   </header>
+
+  <UpdateBanner />
 
   {#if problems.length > 0}
     <div class="problems" role="alert">

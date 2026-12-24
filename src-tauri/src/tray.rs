@@ -5,8 +5,8 @@
 
 use crate::error::{AppError, Result};
 use crate::state::{AppState, lock};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -28,6 +28,7 @@ const ID_OPEN: &str = "open";
 const ID_PAIR: &str = "pair";
 const ID_AUTOSTART: &str = "autostart";
 const ID_QUIT: &str = "quit";
+const ID_UPDATE: &str = "update";
 
 /// Tray menu texts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +38,8 @@ pub struct Labels {
     pub autostart: &'static str,
     pub quit: &'static str,
     pub tooltip: &'static str,
+    /// Menu entry shown once a newer version is found; `{version}` is replaced.
+    pub update: &'static str,
 }
 
 const EN: Labels = Labels {
@@ -45,6 +48,7 @@ const EN: Labels = Labels {
     autostart: "Start with Windows",
     quit: "Quit",
     tooltip: "SideDeck",
+    update: "Update to {version}\u{2026}",
 };
 
 const ES: Labels = Labels {
@@ -53,6 +57,7 @@ const ES: Labels = Labels {
     autostart: "Iniciar con Windows",
     quit: "Salir",
     tooltip: "SideDeck",
+    update: "Actualizar a {version}\u{2026}",
 };
 
 /// Texts for a locale name such as `es-ES` (Spanish locales get Spanish, the rest English).
@@ -67,6 +72,9 @@ pub fn labels_for(locale: &str) -> Labels {
 /// Tray state shared with the commands.
 pub struct TrayState {
     autostart_item: CheckMenuItem<Wry>,
+    menu: Menu<Wry>,
+    /// Added to the menu when the first newer version is found.
+    update_item: Mutex<Option<MenuItem<Wry>>>,
     /// The editor was asked for a pairing code before its window existed.
     pending_pairing: AtomicBool,
 }
@@ -80,6 +88,36 @@ impl TrayState {
     /// Keeps the menu checkbox in step with the real setting.
     pub fn set_autostart_checked(&self, checked: bool) {
         let _ = self.autostart_item.set_checked(checked);
+    }
+}
+
+/// Keeps the "update to `version`" entry at the top of the menu while there is a newer version. It
+/// opens the editor, where the update is installed: the tray only offers it, without popups.
+pub fn set_update(app: &AppHandle, version: Option<&str>) {
+    let Some(tray) = app.try_state::<TrayState>() else {
+        return;
+    };
+    let mut item = lock(&tray.update_item);
+    let Some(version) = version else {
+        if let Some(item) = item.take() {
+            let _ = tray.menu.remove(&item);
+        }
+        return;
+    };
+    let text = labels_for(&user_locale())
+        .update
+        .replace("{version}", version);
+    if let Some(item) = item.as_ref() {
+        let _ = item.set_text(text);
+        return;
+    }
+    match MenuItem::with_id(app, ID_UPDATE, text, true, None::<&str>) {
+        Ok(new) => {
+            if tray.menu.insert(&new, 0).is_ok() {
+                *item = Some(new);
+            }
+        }
+        Err(e) => eprintln!("sidedeck: cannot add the update entry: {e}"),
     }
 }
 
@@ -181,7 +219,7 @@ fn open_editor_async(app: &AppHandle, pairing: bool) {
 
 fn on_menu(app: &AppHandle, event: MenuEvent) {
     match event.id().as_ref() {
-        ID_OPEN => open_editor_async(app, false),
+        ID_OPEN | ID_UPDATE => open_editor_async(app, false),
         ID_PAIR => {
             if let Some(state) = app.try_state::<Arc<AppState>>() {
                 // Issue the code right away so it is valid when the editor shows up.
@@ -244,6 +282,8 @@ pub fn setup(app: &AppHandle) -> Result<()> {
         .map_err(tauri_err)?;
     app.manage(TrayState {
         autostart_item: autostart,
+        menu,
+        update_item: Mutex::new(None),
         pending_pairing: AtomicBool::new(false),
     });
     Ok(())
@@ -269,7 +309,7 @@ mod tests {
     #[test]
     fn every_label_is_filled_in_both_languages() {
         for l in [EN, ES] {
-            for text in [l.open, l.pair, l.autostart, l.quit, l.tooltip] {
+            for text in [l.open, l.pair, l.autostart, l.quit, l.tooltip, l.update] {
                 assert!(!text.is_empty());
             }
         }

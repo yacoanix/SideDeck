@@ -26,6 +26,7 @@ const config: Config = {
   lanEnabled: false,
   lanPort: 47132,
   discovery: true,
+  checkUpdates: true,
   adbAutoReverse: true,
   adbAutoOpen: false,
   theme: "dark",

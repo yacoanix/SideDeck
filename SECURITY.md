@@ -55,14 +55,19 @@ network and other local programs may be hostile.
   shared memory, read-only. The one exception is the sensor service (LocalSystem, set up by the
   installer): CPU readings through PawnIO's signed kernel driver and frame rates through a passive
   ETW session. It accepts no input and only writes numbers to a local pipe.
-- **What runs elevated** is the installer and uninstaller, the service, and the official PawnIO
-  setup, which is pinned by version and SHA-256, checked for its publisher's signature and run only
-  from a folder under Program Files. The app's "Install PawnIO" button can ask Windows to elevate
-  only that file, with fixed arguments. See `docs/architecture.md`.
+- **What runs elevated** is the installer and uninstaller, the service, the official PawnIO setup
+  and, for an update, the downloaded SideDeck installer. PawnIO is pinned by version and SHA-256,
+  checked for its publisher's signature and run only from a folder under Program Files. The app can
+  ask Windows to elevate only those two, with fixed arguments. See `docs/architecture.md`.
+- **Updates** are started by the user, never silently. The installer must be newer and carry a
+  minisign signature of the project's key, and it is locked against changes from that check until it
+  runs. Limits: it runs from the user's temporary folder, where another program of the same user can
+  add files (as with any downloaded installer), and a program that can already control SideDeck's own
+  process is outside what the app can defend against.
 - **Minimal Tauri surface:** strict CSP, core-only capabilities, no shell plugin.
 
 ## Scope notes
 
-- Updates (when enabled) are verified with minisign signatures. The updater is disabled until a key pair exists.
+- The in-app updater is off in development builds and in builds without the project's public key.
 - Windows installers are not Authenticode-signed. SmartScreen warnings are known and are not a vulnerability by themselves.
 - Anyone with write access to your local SideDeck config can define buttons that run programs; protecting that file is the user's responsibility.

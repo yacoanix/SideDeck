@@ -315,6 +315,10 @@ wrappers):
 | Command                              | What it does                                                                         |
 | ------------------------------------ | ------------------------------------------------------------------------------------ |
 | `get_config`                         | The config in force.                                                                 |
+| `update_status`                      | Whether this build can update and what was found.                                    |
+| `check_for_update`                   | Looks for a newer release now.                                                       |
+| `dismiss_update`                     | "Later": hides the offer.                                                            |
+| `install_update`                     | Downloads, verifies and installs it (see Updater).                                   |
 | `save_config(config)`                | Strict validation, atomic write, live push to the panels. Returns the stored config. |
 | `list_devices` / `revoke_device(id)` | Paired devices (id, name, dates; never the hash) / revoke and disconnect one.        |
 | `key_names` / `validate_keys(combo)` | Key names of the executor's table / `{valid, invalid[]}` for a combo.                |
@@ -792,7 +796,28 @@ Source names seen: `GPU temperature`, `GPU usage`, `FB usage`, `VID usage`, `BUS
 
 ## Updater
 
-Disabled until a minisign key pair exists. `tauri.conf.json` holds a placeholder public key; the
-private key must never be committed (store it as the `TAURI_SIGNING_PRIVATE_KEY` repository secret).
+The PC app updates itself from Rust (`src-tauri/src/update/`); the webview has no updater permission
+and passes no URL, path, version or argument, and the panel server and the tablet cannot reach it.
+
+- **On or off.** It is on only in a release build whose `plugins.updater.pubkey` is a real minisign key.
+  With the placeholder, or in development builds, no request is made and the manual check says updates
+  are not available.
+- **When.** 5 s after startup and then once a day (the app stays in the tray for days), unless turned
+  off in Settings; also on demand. A found version adds "Update to X" at the top of the tray menu
+  and a banner in the editor ("Later" hides the banner until a newer version or the next start). No
+  popups.
+- **What is trusted.** The feed is read over HTTPS only. The installer must carry a minisign signature
+  of the configured key that also names its version (`requireSignedVersion`), and only versions newer
+  than the running one are offered, so a tampered feed cannot bring back an old release.
+- **Verification to launch.** The installer is written to a new randomly named folder under the
+  user's temporary folder, with a permission list that lets no one open the file for writing, not even
+  its owner. It is reopened sharing only reads (no write, rename or delete, for it or its folders),
+  checked to be the same file, and the signature is verified on the bytes read through that handle.
+  The handle stays open until the elevated installer has loaded itself.
+- **Install.** `runas` (the Windows prompt) with the fixed arguments `/P /UPDATE /R`: passive progress,
+  the sensor service is replaced and the firewall rules are kept, and the app is started again as the
+  user. Declining the prompt changes nothing and can be retried.
+
+The private key must never be committed; see [releasing.md](releasing.md).
 
 Releasing (installer, signed APK, checksums) is described in [releasing.md](releasing.md).

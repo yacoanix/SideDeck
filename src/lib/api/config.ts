@@ -147,6 +147,8 @@ export interface Config {
   lanEnabled: boolean;
   lanPort: number;
   discovery: boolean;
+  /** Look for a newer SideDeck at startup and once a day. */
+  checkUpdates: boolean;
   adbAutoReverse: boolean;
   adbAutoOpen: boolean;
   theme: Theme;

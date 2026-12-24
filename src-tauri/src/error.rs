@@ -23,6 +23,9 @@ pub enum AppError {
     /// The local server could not start.
     #[error("server error: {0}")]
     Server(String),
+    /// Checking for, downloading or starting an update failed.
+    #[error("update error: {0}")]
+    Update(String),
 }
 
 impl AppError {
@@ -34,6 +37,7 @@ impl AppError {
             Self::Pairing(_) => "pairing",
             Self::Input(_) => "input",
             Self::Server(_) => "server",
+            Self::Update(_) => "update",
         }
     }
 }

@@ -1,7 +1,7 @@
 # Releasing SideDeck
 
 The `Release` workflow (`.github/workflows/release.yml`) runs when a `vX.Y.Z` (or `vX.Y.Z-beta.N`) tag
-is pushed. It builds the Windows NSIS installer and the signed Android APK, attaches both and
+is pushed. It builds the Windows NSIS installer and the signed Android APK, attaches both, the update feed and
 `SHA256SUMS.txt` to a draft GitHub release, and publishes it only if every step succeeded.
 
 ## One-time setup (maintainer)
@@ -47,14 +47,48 @@ APK is never published.
 Anyone who can push a `v*` tag can run a workflow that reads these secrets, so restrict tag creation to
 maintainers (Settings > Rules > Rulesets, target tags `v*`).
 
-### 3. Updater keys (optional, not used yet)
+### 3. Create the updater key
 
-The in-app updater is not enabled: there is no updater plugin, `tauri.release.conf.json` keeps
-`createUpdaterArtifacts` off and the feed step is disabled, so **no minisign key is needed to release**.
-When the updater is implemented, generate the pair outside the repository with
-`pnpm tauri signer generate -w <path outside the repo>`, back it up like the keystore, put the public
-key in `src-tauri/tauri.conf.json` and the private key in the `TAURI_SIGNING_PRIVATE_KEY` secret (the
-workflow currently passes an empty password, so a password needs a new secret there).
+The PC app installs only updates signed with this key (minisign). Until the public key is in
+`src-tauri/tauri.conf.json` the in-app updater stays off (no requests; the manual check says updates
+are not available), and the workflow refuses to release without the key and its secret.
+
+1. Create the pair **outside the repository**. From the repository folder, in PowerShell (it asks for
+   a password; pick a strong one):
+
+   ```powershell
+   New-Item -ItemType Directory -Force "$HOME\.tauri" | Out-Null
+   pnpm tauri signer generate -w "$HOME\.tauri\sidedeck-updater.key"
+   ```
+
+   This writes `sidedeck-updater.key` (private) and `sidedeck-updater.key.pub` (public).
+
+2. **Back up the private key and its password** like the Android keystore. If either is lost, installed
+   copies can never be updated from the app again (users would have to download the installer by hand).
+3. Set the secrets. Neither value appears on screen or in the shell history:
+
+   ```powershell
+   cmd /c 'gh secret set TAURI_SIGNING_PRIVATE_KEY < "%USERPROFILE%\.tauri\sidedeck-updater.key"'
+   gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD   # prompts for the value
+   ```
+
+4. Put the public key in the app: replace `REPLACE_WITH_MINISIGN_PUBLIC_KEY_BEFORE_ENABLING_THE_UPDATER`
+   in `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`) with the whole content of the `.pub`
+   file (one line of base64). Check it with `node scripts/check-update-key.mjs` and commit that change.
+   Nothing else is needed to turn the updater on.
+
+Never commit the private key. Changing the public key later cuts off every installed copy: they only
+accept the key they were built with.
+
+### How the feed works
+
+The release job builds with `src-tauri/tauri.updater.conf.json`, which turns on the signed updater
+artifacts, and uploads `latest.json`. The last job checks that it is signed with the configured key
+and copies it to the rolling `updater` release, whose fixed URL the app reads (pre-releases
+included, so installed betas and finals are both offered the newest version).
+
+Local builds with `pnpm tauri build --config src-tauri/tauri.release.conf.json` need no key: they make
+test installers without updater artifacts.
 
 ## Each release
 
@@ -68,8 +102,9 @@ Version numbers follow SemVer; see the branch rules in [CONTRIBUTING.md](../CONT
 4. Tag that merge commit and push the tag:
    `git switch master && git pull && git tag -a vX.Y.Z -m "SideDeck vX.Y.Z" && git push origin vX.Y.Z`.
 5. Watch the `Release` workflow. When it finishes the release is public with
-   `SideDeck_X.Y.Z_x64-setup.exe`, `SideDeck-X.Y.Z.apk`, the PawnIO source archives and
-   `SHA256SUMS.txt`.
+   `SideDeck_X.Y.Z_x64-setup.exe`, `SideDeck-X.Y.Z.apk`, the PawnIO source archives,
+   `latest.json`, the installer signature (`.sig`) and `SHA256SUMS.txt`, and the `updater` release
+   points at the new version.
 6. Merge `master` back into `develop`.
 
 A hotfix is the same from a `hotfix/X.Y.Z` branch created from `master`.
