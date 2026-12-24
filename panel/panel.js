@@ -213,7 +213,8 @@
   var pageInds = []; // the indicators of each screen, same order
   var navButtons = [];
   var index = 0;
-  var lastDrag = 0;
+  // Set while the current touch gesture is a swipe, so it never presses the button it started on.
+  var swiped = false;
 
   function go(i, animate) {
     index = clamp(i, 0, Math.max(0, pages.length - 1));
@@ -259,6 +260,7 @@
       touch.x = e.touches[0].clientX;
       touch.y = e.touches[0].clientY;
       touch.t = e.timeStamp;
+      swiped = false; // a new gesture: its tap counts, however soon after a swipe
       touch.dx = 0;
       touch.w = view.clientWidth;
       touch.state = 1;
@@ -268,22 +270,28 @@
   view.addEventListener(
     "touchmove",
     function (e) {
-      if (touch.state === 0 || touch.state === 3) return;
+      if (touch.state === 0) return;
       var mx = e.touches[0].clientX - touch.x;
       var my = e.touches[0].clientY - touch.y;
       if (touch.state === 1) {
         if (Math.abs(mx) < 8 && Math.abs(my) < 8) return;
         touch.state = Math.abs(mx) > Math.abs(my) ? 2 : 3;
-        if (touch.state === 3) return;
-        track.style.transition = "none";
-        track.style.willChange = "transform";
+        if (touch.state === 2) {
+          swiped = true;
+          track.style.transition = "none";
+          track.style.willChange = "transform";
+        }
       }
+      // Claim every drag: otherwise Chromium treats a quick one as a fling, even with
+      // `touch-action: none`, and spends the next tap stopping it (no click is sent).
+      if (e.cancelable) e.preventDefault();
+      if (touch.state !== 2) return;
       touch.dx = mx;
       var edge = (index === 0 && mx > 0) || (index === pages.length - 1 && mx < 0);
       track.style.transform =
         "translate3d(" + (-index * touch.w + (edge ? mx / 3 : mx)) + "px,0,0)";
     },
-    { passive: true },
+    { passive: false },
   );
   function touchEnd(e) {
     if (touch.state === 2) {
@@ -292,7 +300,6 @@
       var next = index;
       if (dx < -touch.w * 0.2 || (dx < -30 && v < -0.4)) next++;
       else if (dx > touch.w * 0.2 || (dx > 30 && v > 0.4)) next--;
-      lastDrag = Date.now();
       go(next, true);
     }
     touch.state = 0;
@@ -328,7 +335,6 @@
   }
 
   function press(id) {
-    if (Date.now() - lastDrag < 300) return;
     if (socket && socket.readyState === 1) {
       socket.send(JSON.stringify({ type: "press", id: id }));
       if (navigator.vibrate) navigator.vibrate(15);
@@ -396,7 +402,7 @@
     }
     var act = b.action && typeof b.action === "object" ? b.action : null;
     el.addEventListener("click", function () {
-      if (Date.now() - lastDrag < 300) return;
+      if (swiped) return;
       if (act && act.kind === "folder" && Array.isArray(act.pages) && act.pages.length) {
         openFolder(act.pages[0]);
       } else if (act && act.kind === "openPage") {
