@@ -44,7 +44,7 @@
     <string name="usb_forget">Forget USB pairing</string>
     <string name="usb_forgotten">USB pairing removed</string>
     <string name="usb_title">Pair over USB</string>
-    <string name="usb_intro">Connect the cable and keep SideDeck running on the PC with USB debugging on. Then compare the fingerprint below with the one in the SideDeck editor (Devices tab) and type the pairing code with its 4 characters (e.g. 123456-K7QF) as the editor shows it.</string>
+    <string name="usb_intro">Connect the cable and keep SideDeck running on the PC with USB debugging on. Scan the QR in the SideDeck editor (Devices tab), or compare the fingerprint below with the editor’s and type the pairing code with its 4 characters (e.g. 123456-K7QF).</string>
     <string name="usb_unreachable">Could not reach the PC over the cable. Check the cable, USB debugging and that SideDeck is running, then press Pair to try again.</string>
     <string name="usb_paired">Paired. This tablet now trusts this PC over USB.</string>
     <string name="pair_store_failed">This tablet could not store the pairing securely, so nothing was saved.</string>
@@ -60,7 +60,7 @@
     <string name="wifi_forget">Forget this PC</string>
     <string name="wifi_forgotten">Wi-Fi pairing removed</string>
     <string name="wifi_title">Set up Wi-Fi</string>
-    <string name="wifi_intro">Turn on Wi-Fi mode in the SideDeck editor on the PC (Settings), then search for it. Both devices must be on the same network, and Windows must call it a Private network.</string>
+    <string name="wifi_intro">Scan the QR in the SideDeck editor on the PC (Devices tab), or search for the PC and type the code. For Wi-Fi, turn on Wi-Fi mode in the editor (Settings); both devices must be on the same network, and Windows must call it a Private network.</string>
     <string name="wifi_search">Search PC</string>
     <string name="wifi_searching">Searching…</string>
     <string name="wifi_none_found">No PC found. Check that Wi-Fi mode is on, or enter the address below.</string>
@@ -94,15 +94,21 @@
     <string name="scan_switch">Switch camera</string>
     <string name="scan_not_sidedeck">That is not a SideDeck pairing QR.</string>
     <string name="scan_camera_failed">The camera could not be opened. Go back and type the code instead.</string>
-    <string name="scan_no_camera">This device has no camera. Search for the PC below and type the code.</string>
-    <string name="scan_denied">No camera permission. Search for the PC below and type the code.</string>
-    <string name="scan_denied_forever">Camera permission is blocked. Allow it in Android settings (Apps, SideDeck, Permissions), or search for the PC below and type the code.</string>
+    <string name="scan_no_camera">This device has no camera. Type the code instead.</string>
+    <string name="scan_denied">No camera permission. Type the code instead.</string>
+    <string name="scan_denied_forever">Camera permission is blocked. Allow it in Android settings (Apps, SideDeck, Permissions), or type the code instead.</string>
     <string name="scan_newer">This QR comes from a newer SideDeck. Update the app on this tablet.</string>
     <string name="scan_malformed">That QR is not valid. Generate a new one on the PC, or type the code.</string>
-    <string name="scan_replace_title">Replace the Wi-Fi pairing?</string>
-    <string name="scan_replace_message">This tablet is already paired with %1$s:%2$d. The scanned QR is for “%3$s” at %4$s. Replace only if you generated that QR on your own PC.</string>
+    <string name="scan_replace_title">Replace the pairing?</string>
+    <string name="scan_replace_message">This tablet is already paired over %1$s. The scanned QR is for “%2$s” (%3$s) and replaces that. Replace only if you generated that QR on your own PC.</string>
     <string name="scan_replace_confirm">Replace</string>
     <string name="scan_replace_keep">Keep current</string>
     <string name="scan_mismatch">A PC answered with a certificate that does not match the QR. Nothing was sent. Check that the QR is from your PC.</string>
     <string name="scan_expired">The PC rejected the code: it expired or was already used. Generate a new one and scan again.</string>
+    <string name="scan_replace_wifi">Wi-Fi (%1$s:%2$d)</string>
+    <string name="scan_replace_both">%1$s and %2$s</string>
+    <string name="mode_usb_short">USB</string>
+    <string name="scan_checking">Looking for the PC…</string>
+    <string name="scan_unreachable">Could not reach the PC. Check the cable and that SideDeck is open on the PC, or that both are on the same network.</string>
+    <string name="both_paired">Paired over USB and Wi-Fi.</string>
 </resources>

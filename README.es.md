@@ -62,7 +62,8 @@ Todavía no hay ninguna versión publicada: el instalador se compila desde el c�
 
 1. En la tablet, activa las Opciones de desarrollador y la **Depuración USB**.
 2. Conecta el cable y acepta la autorización de tu PC.
-3. En el editor, empareja el dispositivo con el código que se muestra allí.
+3. En el editor, genera un código de emparejamiento y escanea el QR que aparece con él ("Escanear QR" en la
+   app) o escribe el código en la tablet.
 
 Nota de seguridad: autorizar la depuración USB da a ese PC un acceso amplio al dispositivo.
 Autoriza solo tu propio PC. Además, Android revoca estas autorizaciones tras unos 7 días salvo
@@ -72,10 +73,10 @@ que actives **Desactivar el tiempo límite de autorización de adb** en Opciones
 ### Wi-Fi
 
 No hacen falta Opciones de desarrollador. La red del PC debe estar configurada como **Privada** en
-Windows. Abre el editor, genera un código de emparejamiento y escanea el QR que aparece con él ("Escanear
-QR" en la app) o escribe el código en la tablet. Al escribirlo, la tablet
-comprueba la huella del certificado del PC antes de fiarse; compárala con la que muestra el
-editor.
+Windows. Activa el modo Wi-Fi en el editor, genera un código de emparejamiento y escanea el QR que
+aparece con él ("Escanear QR" en la app) o escribe el código en la tablet. Al escribirlo, la tablet
+comprueba la huella del certificado del PC antes de fiarse; compárala con la que muestra el editor.
+Un solo escaneo empareja USB y Wi-Fi cuando ambos funcionan en ese momento.
 
 El instalador crea las reglas necesarias en el Firewall de Windows (solo redes Privadas y la subred
 local).

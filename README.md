@@ -61,7 +61,8 @@ No release is published yet: you build the installer from source (see
 
 1. On the tablet, enable Developer options and turn on **USB debugging**.
 2. Connect the cable and accept the authorization prompt for your PC.
-3. In the editor, pair the device with the code shown there.
+3. In the editor, generate a pairing code, then scan the QR shown with it ("Scan QR" in the app) or type the
+   code on the tablet.
 
 Security note: authorizing USB debugging gives that PC broad access to the device. Only authorize
 your own PC. Android also revokes these authorizations after about 7 days unless you turn on
@@ -69,10 +70,11 @@ your own PC. Android also revokes these authorizations after about 7 days unless
 
 ### Wi-Fi
 
-No Developer options needed. The PC's network must be set to **Private** in Windows. Open the
-editor and generate a pairing code, then scan the QR shown with it ("Scan QR" in the app) or type the
+No Developer options needed. The PC's network must be set to **Private** in Windows. Turn on Wi-Fi mode in the
+editor, generate a pairing code, then scan the QR shown with it ("Scan QR" in the app) or type the
 code on the tablet. When typing it, the tablet checks the certificate
-fingerprint of the PC before trusting it; compare it with the one shown in the editor.
+fingerprint of the PC before trusting it; compare it with the one shown in the editor. One scan pairs
+both USB and Wi-Fi when both work at that moment.
 
 The installer adds Windows Firewall rules for this (Private networks and the local subnet only).
 
