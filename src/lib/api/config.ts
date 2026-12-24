@@ -140,7 +140,6 @@ export interface SensorsConfig {
   lhmEnabled: boolean;
   lhmPort: number;
   afterburnerEnabled: boolean;
-  rtssEnabled: boolean;
 }
 
 export interface Config {

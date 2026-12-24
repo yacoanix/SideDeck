@@ -51,7 +51,7 @@ Todavía no hay ninguna versión publicada: el instalador se compila desde el c�
 ### Todavía no disponible
 
 - **Las lecturas de GPU AMD e Intel** no se hacen
-  de forma nativa. MSI Afterburner, RivaTuner y LibreHardwareMonitor siguen como alternativas
+  de forma nativa. MSI Afterburner y LibreHardwareMonitor siguen como alternativas
   opcionales por ahora.
 - Previsto: relojes analógicos con aguja estilo coche, un panel editable (una cuadrícula que
   mezcla botones e indicadores), imágenes en los botones y actualización automática.

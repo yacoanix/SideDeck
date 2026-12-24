@@ -1,7 +1,7 @@
 //! Sensor snapshot: hardware readings merged per field from SideDeck's own readers (NVML, Windows
 //! counters), the sensor service (CPU and frame rates), the optional LibreHardwareMonitor web
-//! server and MSI Afterburner, RTSS as a second FPS source and the driverless system readings
-//! (disk, network, uptime), sampled once per second.
+//! server and MSI Afterburner, and the driverless system readings (disk, network, uptime),
+//! sampled once per second.
 
 pub mod afterburner;
 pub mod catalog;
@@ -10,7 +10,6 @@ mod gate;
 pub mod lhm;
 mod nvml;
 mod perf;
-pub mod rtss;
 pub mod service;
 pub mod setup;
 pub mod system;
@@ -20,7 +19,6 @@ mod winsys;
 use crate::config::SensorsConfig;
 use afterburner::{GPU_INDEX_AGGREGATE, MahmData};
 use gate::Gate;
-use rtss::{AppFps, RtssError};
 use serde::Serialize;
 use service::{FpsService, ServiceState};
 use sidedeck_sensors_ipc::{FpsList, ProcessFps};
@@ -134,7 +132,6 @@ pub struct Sources {
     /// LibreHardwareMonitor's web server answers.
     pub lhm: bool,
     pub afterburner: bool,
-    pub rtss: bool,
     /// The CPU temperature and power service.
     pub cpu_service: ServiceState,
     /// The same service's frame measurements.
@@ -334,38 +331,15 @@ pub fn foreground_entry(list: &FpsList, foreground: Option<u32>) -> Option<Proce
     list.as_slice().iter().find(|p| p.pid == pid).copied()
 }
 
-/// Own measurement first, RTSS as the fallback; no values when neither sees the foreground
-/// application present.
-fn select_fps(own: Option<&OwnFps>, rtss: &Result<Option<AppFps>, RtssError>) -> Fps {
+/// The service's measurement of the foreground game; no values without one.
+fn to_fps(own: Option<&OwnFps>) -> Fps {
     let tenth = |v: f32| (v * 10.0).round() / 10.0;
-    match (own, rtss) {
-        (Some(own), _) => Fps {
-            value: Some(tenth(own.process.fps)),
-            avg: own.process.avg.map(tenth),
-            low: own.process.low1.map(tenth),
-            app: own.app.clone(),
-        },
-        (None, Ok(Some(app))) => Fps {
-            value: Some(app.fps),
-            app: Some(app.app.clone()),
-            ..Fps::default()
-        },
-        _ => Fps::default(),
-    }
-}
-
-/// While the service measures frames, RTSS is held to the same games-only rule; otherwise a
-/// browser would come back through it. Without that measurement RTSS is left as it is.
-fn gate_rtss(
-    rtss: Result<Option<AppFps>, RtssError>,
-    service: FpsService,
-    allowed: bool,
-) -> Result<Option<AppFps>, RtssError> {
-    if service == FpsService::Ok && !allowed {
-        rtss.map(|_| None)
-    } else {
-        rtss
-    }
+    own.map_or_else(Fps::default, |own| Fps {
+        value: Some(tenth(own.process.fps)),
+        avg: own.process.avg.map(tenth),
+        low: own.process.low1.map(tenth),
+        app: own.app.clone(),
+    })
 }
 
 /// Raw output of every source for one tick; `None` means the source does not answer or is
@@ -378,8 +352,6 @@ pub struct Readings<'a> {
     pub own_fps: Option<OwnFps>,
     pub lhm: Option<&'a Partial>,
     pub mahm: Option<&'a MahmData>,
-    /// `Err` when RTSS does not answer, `Ok(None)` when it runs without a hooked game.
-    pub fps: Result<Option<AppFps>, RtssError>,
     /// Disk, network and uptime readings of this tick.
     pub system: system::System,
 }
@@ -406,13 +378,12 @@ pub fn build_snapshot(r: &Readings, names: &Names, ram: Option<(u64, u64)>) -> S
             used_mb: ram.map(|(total, avail)| total.saturating_sub(avail) / BYTES_PER_MB),
             total_mb: ram.map(|(total, _)| total / BYTES_PER_MB),
         },
-        fps: select_fps(r.own_fps.as_ref(), &r.fps),
+        fps: to_fps(r.own_fps.as_ref()),
         system: r.system.clone(),
         sources: Sources {
             native: r.native.is_some(),
             lhm: r.lhm.is_some(),
             afterburner: r.mahm.is_some(),
-            rtss: r.fps.is_ok(),
             cpu_service: r.service_state,
             fps_service: r.fps_state,
         },
@@ -500,12 +471,6 @@ impl Sampler {
             .afterburner_enabled
             .then(afterburner::read)
             .and_then(Result::ok);
-        let fps = if self.config.rtss_enabled {
-            rtss::read()
-        } else {
-            Err(RtssError::Unavailable)
-        };
-        let fps = gate_rtss(fps, service.fps_state, game);
         build_snapshot(
             &Readings {
                 native: native.as_ref(),
@@ -515,7 +480,6 @@ impl Sampler {
                 own_fps,
                 lhm: lhm.as_ref(),
                 mahm: mahm.as_ref(),
-                fps,
                 system: self.system.read(),
             },
             &self.names,
@@ -619,7 +583,6 @@ mod tests {
             own_fps: None,
             lhm,
             mahm,
-            fps: Err(RtssError::Unavailable),
             system: system::System::default(),
         }
     }
@@ -627,15 +590,8 @@ mod tests {
     #[test]
     fn afterburner_alone_normalizes_a_full_reading() {
         let data = sample_data();
-        let r = Readings {
-            fps: Ok(Some(AppFps {
-                fps: 143.9,
-                app: "game.exe".into(),
-            })),
-            ..readings(None, None, Some(&data))
-        };
         let snap = build_snapshot(
-            &r,
+            &readings(None, None, Some(&data)),
             &names(),
             Some((32 * 1024 * 1024 * 1024, 12 * 1024 * 1024 * 1024)),
         );
@@ -658,9 +614,9 @@ mod tests {
         assert_eq!(snap.cpu.cores[1].load, Some(7.0));
         assert_eq!(snap.ram.total_mb, Some(32768));
         assert_eq!(snap.ram.used_mb, Some(20480));
-        assert_eq!(snap.fps.value, Some(143.9));
-        assert_eq!(snap.fps.app.as_deref(), Some("game.exe"));
-        assert!(snap.sources.afterburner && snap.sources.rtss);
+        // Only the sensor service measures FPS.
+        assert_eq!(snap.fps, Fps::default());
+        assert!(snap.sources.afterburner);
         assert!(!snap.sources.native && !snap.sources.lhm);
     }
 
@@ -712,17 +668,6 @@ mod tests {
             serde_json::to_value(build_snapshot(&readings(None, None, None), &names(), None))
                 .unwrap();
         assert_eq!(empty["system"]["disks"], serde_json::json!([]));
-    }
-
-    #[test]
-    fn rtss_up_without_hooked_app_is_not_an_error() {
-        let r = Readings {
-            fps: Ok(None),
-            ..readings(None, None, None)
-        };
-        let snap = build_snapshot(&r, &names(), None);
-        assert!(snap.sources.rtss);
-        assert_eq!(snap.fps, Fps::default());
     }
 
     #[test]
@@ -905,53 +850,26 @@ mod tests {
     }
 
     #[test]
-    fn own_fps_wins_over_rtss_which_is_the_fallback() {
-        let rtss = Ok(Some(AppFps {
-            fps: 30.0,
-            app: "rtss.exe".into(),
-        }));
+    fn fps_comes_only_from_the_service_measurement() {
         let own = OwnFps {
             process: list(&[60]).as_slice()[0],
             app: Some("game.exe".into()),
         };
-        let fps = select_fps(Some(&own), &rtss);
+        let r = Readings {
+            own_fps: Some(own),
+            fps_state: FpsService::Ok,
+            ..readings(None, None, None)
+        };
+        let fps = build_snapshot(&r, &names(), None).fps;
         assert_eq!(
             (fps.value, fps.avg, fps.low, fps.app.as_deref()),
             (Some(60.0), Some(100.0), Some(80.1), Some("game.exe"))
         );
-        let fallback = select_fps(None, &rtss);
-        assert_eq!(
-            (fallback.value, fallback.avg, fallback.low),
-            (Some(30.0), None, None)
-        );
-        assert_eq!(fallback.app.as_deref(), Some("rtss.exe"));
-        // No presents and no RTSS: no value, not zero.
-        assert_eq!(select_fps(None, &Ok(None)), Fps::default());
-        assert_eq!(
-            select_fps(None, &Err(RtssError::Unavailable)),
-            Fps::default()
-        );
-    }
-
-    #[test]
-    fn rtss_follows_the_games_only_rule_while_the_service_measures() {
-        let rtss = || {
-            Ok(Some(AppFps {
-                fps: 30.0,
-                app: "chrome.exe".into(),
-            }))
-        };
-        assert_eq!(gate_rtss(rtss(), FpsService::Ok, false), Ok(None));
-        assert_eq!(gate_rtss(rtss(), FpsService::Ok, true), rtss());
-        for state in [
-            FpsService::NotInstalled,
-            FpsService::ServiceOutdated,
-            FpsService::Error,
-        ] {
-            assert_eq!(gate_rtss(rtss(), state, false), rtss());
-        }
-        let absent = Err(RtssError::Unavailable);
-        assert_eq!(gate_rtss(absent.clone(), FpsService::Ok, false), absent);
+        // Without the service there is no value, not zero.
+        let json =
+            serde_json::to_value(build_snapshot(&readings(None, None, None), &names(), None))
+                .unwrap();
+        assert!(json["fps"]["value"].is_null());
     }
 
     #[test]

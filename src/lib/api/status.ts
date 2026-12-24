@@ -33,7 +33,6 @@ export interface Sources {
   native: boolean;
   lhm: boolean;
   afterburner: boolean;
-  rtss: boolean;
   cpuService: CpuServiceState;
   fpsService: FpsServiceState;
 }

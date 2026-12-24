@@ -240,7 +240,6 @@ WebView, and a re-pairing simply replaces the native one. When the PC revokes th
     "native": true,
     "lhm": false,
     "afterburner": true,
-    "rtss": true,
     "cpuService": "ok",
     "fpsService": "ok"
   }
@@ -323,7 +322,7 @@ values. The file is written to `config.json.tmp` and renamed over `config.json`.
 The live config is a `tokio::sync::watch` channel (`AppState::config_tx`). Each WebSocket client subscribes; when
 `save_config` publishes a new config, every connected panel receives a fresh `layout` message (theme and pages)
 and the panel redraws without reloading. `adbAutoReverse`/`adbAutoOpen` are read live too, and the sensor sampler follows the `sensors` settings
-(LibreHardwareMonitor, Afterburner and RTSS toggles and the LHM port) through its own `watch` channel, applied on its next tick. Revoking a device
+(LibreHardwareMonitor and Afterburner toggles and the LHM port) through its own `watch` channel, applied on its next tick. Revoking a device
 bumps `devices_rev`, so its open connections close immediately with code 1008 (`revoked`).
 
 In the editor a page is a grid; a button's position is its index in the page's `buttons` (row by row), so the
@@ -519,9 +518,9 @@ FPS have separate states: an unsupported CPU still gets FPS.
 of one core. The session runs whenever SideDeck is running, not only during games.
 
 **In the app.** The service runs in session 0 and cannot see the foreground window, so the app picks:
-the entry whose pid owns the foreground window, named from a process list snapshot. RivaTuner is the
-fallback when there is no such entry. With neither, the value is empty, never zero and never another
-process's. Presents made by a child process of the foreground application are **not** attributed to it
+the entry whose pid owns the foreground window, named from a process list snapshot. This is the only
+FPS source: with no such entry the value is empty, never zero and never another process's. Presents
+made by a child process of the foreground application are **not** attributed to it
 (walking parent pids would give the desktop every game Explorer launched).
 
 **Games only.** The app shows FPS only for a game in the foreground, so the desktop shows none
@@ -539,9 +538,8 @@ process's. Presents made by a child process of the foreground application are **
 When the game's entry is missing for a moment (a loading hitch), the app repeats its last values for
 at most 2 samples, only for that same process and while the service still reports OK.
 
-An accepted process stays accepted while it is in the foreground. While the service measures frames
-the same rule applies to the RivaTuner fallback; without that measurement RivaTuner is shown as
-before. Limits: a windowed game Windows does not know shows "--"; a program not on the list counts
+An accepted process stays accepted while it is in the foreground. Limits: a windowed game Windows does
+not know shows "--"; a program not on the list counts
 when it is full screen; matching is by file name, so a generic name such as `javaw.exe` (listed for
 Minecraft) accepts every program of that name.
 
@@ -571,9 +569,11 @@ The mutex is created with full access for everyone, as other monitoring tools do
 
 One NSIS installer, per-machine only (`installMode: perMachine`): it always asks for elevation and
 installs under Program Files, and refuses any other folder, because the service runs as SYSTEM from
-there and the installer runs programs from there. A per-user mode was dropped: it could not include
-the service. There is no in-place migration of a per-user copy from earlier builds (none was
-released); the installer only tells the user to remove it, because nothing in a user-writable folder
+there and the installer runs programs from there. The directory page explains this and keeps the
+Install button disabled for any other folder; silent and passive installs, which skip the page,
+are refused when the installation starts (both use `windows/install-dir.nsh`). A per-user mode was
+dropped: it could not include the service. There is no in-place migration of a per-user copy from
+earlier builds (none was released); the installer only tells the user to remove it, because nothing in a user-writable folder
 may run elevated.
 
 `scripts/prepare-bundle.mjs` (Tauri's `beforeBundleCommand`) builds the service and fetches the
@@ -714,11 +714,11 @@ Each field is taken from the first source that has a value: native, then the sen
 LibreHardwareMonitor, then Afterburner (so CPU temperature/power come from the service, else LHM,
 else Afterburner). Per-thread entries are merged
 by index. The registry names are the last resort. FPS, average and 1% low come from the sensor
-service for the foreground process; if it has none, the FPS (only) comes from RTSS. `sources` tells which
+service for the foreground process and from no other source. `sources` tells which
 sources currently answer; the optional ones can be disabled in `config.json`:
 
 ```json
-"sensors": { "lhmEnabled": true, "lhmPort": 8085, "afterburnerEnabled": true, "rtssEnabled": true }
+"sensors": { "lhmEnabled": true, "lhmPort": 8085, "afterburnerEnabled": true }
 ```
 
 ### MSI Afterburner shared memory (optional)
@@ -769,39 +769,6 @@ Source names seen: `GPU temperature`, `GPU usage`, `FB usage`, `VID usage`, `BUS
 `Fan tachometer`, `Fan tachometer 2`, `Temp limit`, `Power limit`, `Voltage limit`, `No load limit`
 (0/1 flags), `CPU temperature`, `CPU usage`, `CPU clock`, `CPU power`, `CPUn temperature/usage/clock/power`
 (per thread, n = 1..16), `RAM usage` (MB), `Commit charge`. Unit strings are ANSI (the degree sign is `0xB0`).
-
-### RivaTuner Statistics Server
-
-FPS comes from the RTSS shared memory `RTSSSharedMemoryV2` (opened read-only and re-opened on every
-read, like Afterburner's). All values little-endian. SideDeck relies on this part of the layout of the
-RTSS SDK (`RTSSSharedMemory.h`); anything else in the structures is ignored:
-
-Header:
-
-| Offset | Type | Field                                                             |
-| ------ | ---- | ----------------------------------------------------------------- |
-| 0      | u32  | signature `0x52545353` ('RTSS'); `0xDEAD` = RTSS is shutting down |
-| 4      | u32  | version (`0x00020000` or newer)                                   |
-| 8      | u32  | `dwAppEntrySize`, size of one application entry                   |
-| 12     | u32  | `dwAppArrOffset`, offset of the application array                 |
-| 16     | u32  | `dwAppArrSize`, number of application entries (256 typical)       |
-
-Application entry `i` starts at `dwAppArrOffset + i * dwAppEntrySize` (minimum size 284):
-
-| Offset | Type      | Field                                                        |
-| ------ | --------- | ------------------------------------------------------------ |
-| 0      | u32       | `dwProcessID` (0 = unused slot)                              |
-| 4      | char[260] | `szName`, full path of the executable (ANSI)                 |
-| 268    | u32       | `dwTime0`, start of the sampling window (ms, `GetTickCount`) |
-| 272    | u32       | `dwTime1`, end of the sampling window (ms)                   |
-| 276    | u32       | `dwFrames`, frames rendered inside the window                |
-| 280    | u32       | `dwFrameTime`, last frame time in microseconds               |
-
-FPS = `dwFrames * 1000 / (dwTime1 - dwTime0)`; if the window is empty it falls back to
-`1000000 / dwFrameTime`. The foreground application comes from `GetForegroundWindow` +
-`GetWindowThreadProcessId` and is matched against `dwProcessID`. An entry whose `dwTime1` is more than
-3 s older than `GetTickCount()` is considered idle (no FPS). The layout above comes from the public SDK
-headers; it could not be verified against a live RTSS yet (RTSS was not running while it was written).
 
 ## Keyboard actions (SendInput notes)
 

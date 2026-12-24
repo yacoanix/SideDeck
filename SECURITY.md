@@ -49,7 +49,7 @@ network and other local programs may be hostile.
 - **`Origin` and `Host` are checked** on every request and WebSocket upgrade (DNS rebinding and
   cross-site WebSocket hijacking protection).
 - **The app has no administrator rights.** Sensors come from NVML and Windows counters, and
-  optionally from the LibreHardwareMonitor web server (127.0.0.1 only) and Afterburner / RivaTuner
+  optionally from the LibreHardwareMonitor web server (127.0.0.1 only) and Afterburner
   shared memory, read-only. The one exception is the sensor service (LocalSystem, set up by the
   installer): CPU readings through PawnIO's signed kernel driver and frame rates through a passive
   ETW session. It accepts no input and only writes numbers to a local pipe.

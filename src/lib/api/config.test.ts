@@ -30,7 +30,7 @@ const config: Config = {
   adbAutoOpen: false,
   theme: "dark",
   animation: "continuous",
-  sensors: { lhmEnabled: true, lhmPort: 8085, afterburnerEnabled: true, rtssEnabled: true },
+  sensors: { lhmEnabled: true, lhmPort: 8085, afterburnerEnabled: true },
   pages: [],
   schemaVersion: 1,
 };

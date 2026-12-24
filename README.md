@@ -51,7 +51,7 @@ No release is published yet: you build the installer from source (see
 ### Not available yet
 
 - **AMD and Intel GPU readings** are not read natively.
-  MSI Afterburner, RivaTuner and LibreHardwareMonitor remain as optional fallbacks for now.
+  MSI Afterburner and LibreHardwareMonitor remain as optional fallbacks for now.
 - Planned: car-style analog gauges, an editable panel (a grid mixing buttons and indicators),
   images on buttons, and auto-update.
 
