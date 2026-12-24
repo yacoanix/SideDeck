@@ -219,7 +219,7 @@ impl Tracker {
                         frames += 1;
                         ticks = ticks.saturating_add(duration);
                     }
-                    (frames > 0).then(|| Recent {
+                    (frames > 0).then_some(Recent {
                         index,
                         api: s.api,
                         frames,
