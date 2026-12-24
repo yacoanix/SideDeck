@@ -73,6 +73,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_status,
+            commands::install_pawnio,
+            commands::open_releases_page,
             commands::new_pairing_code,
             commands::get_config,
             commands::save_config,

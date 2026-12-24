@@ -12,6 +12,7 @@ mod nvml;
 mod perf;
 pub mod rtss;
 pub mod service;
+pub mod setup;
 pub mod system;
 mod win;
 mod winsys;

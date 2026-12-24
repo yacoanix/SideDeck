@@ -8,6 +8,7 @@ use crate::lan::LanStatus;
 use crate::security::pair_tag;
 use crate::sensors::Sources;
 use crate::sensors::catalog::SensorInfo;
+use crate::sensors::setup::{self, PawnIoOutcome, PawnIoState};
 use crate::state::{AdbDevice, AppState, lock};
 use crate::tray::{self, TrayState};
 use base64::Engine;
@@ -30,6 +31,8 @@ pub struct Status {
     pub paired_devices: usize,
     pub pairing_code_active: bool,
     pub sources: Sources,
+    /// PawnIO as installed, compared with the bundled version.
+    pub pawn_io: PawnIoState,
     /// Wi-Fi mode: switches, listening addresses and the certificate fingerprint.
     pub lan: LanStatus,
     pub lan_port: u16,
@@ -66,10 +69,26 @@ pub fn get_status(state: State<'_, Arc<AppState>>) -> Result<Status> {
         paired_devices: lock(&state.devices).list().len(),
         pairing_code_active: lock(&state.pairing).has_active_code(Instant::now()),
         sources,
+        pawn_io: setup::pawnio_state(),
         lan: runtime.lan,
         lan_port: state.config().lan_port,
         discovery: state.config().discovery,
     })
+}
+
+/// Runs the bundled PawnIO setup through the Windows permission prompt, or opens PawnIO's site.
+#[tauri::command]
+pub async fn install_pawnio() -> Result<PawnIoOutcome> {
+    tauri::async_runtime::spawn_blocking(setup::install_pawnio)
+        .await
+        .map_err(std::io::Error::other)?
+        .map_err(AppError::from)
+}
+
+/// Opens the page with the latest installer, which brings the sensor service.
+#[tauri::command]
+pub fn open_releases_page() -> Result<()> {
+    Ok(setup::open_releases_page()?)
 }
 
 /// Issues a new six-digit pairing code that expires in two minutes.

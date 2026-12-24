@@ -21,7 +21,8 @@ de sensores en vivo** y **páginas de botones programables** al estilo Stream De
 ## Estado
 
 Pre-lanzamiento (`0.1.0-beta.x`). Se puede probar, pero espera cambios incompatibles y asperezas.
-Todavía no hay instalador: se compila desde el código (ver [Compilar desde el código](#compilar-desde-el-código)).
+Todavía no hay ninguna versión publicada: el instalador se compila desde el código (ver
+[Compilar desde el código](#compilar-desde-el-código)).
 
 ### Qué funciona hoy
 
@@ -40,18 +41,17 @@ Todavía no hay instalador: se compila desde el código (ver [Compilar desde el 
   pone en negro (y baja la retroiluminación) mientras el PC está desconectado o bloqueado, y la
   app pregunta si la pantalla es OLED/AMOLED para mostrar el aviso solo en esos casos.
 - Un panel ligero (HTML/CSS/JS plano) pensado para hardware antiguo.
+- **Temperatura y consumo de la CPU y FPS en juego** con el servicio de sensores propio de
+  SideDeck: la CPU con el driver firmado [PawnIO](https://pawnio.eu) (solo AMD por ahora) y los FPS
+  con eventos ETW de Windows. El instalador configura el servicio y PawnIO.
 
 ### Todavía no disponible
 
-- **Las lecturas de GPU AMD e Intel** no se hacen de forma nativa. El soporte de MSI Afterburner,
-  RivaTuner y LibreHardwareMonitor se está retirando.
-- **La temperatura y el consumo de la CPU y los FPS en juego** vienen de un servicio de sensores
-  opcional que el instalador todavía no configura: la CPU con el driver firmado
-  [PawnIO](https://pawnio.eu) (solo AMD por ahora) y los FPS con eventos ETW de Windows. Ver
-  `docs/architecture.md`.
+- **Las lecturas de GPU AMD e Intel** y **la temperatura y el consumo de CPU Intel** no se hacen
+  de forma nativa. MSI Afterburner, RivaTuner y LibreHardwareMonitor siguen como alternativas
+  opcionales por ahora.
 - Previsto: relojes analógicos con aguja estilo coche, un panel editable (una cuadrícula que
-  mezcla botones e indicadores), imágenes en los botones y un instalador con actualización
-  automática.
+  mezcla botones e indicadores), imágenes en los botones y actualización automática.
 
 ## Conectar la tablet
 
@@ -73,9 +73,8 @@ Windows. Abre el editor, genera un código de emparejamiento y escríbelo en la 
 comprueba la huella del certificado del PC antes de fiarse; compárala con la que muestra el
 editor.
 
-El modo "Todos los usuarios" del instalador crea las reglas necesarias en el Firewall de Windows (solo
-redes Privadas y la subred local). Con una instalación para un solo usuario, Windows pregunta la
-primera vez que se activa el Wi-Fi: permite solo las redes Privadas.
+El instalador crea las reglas necesarias en el Firewall de Windows (solo redes Privadas y la subred
+local).
 
 ## Modelo de seguridad (resumen)
 
@@ -86,10 +85,19 @@ primera vez que se activa el Wi-Fi: permite solo las redes Privadas.
   petición y en cada actualización a WebSocket.
 - El Wi-Fi se limita a redes Privadas y direcciones privadas; los códigos de emparejamiento
   caducan y tienen límite de intentos.
-- Sin drivers de kernel, sin permisos de administrador, sin plugin de shell, capacidades mínimas
-  de Tauri.
+- La app no tiene permisos de administrador ni plugin de shell, y usa las capacidades mínimas de
+  Tauri. La única parte privilegiada es el servicio de sensores, aparte, que solo lee, no admite
+  ninguna entrada y usa el driver firmado de PawnIO.
 
 Detalles en [SECURITY.md](SECURITY.md) y [docs/architecture.md](docs/architecture.md).
+
+## Instalación
+
+El instalador es para todos los usuarios del PC: pide permiso de administrador e instala en Archivos
+de programa (en ningún otro sitio, porque el servicio de sensores se ejecuta desde ahí). Instala
+SideDeck, su servicio de sensores y, en las CPU que el servicio sabe leer, el instalador oficial de
+[PawnIO](https://pawnio.eu). Al desinstalar SideDeck se quita el servicio y se conserva PawnIO, que
+otros programas pueden usar.
 
 ## Requisitos
 

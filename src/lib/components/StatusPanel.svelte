@@ -1,10 +1,45 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { errorMessage, getStatus, type Status } from "$lib/api/status";
+  import {
+    errorMessage,
+    getStatus,
+    installPawnIo,
+    openReleasesPage,
+    type PawnIoOutcome,
+    type Status,
+  } from "$lib/api/status";
   import { t } from "$lib/i18n";
+  import { sensorProblems } from "$lib/sensorSetup";
 
   let status = $state<Status | null>(null);
   let error = $state("");
+  let installing = $state(false);
+  let outcome = $state<PawnIoOutcome | null>(null);
+  let actionError = $state("");
+  const problems = $derived(status ? sensorProblems(status.sources, status.pawnIo) : []);
+
+  async function installDriver() {
+    installing = true;
+    outcome = null;
+    actionError = "";
+    try {
+      outcome = await installPawnIo();
+      await refresh();
+    } catch (e) {
+      actionError = errorMessage(e);
+    } finally {
+      installing = false;
+    }
+  }
+
+  async function download() {
+    actionError = "";
+    try {
+      await openReleasesPage();
+    } catch (e) {
+      actionError = errorMessage(e);
+    }
+  }
 
   async function refresh() {
     try {
@@ -61,6 +96,22 @@
       <li>
         {t("status.fpsService")}: {t(`status.fpsService.${status.sources.fpsService}`)}
       </li>
+      {#each problems as problem (problem)}
+        <li class="problem">
+          <span>{t(`setup.${problem}`)}</span>
+          {#if problem === "serviceMissing" || problem === "serviceOutdated"}
+            <button type="button" onclick={() => void download()}>{t("setup.download")}</button>
+          {:else}
+            <button type="button" disabled={installing} onclick={() => void installDriver()}>
+              {installing ? t("setup.installing") : t("setup.installPawnIo")}
+            </button>
+          {/if}
+        </li>
+      {/each}
+      {#if outcome}<li class="muted">{t(`setup.outcome.${outcome}`)}</li>{/if}
+      {#if actionError}
+        <li class="error">{t("error.generic", { message: actionError })}</li>
+      {/if}
       <li>{t("pairing.title")}: {t("status.paired", { count: status.pairedDevices })}</li>
     </ul>
   {/if}
@@ -73,6 +124,12 @@
   }
   li {
     padding: 0.2rem 0;
+  }
+  .problem {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
   }
   .indent {
     padding-left: 1.5rem;

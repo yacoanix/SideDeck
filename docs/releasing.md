@@ -68,7 +68,8 @@ Version numbers follow SemVer; see the branch rules in [CONTRIBUTING.md](../CONT
 4. Tag that merge commit and push the tag:
    `git switch master && git pull && git tag -a vX.Y.Z -m "SideDeck vX.Y.Z" && git push origin vX.Y.Z`.
 5. Watch the `Release` workflow. When it finishes the release is public with
-   `SideDeck_X.Y.Z_x64-setup.exe`, `SideDeck-X.Y.Z.apk` and `SHA256SUMS.txt`.
+   `SideDeck_X.Y.Z_x64-setup.exe`, `SideDeck-X.Y.Z.apk`, the PawnIO source archives and
+   `SHA256SUMS.txt`.
 6. Merge `master` back into `develop`.
 
 A hotfix is the same from a `hotfix/X.Y.Z` branch created from `master`.
@@ -76,6 +77,15 @@ A hotfix is the same from a `hotfix/X.Y.Z` branch created from `master`.
 If the workflow fails, the release stays a draft (or does not exist). Fix the cause and re-run the
 failed jobs; uploads overwrite existing files. If the fix needs a commit, delete the draft release and
 the tag, then tag again.
+
+## Bundled PawnIO
+
+`src-tauri/sensors-ipc/pawnio.pin` holds the version, URL and SHA-256 of the official setup. To
+update it, change the three together, take the hash from the file downloaded from the official
+release, check its Authenticode publisher (namazso), and update
+`src-tauri/windows/licenses/NOTICE.txt` and the PawnIO licence texts if they changed. The release
+also attaches the source of the driver (and of the embedded module: keep its tag in `release.yml`
+in step with `sensors-service/module/README.md`), as the GPL asks of whoever distributes it.
 
 ## Checking a download
 

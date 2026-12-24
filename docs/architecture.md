@@ -144,19 +144,18 @@ base64url(HMAC-SHA256(key = code, msg = fingerprint))` (vector in `cert_proof_kn
   `{"type":"sidedeck","name":"<PC name>","port":<lanPort>,"fp":"<64 hex>"}`. Everything else is ignored silently;
   replies are limited to 20 per second per socket and never contain a token or a code.
 - **Firewall.** The app itself never touches the firewall (no admin rights). The NSIS installer
-  (`src-tauri/windows/hooks.nsh`) does, only for an elevated per-machine install, with two inbound allow rules,
+  (`src-tauri/windows/hooks.nsh`, always elevated) does, with two inbound allow rules,
   both bound to the installed `sidedeck.exe`, `profile=private`, `remoteip=localsubnet`:
   - `SideDeck Wi-Fi panel (TCP)`: local ports `1024-65535`. `lanPort` is a per-user setting that can change after
     installation, so a single port would break it; the server rejects ports below 1024, and the program, profile
     and subnet conditions are what restrict the rule.
   - `SideDeck Wi-Fi discovery (UDP)`: local port `47131`.
 
-  They are deleted by these exact names before being added (no duplicates on reinstall or upgrade). An elevated
-  uninstall removes the ones that allow its own program, after removing the files, except when the uninstaller
+  They are deleted by these exact names before being added (no duplicates on reinstall or upgrade).
+  Uninstalling removes the ones that allow its own program, after removing the files, except when the uninstaller
   runs as part of an update. The loopback port needs no rule. A netsh
   failure is logged in the installer details and does not abort.
-  A per-user install is not elevated and gets no rules (nor does a per-user install run as administrator: the
-  program would be replaceable by the user). In that case Windows asks when Wi-Fi mode first listens: allow
+  Without the rules (a build run from source) Windows asks when Wi-Fi mode first listens: allow
   Private networks only. A block rule that Windows created from an earlier "Cancel" wins over ours and must be
   removed by the user (Windows Defender Firewall > inbound rules); the installer never touches rules it did not
   create. If the port is blocked, the listener works but the tablet cannot reach it; the editor shows what is
@@ -330,7 +329,7 @@ screensaver optional and off by default; a warning only for OLED/AMOLED screens.
 `sidedeck-sensors.exe` (`src-tauri/sensors-service`) is a small Windows service, without Tauri, that
 reads CPU temperature and package power through the [PawnIO](https://pawnio.eu) driver and measures
 frame rates with Event Tracing for Windows (ETW). It is the one approved exception to "no drivers, no
-admin": the app stays unprivileged and never installs, starts or elevates it. The pipe protocol,
+admin": the app stays unprivileged and never installs or starts it (see [Installation](#installation)). The pipe protocol,
 server and client are in `src-tauri/sensors-ipc`.
 
 ```
@@ -518,43 +517,90 @@ the pipe, so another logged-in user can learn which pids are rendering and how f
 
 The mutex is created with full access for everyone, as other monitoring tools do and expect.
 
-### Installing by hand (testers)
+## Installation
 
-The installer does not do this yet. It needs PawnIO installed, and an elevated prompt:
+One NSIS installer, per-machine only (`installMode: perMachine`): it always asks for elevation and
+installs under Program Files, and refuses any other folder, because the service runs as SYSTEM from
+there and the installer runs programs from there. A per-user mode was dropped: it could not include
+the service. There is no in-place migration of a per-user copy from earlier builds (none was
+released); the installer only tells the user to remove it, because nothing in a user-writable folder
+may run elevated.
+
+`scripts/prepare-bundle.mjs` (Tauri's `beforeBundleCommand`) builds the service and fetches the
+PawnIO setup pinned in `src-tauri/sensors-ipc/pawnio.pin` (version, URL, SHA-256; publisher checked
+with Authenticode) into `src-tauri/bundle-extras`. `windows/hooks.nsh` adds them and the notices.
+
+| Installed file            | What it is                                        |
+| ------------------------- | ------------------------------------------------- |
+| `sidedeck.exe`            | The app                                           |
+| `sidedeck-sensors.exe`    | The service                                       |
+| `pawnio\PawnIO_setup.exe` | Official setup, unmodified                        |
+| `licenses\`               | Notices, licences and the AMDFamily17 module code |
+
+**Install, repair, upgrade.** After the app's files, the installer stages the new service as
+`sidedeck-sensors-setup.exe` and runs its `setup-install`, which:
+
+1. Reads the registered `SideDeckSensors`. It is touched only if it is what SideDeck registers:
+   LocalSystem, own process, `"<...>\sidedeck-sensors.exe" service` under Program Files. Anything else
+   is left alone and reported.
+2. Stops it and waits for its process to end. If it does not end, nothing changes.
+3. Sets the old exe aside, copies itself to `sidedeck-sensors.exe`, creates or reconfigures the
+   service (path, display name, hardening, restart after a crash: after 5 s and 30 s, counted per day)
+   and starts it.
+4. If any of that fails, puts the old exe and registration back and starts it again (a failed first
+   install leaves no service).
+5. Removes what a hand-made install left in `%ProgramFiles%\SideDeck Sensors`: only
+   `sidedeck-sensors.exe`, `sidedeck-sensors.old` and `sidedeck-sensors-probe.exe`, and the folder if
+   then empty.
+
+Then `setup-pawnio`: nothing on a CPU the service cannot read, or with the same or a newer PawnIO
+installed. Otherwise it opens the bundled setup denying writes, checks the SHA-256 and the publisher,
+and runs it with `-install -silent` (0 done, 3010 restart needed, anything else failed). A failure of
+the service or of PawnIO is reported and never aborts the installation. PawnIO is never uninstalled.
+
+**Uninstall.** Once the app's files are gone, `setup-remove` stops and deletes the service (same
+ownership check), then the files above are deleted by name. An update keeps everything.
+
+**From the app.** The editor's status shows a missing or outdated service (button: opens the releases
+page) and, with the service present on a readable CPU, a missing or outdated PawnIO. That button
+elevates, through the usual Windows prompt, only `pawnio\PawnIO_setup.exe` next to the app, only if
+that resolves to somewhere under Program Files and has the pinned hash, with the same fixed arguments;
+otherwise it opens <https://pawnio.eu>. No command takes input, and the panel server cannot reach them.
+
+**What runs elevated**, and why a normal user cannot substitute it:
+
+| Program                                 | Run from                 | Guard                                                   |
+| --------------------------------------- | ------------------------ | ------------------------------------------------------- |
+| Installer (NSIS and its plugins)        | where it was downloaded  | None beyond NSIS: unsigned, plugins unpack in temp      |
+| `setup-install` / `-pawnio` / `-remove` | the install folder       | Program Files only, checked by both sides; no arguments |
+| PawnIO setup                            | `pawnio\` in that folder | Program Files, pinned SHA-256, publisher                |
+| The service                             | that folder              | Program Files only, quoted path                         |
+| `netsh`                                 | System32                 | Fixed rule names                                        |
+
+Program Files is trusted as Windows protects it; a subfolder whose permissions an administrator has
+loosened is not detected.
+
+### Working on the service by hand (developers)
+
+After installing once, replace the service from an elevated prompt:
 
 ```
 cargo build --release -p sidedeck-sensors          (in src-tauri, not elevated)
-mkdir "%ProgramFiles%\SideDeck Sensors"
-copy target\release\sidedeck-sensors.exe "%ProgramFiles%\SideDeck Sensors\"
-"%ProgramFiles%\SideDeck Sensors\sidedeck-sensors.exe" install
-sc start SideDeckSensors
-```
-
-To remove it:
-
-```
-"%ProgramFiles%\SideDeck Sensors\sidedeck-sensors.exe" uninstall
-rmdir /s /q "%ProgramFiles%\SideDeck Sensors"
-```
-
-PawnIO stays installed. Without PawnIO the service still measures FPS.
-
-**Updating an installed service** (elevated prompt). The configuration does not change, so there is no
-need to install again:
-
-```
 sc stop SideDeckSensors
-copy /y target\release\sidedeck-sensors.exe "%ProgramFiles%\SideDeck Sensors\"
+copy /y target\release\sidedeck-sensors.exe "%ProgramFiles%\SideDeck\"
 sc start SideDeckSensors
 ```
+
+`sidedeck-sensors.exe install` and `uninstall` (from under Program Files) register and remove the
+service without the installer.
 
 **Testing the frame measurement** (elevated prompt). Prints pid, FPS, average and 1% low every second
 for the given time, with its own session (`SideDeck.Sensors.FpsProbe`), and does not touch the service.
 Like the service it only runs from under Program Files, because it runs elevated:
 
 ```
-copy /y target\release\sidedeck-sensors.exe "%ProgramFiles%\SideDeck Sensors\sidedeck-sensors-probe.exe"
-"%ProgramFiles%\SideDeck Sensors\sidedeck-sensors-probe.exe" probe-fps 20
+copy /y target\release\sidedeck-sensors.exe "%ProgramFiles%\SideDeck\sidedeck-sensors-probe.exe"
+"%ProgramFiles%\SideDeck\sidedeck-sensors-probe.exe" probe-fps 20
 ```
 
 A session left behind by a killed probe can be removed with

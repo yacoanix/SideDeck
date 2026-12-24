@@ -146,17 +146,38 @@ jobs:
       contents: write
     runs-on: ubuntu-22.04
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # The installer carries PawnIO's binary setup, so its source is offered next to it.
+      - name: Attach the sources of the bundled driver and module
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Keep in step with src-tauri/sensors-service/module/README.md.
+          MODULES_TAG: "0.2.12"
+        run: |
+          PAWNIO_TAG=$(sed -n 's/^version=//p' src-tauri/sensors-ipc/pawnio.pin)
+          mkdir sources
+          cd sources
+          git clone --depth 1 --branch "$PAWNIO_TAG" --recurse-submodules --shallow-submodules \
+            https://github.com/namazso/PawnIO.git "PawnIO-$PAWNIO_TAG"
+          git clone --depth 1 --branch "$MODULES_TAG" \
+            https://github.com/namazso/PawnIO.Modules.git "PawnIO.Modules-$MODULES_TAG"
+          for dir in "PawnIO-$PAWNIO_TAG" "PawnIO.Modules-$MODULES_TAG"; do
+            tar --exclude=.git -czf "$dir-source.tar.gz" "$dir"
+          done
+          gh release upload "$GITHUB_REF_NAME" ./*-source.tar.gz --repo "$GITHUB_REPOSITORY" --clobber
       - name: Attach SHA-256 checksums
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir assets
-          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir assets \
-            --pattern '*.exe' --pattern '*.apk'
-          cd assets
+          mkdir release-assets
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir release-assets \
+            --pattern '*.exe' --pattern '*.apk' --pattern '*-source.tar.gz'
+          cd release-assets
           # Both files must be there: never publish a release without the installer or the APK.
           ls ./*-setup.exe "SideDeck-${GITHUB_REF_NAME#v}.apk"
-          sha256sum -- *.exe *.apk > ../SHA256SUMS.txt
+          sha256sum -- *.exe *.apk *-source.tar.gz > ../SHA256SUMS.txt
           cat ../SHA256SUMS.txt
           gh release upload "$GITHUB_REF_NAME" ../SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
       - name: Publish draft release
