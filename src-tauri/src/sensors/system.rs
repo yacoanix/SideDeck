@@ -61,7 +61,7 @@ impl Disk {
 /// went backwards (adapter reset or removed).
 pub fn mbps(prev: u64, cur: u64, secs: f64) -> Option<f32> {
     let bytes = cur.checked_sub(prev)?;
-    (secs > 0.0).then(|| (bytes as f64 * 8.0 / secs / 1_000_000.0) as f32)
+    (secs > 0.0).then_some((bytes as f64 * 8.0 / secs / 1_000_000.0) as f32)
 }
 
 /// Bits of `MIB_IF_ROW2.InterfaceAndOperStatusFlags`.
