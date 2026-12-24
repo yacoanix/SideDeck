@@ -1,8 +1,10 @@
 ﻿; SideDeck NSIS installer hooks (see bundle.windows.nsis.installerHooks). The installer is
 ; per-machine only, so it always runs elevated.
 ;
-; - NSIS_HOOK_PREINSTALL: only installs under Program Files. The sensor service runs as SYSTEM
-;   and the installer runs programs from the folder, so no normal user may write to it.
+; - Install folder: only under Program Files. The sensor service runs as SYSTEM and the installer
+;   runs programs from the folder, so no normal user may write to it. The directory page does not
+;   let the user go on with another folder, and NSIS_HOOK_PREINSTALL checks again for the
+;   installs that skip the page (/S, /P). Both use install-dir.nsh.
 ;
 ; - NSIS_HOOK_POSTINSTALL / NSIS_HOOK_POSTUNINSTALL: the sensor service, PawnIO and the Windows
 ;   Firewall rules of Wi-Fi mode (see docs/architecture.md). The steps of the service and of
@@ -27,6 +29,36 @@
   ${EndIf}
 !macroend
 
+!include "${TAURIDIR}\windows\install-dir.nsh"
+
+!macro SideDeckPickInstallDirReason OUTVAR
+  !insertmacro SideDeckPickText ${OUTVAR} \
+    "SideDeck must be installed in a folder inside $PROGRAMFILES64, because its sensor service runs with system rights and other folders can be modified by any program." \
+    "SideDeck debe instalarse en una carpeta dentro de $PROGRAMFILES64, porque su servicio de sensores funciona con permisos del sistema y otras carpetas las puede modificar cualquier programa."
+!macroend
+
+; The text at the top of the directory page. These hooks are included before the pages, so the
+; define reaches that page; the language is only known at runtime, hence the variable.
+Var SideDeckDirText
+!define MUI_DIRECTORYPAGE_TEXT_TOP "$SideDeckDirText"
+!define MUI_CUSTOMFUNCTION_GUIINIT SideDeckGuiInit
+
+Function SideDeckGuiInit
+  !insertmacro SideDeckPickInstallDirReason $SideDeckDirText
+FunctionEnd
+
+; Runs on every change of the folder on the directory page. Abort disables the Install button.
+Function .onVerifyInstDir
+  Push $R6
+  Call SideDeckCheckInstDir
+  Pop $R6
+  ${If} $R6 != 1
+    Pop $R6
+    Abort
+  ${EndIf}
+  Pop $R6
+FunctionEnd
+
 ; Shown in the details log and, unless nobody is there to read it, in a box. Uses $R6.
 !macro SideDeckReport ENGLISH SPANISH
   !insertmacro SideDeckPickText $R6 "${ENGLISH}" "${SPANISH}"
@@ -40,16 +72,13 @@
   Push $R6
   Push $R7
   Push $R8
-  ; The full path (no "..") has to start with Program Files and name a folder inside it.
-  GetFullPathName $R8 "$INSTDIR"
-  StrLen $R7 "$PROGRAMFILES64\"
-  StrCpy $R6 "$R8" 1 $R7
-  StrCpy $R8 "$R8\" $R7
-  ${If} $R8 != "$PROGRAMFILES64\"
-  ${OrIf} $R6 == ""
+  Call SideDeckCheckInstDir
+  Pop $R6
+  ${If} $R6 != 1
+    !insertmacro SideDeckPickInstallDirReason $R7
     !insertmacro SideDeckPickText $R6 \
-      "SideDeck must be installed in a folder inside $PROGRAMFILES64, not in:$\r$\n$INSTDIR" \
-      "SideDeck debe instalarse en una carpeta dentro de $PROGRAMFILES64, no en:$\r$\n$INSTDIR"
+      "$R7$\r$\n$\r$\nChosen folder: $INSTDIR" \
+      "$R7$\r$\n$\r$\nCarpeta elegida: $INSTDIR"
     ${If} ${Silent}
       !insertmacro WriteErrorToConsole "$R6"
     ${EndIf}
