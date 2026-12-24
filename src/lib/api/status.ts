@@ -38,6 +38,11 @@ export interface Sources {
   fpsService: FpsServiceState;
 }
 
+export type PawnIoState = "missing" | "outdated" | "current";
+
+export type PawnIoOutcome =
+  "installed" | "rebootRequired" | "failed" | "cancelled" | "openedWebsite";
+
 /** Wi-Fi mode as the PC reports it. */
 export interface LanStatus {
   enabled: boolean;
@@ -59,6 +64,7 @@ export interface Status {
   pairedDevices: number;
   pairingCodeActive: boolean;
   sources: Sources;
+  pawnIo: PawnIoState;
   lan: LanStatus;
   lanPort: number;
   discovery: boolean;
@@ -82,6 +88,16 @@ export interface AppError {
 /** Server, adb, pairing and sensor-source overview. */
 export function getStatus(): Promise<Status> {
   return invoke<Status>("get_status");
+}
+
+/** Runs the bundled PawnIO setup (Windows asks for permission) or opens its website. */
+export function installPawnIo(): Promise<PawnIoOutcome> {
+  return invoke<PawnIoOutcome>("install_pawnio");
+}
+
+/** Opens the page with the latest installer in the browser. */
+export function openReleasesPage(): Promise<void> {
+  return invoke("open_releases_page");
 }
 
 /** Issues a new six-digit pairing code (valid for two minutes). */

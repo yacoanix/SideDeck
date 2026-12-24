@@ -1,40 +1,26 @@
-//! Windows service plumbing: the SCM dispatcher, the sampling loop, install and uninstall.
+//! Windows service plumbing: the SCM dispatcher and the sampling loop. Registration is in `scm`.
 
 use crate::fps::{EtwTracer, FpsMonitor, SERVICE_SESSION, stop_session};
-use crate::location::under_program_files;
 use crate::monitor::Monitor;
 use crate::pawnio::PawnIo;
-use sidedeck_sensors_ipc::{SERVICE_NAME, Server, ServerOptions, unix_ms};
+use sidedeck_sensors_ipc::{SERVICE_NAME, Server, ServerOptions, under_program_files, unix_ms};
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{ERROR_CALL_NOT_IMPLEMENTED, HANDLE, NO_ERROR, WAIT_TIMEOUT};
 use windows::Win32::System::Services::{
-    ChangeServiceConfig2W, CloseServiceHandle, ControlService, CreateServiceW, DeleteService,
-    OpenSCManagerW, OpenServiceW, RegisterServiceCtrlHandlerExW, SC_HANDLE, SC_MANAGER_CONNECT,
-    SC_MANAGER_CREATE_SERVICE, SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP, SERVICE_ALL_ACCESS,
-    SERVICE_AUTO_START, SERVICE_CONFIG, SERVICE_CONFIG_DESCRIPTION,
-    SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO, SERVICE_CONFIG_SERVICE_SID_INFO,
-    SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_SHUTDOWN, SERVICE_CONTROL_STOP,
-    SERVICE_DESCRIPTIONW, SERVICE_ERROR_NORMAL, SERVICE_REQUIRED_PRIVILEGES_INFOW, SERVICE_RUNNING,
-    SERVICE_SID_INFO, SERVICE_SID_TYPE_UNRESTRICTED, SERVICE_START_PENDING, SERVICE_STATUS,
-    SERVICE_STATUS_CURRENT_STATE, SERVICE_STATUS_HANDLE, SERVICE_STOP, SERVICE_STOP_PENDING,
-    SERVICE_STOPPED, SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS, SetServiceStatus,
-    StartServiceCtrlDispatcherW,
+    RegisterServiceCtrlHandlerExW, SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP,
+    SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_SHUTDOWN, SERVICE_CONTROL_STOP, SERVICE_RUNNING,
+    SERVICE_START_PENDING, SERVICE_STATUS, SERVICE_STATUS_CURRENT_STATE, SERVICE_STATUS_HANDLE,
+    SERVICE_STOP_PENDING, SERVICE_STOPPED, SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS,
+    SetServiceStatus, StartServiceCtrlDispatcherW,
 };
 use windows::Win32::System::Threading::{
     CreateEventW, GetCurrentThread, SetEvent, SetThreadAffinityMask, WaitForSingleObject,
 };
 use windows::core::{PCWSTR, PWSTR};
 
-const DISPLAY_NAME: &str = "SideDeck sensors";
-const DESCRIPTION: &str =
-    "Reads CPU temperature, power and frame rates while SideDeck is listening.";
-/// The only privilege kept. Opening PawnIO's device needs the SYSTEM identity (its DACL allows
-/// SYSTEM and Administrators), and so does controlling and reading a real-time ETW session
-/// (LocalSystem is one of the accounts allowed): neither needs a privilege.
-const PRIVILEGES: &str = "SeChangeNotifyPrivilege";
 const TICK: Duration = Duration::from_secs(1);
 const PIPE_RETRY: Duration = Duration::from_secs(30);
 
@@ -42,7 +28,7 @@ const PIPE_RETRY: Duration = Duration::from_secs(30);
 static STOP: OnceLock<usize> = OnceLock::new();
 static STATUS: OnceLock<usize> = OnceLock::new();
 
-fn wide(s: &str) -> Vec<u16> {
+pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
@@ -179,109 +165,4 @@ pub fn dispatch() -> Result<(), String> {
     // SAFETY: the table ends with a null entry and outlives the call, which blocks.
     unsafe { StartServiceCtrlDispatcherW(table.as_ptr()) }
         .map_err(|e| format!("only the service control manager can start this: {e}"))
-}
-
-struct ScHandle(SC_HANDLE);
-
-impl Drop for ScHandle {
-    fn drop(&mut self) {
-        // SAFETY: owned handle closed once.
-        let _ = unsafe { CloseServiceHandle(self.0) };
-    }
-}
-
-fn manager(access: u32) -> Result<ScHandle, String> {
-    // SAFETY: local machine.
-    unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), access) }
-        .map(ScHandle)
-        .map_err(|e| format!("cannot open the service manager (run as administrator): {e}"))
-}
-
-fn configure<T>(service: &ScHandle, level: SERVICE_CONFIG, value: &T) -> Result<(), String> {
-    // SAFETY: each caller passes the structure that belongs to `level`.
-    unsafe { ChangeServiceConfig2W(service.0, level, Some((&raw const *value).cast())) }
-        .map_err(|e| format!("cannot configure the service: {e}"))
-}
-
-/// Description, service SID and the reduced privilege list.
-fn harden(service: &ScHandle) -> Result<(), String> {
-    let mut description = wide(DESCRIPTION);
-    configure(
-        service,
-        SERVICE_CONFIG_DESCRIPTION,
-        &SERVICE_DESCRIPTIONW {
-            lpDescription: PWSTR(description.as_mut_ptr()),
-        },
-    )?;
-    // Not "restricted": that write-restricts the token and PawnIO's device would refuse it.
-    configure(
-        service,
-        SERVICE_CONFIG_SERVICE_SID_INFO,
-        &SERVICE_SID_INFO {
-            dwServiceSidType: SERVICE_SID_TYPE_UNRESTRICTED,
-        },
-    )?;
-    // A list of strings ended by an empty one.
-    let mut privileges = wide(PRIVILEGES);
-    privileges.push(0);
-    configure(
-        service,
-        SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO,
-        &SERVICE_REQUIRED_PRIVILEGES_INFOW {
-            pmszRequiredPrivileges: PWSTR(privileges.as_mut_ptr()),
-        },
-    )
-}
-
-/// Registers the service (LocalSystem, automatic start). Does not start it.
-pub fn install() -> Result<(), String> {
-    let exe = protected_exe()?;
-    let exe = exe.to_string_lossy();
-    // The SCM does not take the `\\?\` form; quotes avoid the unquoted-path problem.
-    let command = wide(&format!(
-        "\"{}\" service",
-        exe.strip_prefix(r"\\?\").unwrap_or(&exe)
-    ));
-    let manager = manager(SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE)?;
-    let (name, display) = (wide(SERVICE_NAME), wide(DISPLAY_NAME));
-    // SAFETY: NUL-terminated strings; a null account means LocalSystem.
-    let service = unsafe {
-        CreateServiceW(
-            manager.0,
-            PCWSTR(name.as_ptr()),
-            PCWSTR(display.as_ptr()),
-            SERVICE_ALL_ACCESS,
-            SERVICE_WIN32_OWN_PROCESS,
-            SERVICE_AUTO_START,
-            SERVICE_ERROR_NORMAL,
-            PCWSTR(command.as_ptr()),
-            PCWSTR::null(),
-            None,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            PCWSTR::null(),
-        )
-    }
-    .map(ScHandle)
-    .map_err(|e| format!("cannot create the service: {e}"))?;
-    harden(&service).inspect_err(|_| {
-        // Never leave a service behind with more privileges than intended.
-        // SAFETY: valid service handle with delete access.
-        let _ = unsafe { DeleteService(service.0) };
-    })
-}
-
-pub fn uninstall() -> Result<(), String> {
-    let manager = manager(SC_MANAGER_CONNECT)?;
-    let name = wide(SERVICE_NAME);
-    // SAFETY: valid manager handle and NUL-terminated name. 0x10000 is DELETE.
-    let service =
-        unsafe { OpenServiceW(manager.0, PCWSTR(name.as_ptr()), SERVICE_STOP | 0x1_0000) }
-            .map(ScHandle)
-            .map_err(|e| format!("cannot open the service (run as administrator): {e}"))?;
-    let mut status = SERVICE_STATUS::default();
-    // SAFETY: valid handle and out pointer. Fails harmlessly when not running.
-    let _ = unsafe { ControlService(service.0, SERVICE_CONTROL_STOP, &mut status) };
-    // SAFETY: valid service handle with delete access.
-    unsafe { DeleteService(service.0) }.map_err(|e| format!("cannot delete the service: {e}"))
 }

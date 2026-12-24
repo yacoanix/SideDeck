@@ -183,6 +183,21 @@ export const es: Record<MessageKey, string> = {
   "status.fpsService.error": "error de medición, reintentando",
   "status.fpsService.ok": "correcto",
   "status.rtss": "RTSS",
+  "setup.pawnIoMissing":
+    "La temperatura y el consumo de la CPU necesitan PawnIO, que no está instalado.",
+  "setup.pawnIoOutdated": "PawnIO es más antiguo que la versión que trae este SideDeck.",
+  "setup.serviceMissing":
+    "El servicio de sensores no está instalado: ejecuta el instalador de SideDeck.",
+  "setup.serviceOutdated":
+    "El servicio de sensores está desactualizado: ejecuta el último instalador de SideDeck.",
+  "setup.installPawnIo": "Instalar PawnIO",
+  "setup.installing": "Instalando…",
+  "setup.download": "Abrir la página de descargas",
+  "setup.outcome.installed": "PawnIO instalado.",
+  "setup.outcome.rebootRequired": "PawnIO instalado: reinicia Windows para terminar.",
+  "setup.outcome.failed": "No se pudo instalar PawnIO.",
+  "setup.outcome.cancelled": "Cancelado: no se concedió el permiso de Windows.",
+  "setup.outcome.openedWebsite": "Esta copia no incluye PawnIO: se ha abierto su web.",
   "status.available": "disponible",
   "status.unavailable": "no detectado",
   "status.paired": "Dispositivos emparejados: {count}",

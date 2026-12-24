@@ -3573,6 +3573,7 @@ dependencies = [
 name = "sidedeck-sensors-ipc"
 version = "0.0.0"
 dependencies = [
+ "sha2",
  "windows",
 ]
 

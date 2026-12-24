@@ -2,8 +2,8 @@
 //! module functions that can be called are reads.
 
 use crate::cpu::{MSR_PACKAGE_ENERGY, MSR_RAPL_POWER_UNIT, SMN_TCTL};
-use crate::location::under_program_files;
 use crate::monitor::{Driver, Fault, Session};
+use sidedeck_sensors_ipc::under_program_files;
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -86,7 +86,7 @@ fn certificate_name(certificate: *const CERT_CONTEXT, kind: u32, oid: Option<&[u
 
 /// Valid embedded Authenticode signature, chaining to a trusted root, by the expected publisher.
 /// Revocation is not checked online: a service must not stall on the network.
-fn signed_by_pawnio(path: &Path) -> bool {
+pub(crate) fn signed_by_pawnio(path: &Path) -> bool {
     let path = wide(path);
     let mut file = WINTRUST_FILE_INFO {
         cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,

@@ -62,6 +62,9 @@ jobs:
       - name: cargo test
         working-directory: src-tauri
         run: cargo test --workspace
+      # What the installer carries: the release build of the service and the pinned PawnIO setup.
+      - name: Prepare the installer files
+        run: node scripts/prepare-bundle.mjs
 
   audit:
     runs-on: ubuntu-22.04

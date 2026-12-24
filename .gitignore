@@ -42,3 +42,6 @@ pnpm-debug.log*
 *.swp
 .DS_Store
 Thumbs.db
+
+# What scripts/prepare-bundle.mjs gathers for the installer
+/src-tauri/bundle-extras/

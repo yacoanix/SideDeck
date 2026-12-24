@@ -21,7 +21,8 @@ and **Stream-Deck-style pages of programmable buttons**.
 ## Status
 
 Pre-release (`0.1.0-beta.x`). Usable for testing, but expect breaking changes and rough edges.
-There is no installer yet: you build it from source (see [Build from source](#build-from-source)).
+No release is published yet: you build the installer from source (see
+[Build from source](#build-from-source)).
 
 ### What works today
 
@@ -40,16 +41,16 @@ There is no installer yet: you build it from source (see [Build from source](#bu
   while the PC is disconnected or locked, and the app asks whether the screen is OLED/AMOLED so
   the warning is shown only for those.
 - A lightweight panel (plain HTML/CSS/JS) meant for old hardware.
+- **CPU temperature, power and in-game FPS** from SideDeck's own sensor service: CPU readings
+  through the signed [PawnIO](https://pawnio.eu) driver (AMD only for now) and FPS through Windows
+  ETW events. The installer sets up the service and PawnIO.
 
 ### Not available yet
 
-- **AMD and Intel GPU readings** are not read natively. Support for MSI Afterburner, RivaTuner and
-  LibreHardwareMonitor is being retired.
-- **CPU temperature, power and in-game FPS** come from an optional sensor service that the installer
-  does not set up yet: CPU readings through the signed [PawnIO](https://pawnio.eu) driver (AMD only
-  for now) and FPS through Windows ETW events. See `docs/architecture.md`.
+- **AMD and Intel GPU readings** and **Intel CPU temperature and power** are not read natively.
+  MSI Afterburner, RivaTuner and LibreHardwareMonitor remain as optional fallbacks for now.
 - Planned: car-style analog gauges, an editable panel (a grid mixing buttons and indicators),
-  images on buttons, and an installer with auto-update.
+  images on buttons, and auto-update.
 
 ## Connecting the tablet
 
@@ -70,9 +71,7 @@ editor and generate a pairing code, then scan the QR shown with it ("Scan QR" in
 code on the tablet. When typing it, the tablet checks the certificate
 fingerprint of the PC before trusting it; compare it with the one shown in the editor.
 
-The installer's "All users" mode adds Windows Firewall rules for this (Private networks and the local
-subnet only). With a per-user install, Windows asks the first time Wi-Fi is turned on: allow Private
-networks only.
+The installer adds Windows Firewall rules for this (Private networks and the local subnet only).
 
 ## Security model (brief)
 
@@ -83,9 +82,19 @@ networks only.
   request and WebSocket upgrade.
 - Wi-Fi is limited to Private networks and private addresses; pairing codes expire and are
   rate-limited.
-- No kernel drivers, no administrator rights, no shell plugin, minimal Tauri capabilities.
+- The app has no administrator rights, no shell plugin and minimal Tauri capabilities. The one
+  privileged part is the separate sensor service, which only reads and takes no input, and uses
+  PawnIO's signed driver.
 
 Details in [SECURITY.md](SECURITY.md) and [docs/architecture.md](docs/architecture.md).
+
+## Installing
+
+The installer is for all users of the PC: it asks for administrator permission and installs under
+Program Files (no other location, because the sensor service runs from there). It installs
+SideDeck, its sensor service and, on CPUs the service can read, the official
+[PawnIO](https://pawnio.eu) setup. Uninstalling SideDeck removes the service and keeps PawnIO, which
+other programs may use.
 
 ## Requirements
 
@@ -100,8 +109,11 @@ You need [Node.js](https://nodejs.org), [pnpm](https://pnpm.io), [Rust](https://
 ```bash
 pnpm install
 pnpm tauri dev      # run the PC app
-pnpm tauri build    # production build
+pnpm tauri build    # production build and installer
 ```
+
+Bundling runs `scripts/prepare-bundle.mjs`, which builds the sensor service and downloads the pinned
+PawnIO setup (checked by SHA-256 and publisher).
 
 The Android app is a Gradle project in `android/`. Gradle needs `ANDROID_HOME` pointing to your
 Android SDK; see [docs/device-testing.md](docs/device-testing.md) and
@@ -117,5 +129,8 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md). Contributions require signing the [CLA]
 ## License
 
 [GPL-3.0-only](LICENSE).
+
+The installer includes the unmodified PawnIO setup by namazso (driver: GPL-2.0-or-later with its
+exception; library: LGPL-2.1-or-later). Notices: `src-tauri/windows/licenses/`.
 
 The icon pack is a subset of [Tabler Icons](https://github.com/tabler/tabler-icons) (MIT, Copyright (c) Paweł Kuna); its license text ships with the icons in `src-tauri/assets/tabler-icons.json`.

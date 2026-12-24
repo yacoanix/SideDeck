@@ -1,0 +1,15 @@
+SideDeck includes the following third-party software. SideDeck itself is GPL-3.0-only.
+
+PawnIO 2.2.0, by namazso <admin@namazso.eu> - https://pawnio.eu
+  The official, unmodified PawnIO_setup.exe (folder "pawnio"). It installs a kernel driver and
+  its library, which are not part of SideDeck.
+  Driver: GNU GPL version 2 or later, with the exception stated in PawnIO-COPYING.txt.
+  PawnIOLib: GNU LGPL version 2.1 or later (LGPL-2.1.txt).
+  PawnPP, the interpreter inside the driver: Mozilla Public License 2.0 (PawnPP-LICENSE.txt).
+  Source code: https://github.com/namazso/PawnIO/tree/2.2.0 (with its PawnPP submodule). The
+  SideDeck release that offers this installer also attaches a copy of that source.
+
+AMDFamily17 module of PawnIO.Modules 0.2.12, by namazso and contributors
+  Embedded unmodified in sidedeck-sensors.exe.
+  GNU LGPL version 2.1 or later (LGPL-2.1.txt). Source code: folder "AMDFamily17", and
+  https://github.com/namazso/PawnIO.Modules/tree/0.2.12

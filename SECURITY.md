@@ -48,11 +48,15 @@ network and other local programs may be hostile.
   can see the screen and reach your network could use it first. Do not scan a QR you did not generate yourself.
 - **`Origin` and `Host` are checked** on every request and WebSocket upgrade (DNS rebinding and
   cross-site WebSocket hijacking protection).
-- **No kernel drivers and no administrator rights.** Sensors come from NVML and Windows counters, and
+- **The app has no administrator rights.** Sensors come from NVML and Windows counters, and
   optionally from the LibreHardwareMonitor web server (127.0.0.1 only) and Afterburner / RivaTuner
-  shared memory, read-only. The one exception is the optional sensor service (LocalSystem, installed
-  separately): CPU readings through the PawnIO driver and frame rates through a passive ETW session.
-  It accepts no input and only writes numbers to a local pipe.
+  shared memory, read-only. The one exception is the sensor service (LocalSystem, set up by the
+  installer): CPU readings through PawnIO's signed kernel driver and frame rates through a passive
+  ETW session. It accepts no input and only writes numbers to a local pipe.
+- **What runs elevated** is the installer and uninstaller, the service, and the official PawnIO
+  setup, which is pinned by version and SHA-256, checked for its publisher's signature and run only
+  from a folder under Program Files. The app's "Install PawnIO" button can ask Windows to elevate
+  only that file, with fixed arguments. See `docs/architecture.md`.
 - **Minimal Tauri surface:** strict CSP, core-only capabilities, no shell plugin.
 
 ## Scope notes
