@@ -20,9 +20,7 @@ use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_QWORD, RRF_RT_REG_SZ,
     RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
 };
-use windows::Win32::System::SystemInformation::{
-    GetTickCount, GlobalMemoryStatusEx, MEMORYSTATUSEX,
-};
+use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_STYLE, GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
     IsZoomed, WS_CAPTION, WS_THICKFRAME,
@@ -267,12 +265,6 @@ pub fn registered_games() -> HashSet<String> {
     // SAFETY: opened above, closed once.
     let _ = unsafe { RegCloseKey(key) };
     games
-}
-
-/// Milliseconds since boot (wraps every ~49 days), the clock RTSS timestamps use.
-pub fn tick_count() -> u32 {
-    // SAFETY: no arguments.
-    unsafe { GetTickCount() }
 }
 
 /// `(total, available)` physical memory in bytes.

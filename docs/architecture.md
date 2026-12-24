@@ -252,7 +252,6 @@ WebView, and a re-pairing simply replaces the native one. When the PC revokes th
     "native": true,
     "lhm": false,
     "afterburner": true,
-    "rtss": true,
     "cpuService": "ok",
     "fpsService": "ok"
   }
@@ -335,7 +334,7 @@ values. The file is written to `config.json.tmp` and renamed over `config.json`.
 The live config is a `tokio::sync::watch` channel (`AppState::config_tx`). Each WebSocket client subscribes; when
 `save_config` publishes a new config, every connected panel receives a fresh `layout` message (theme and pages)
 and the panel redraws without reloading. `adbAutoReverse`/`adbAutoOpen` are read live too, and the sensor sampler follows the `sensors` settings
-(LibreHardwareMonitor, Afterburner and RTSS toggles and the LHM port) through its own `watch` channel, applied on its next tick. Revoking a device
+(LibreHardwareMonitor and Afterburner toggles and the LHM port) through its own `watch` channel, applied on its next tick. Revoking a device
 bumps `devices_rev`, so its open connections close immediately with code 1008 (`revoked`).
 
 In the editor a page is a grid; a button's position is its index in the page's `buttons` (row by row), so the
@@ -378,15 +377,38 @@ PawnIO.sys <- PawnIOLib.dll <- sidedeck-sensors.exe (LocalSystem) -> named pipe 
 
 ### What is read
 
-- Only AMD family 17h, 19h and 1Ah models that Linux `k10temp` names (`cpu.rs`). Anything else
-  reports "unsupported" and the driver is never opened. Intel is not implemented: it would be a
-  second `Supported` variant using the official `IntelMSR` module, once it can be tested.
+- AMD family 17h, 19h and 1Ah models that Linux `k10temp` names, and, **experimentally**, the
+  client Core models of Linux's RAPL list (`cpu.rs`). Anything else reports "unsupported" and the
+  driver is never opened.
+
+**AMD**
+
 - Temperature: Tctl (SMN `0x59800`) minus k10temp's offset for the few models that have one, held
   under `Global\Access_PCI` (100 ms timeout; the sample is skipped when it is not obtained).
 - Power: RAPL package energy (MSR `0xC001029B`, unit `0xC0010299`) divided by the time between
   samples. The thread is pinned to one processor, so on a multi-socket board it is one socket.
-- Module: the official signed `AMDFamily17.bin` (`sensors-service/module/`), only its two read
-  functions. No write function is called and no other module is shipped.
+
+**Intel (experimental, never run on hardware)**
+
+- Sandy Bridge to Panther Lake client Core models (family 6), with CPUID leaf 6 reporting the digital
+  thermal sensor (EAX bit 0) and package thermal management (bit 6). Servers and Atom are left out.
+- Temperature: TjMax (`MSR_TEMPERATURE_TARGET` `0x1A2`, bits 23:16) minus the digital readout of
+  `IA32_PACKAGE_THERM_STATUS` (`0x1B1`, from bit 16), as Linux `intel_tcc` does. There is no value
+  when bit 31 (reading valid) is clear, TjMax is outside 70-125 or the result is not above 0.
+- Power: `MSR_PKG_ENERGY_STATUS` (`0x611`) with the unit of `MSR_RAPL_POWER_UNIT` (`0x606`); more
+  than 1000 W is discarded.
+- These MSRs belong to the package, so the core that reads them does not matter. No
+  `Global\Access_PCI`: MSR reads do not go through PCI space.
+- The hypervisor bit is not checked: Windows sets it on real machines with Hyper-V or memory
+  integrity. Virtual machines normally lack the thermal bits or fail the reads.
+- The pipe protocol does not say the vendor: the app asks its own CPU to mark the status as
+  experimental.
+
+**Both**
+
+- Modules: the official signed `AMDFamily17.bin` and `IntelMSR.bin` (`sensors-service/module/`);
+  only the one of the CPU's vendor is loaded, and only read functions are called (`IntelMSR` also has
+  a write function, never used). No other module is shipped.
 - 1 Hz, only while a pipe client is connected; otherwise the driver handle is closed.
 - On a driver error the handle is closed and the next attempt waits 5 s, doubling up to 5 minutes.
 
@@ -508,9 +530,9 @@ FPS have separate states: an unsupported CPU still gets FPS.
 of one core. The session runs whenever SideDeck is running, not only during games.
 
 **In the app.** The service runs in session 0 and cannot see the foreground window, so the app picks:
-the entry whose pid owns the foreground window, named from a process list snapshot. RivaTuner is the
-fallback when there is no such entry. With neither, the value is empty, never zero and never another
-process's. Presents made by a child process of the foreground application are **not** attributed to it
+the entry whose pid owns the foreground window, named from a process list snapshot. This is the only
+FPS source: with no such entry the value is empty, never zero and never another process's. Presents
+made by a child process of the foreground application are **not** attributed to it
 (walking parent pids would give the desktop every game Explorer launched).
 
 **Games only.** The app shows FPS only for a game in the foreground, so the desktop shows none
@@ -528,9 +550,8 @@ process's. Presents made by a child process of the foreground application are **
 When the game's entry is missing for a moment (a loading hitch), the app repeats its last values for
 at most 2 samples, only for that same process and while the service still reports OK.
 
-An accepted process stays accepted while it is in the foreground. While the service measures frames
-the same rule applies to the RivaTuner fallback; without that measurement RivaTuner is shown as
-before. Limits: a windowed game Windows does not know shows "--"; a program not on the list counts
+An accepted process stays accepted while it is in the foreground. Limits: a windowed game Windows does
+not know shows "--"; a program not on the list counts
 when it is full screen; matching is by file name, so a generic name such as `javaw.exe` (listed for
 Minecraft) accepts every program of that name.
 
@@ -571,12 +592,12 @@ may run elevated.
 PawnIO setup pinned in `src-tauri/sensors-ipc/pawnio.pin` (version, URL, SHA-256; publisher checked
 with Authenticode) into `src-tauri/bundle-extras`. `windows/hooks.nsh` adds them and the notices.
 
-| Installed file            | What it is                                        |
-| ------------------------- | ------------------------------------------------- |
-| `sidedeck.exe`            | The app                                           |
-| `sidedeck-sensors.exe`    | The service                                       |
-| `pawnio\PawnIO_setup.exe` | Official setup, unmodified                        |
-| `licenses\`               | Notices, licences and the AMDFamily17 module code |
+| Installed file            | What it is                                   |
+| ------------------------- | -------------------------------------------- |
+| `sidedeck.exe`            | The app                                      |
+| `sidedeck-sensors.exe`    | The service                                  |
+| `pawnio\PawnIO_setup.exe` | Official setup, unmodified                   |
+| `licenses\`               | Notices, licences and the PawnIO module code |
 
 **Install, repair, upgrade.** After the app's files, the installer stages the new service as
 `sidedeck-sensors-setup.exe` and runs its `setup-install`, which:
@@ -705,11 +726,11 @@ Each field is taken from the first source that has a value: native, then the sen
 LibreHardwareMonitor, then Afterburner (so CPU temperature/power come from the service, else LHM,
 else Afterburner). Per-thread entries are merged
 by index. The registry names are the last resort. FPS, average and 1% low come from the sensor
-service for the foreground process; if it has none, the FPS (only) comes from RTSS. `sources` tells which
+service for the foreground process and from no other source. `sources` tells which
 sources currently answer; the optional ones can be disabled in `config.json`:
 
 ```json
-"sensors": { "lhmEnabled": true, "lhmPort": 8085, "afterburnerEnabled": true, "rtssEnabled": true }
+"sensors": { "lhmEnabled": true, "lhmPort": 8085, "afterburnerEnabled": true }
 ```
 
 ### MSI Afterburner shared memory (optional)
@@ -760,39 +781,6 @@ Source names seen: `GPU temperature`, `GPU usage`, `FB usage`, `VID usage`, `BUS
 `Fan tachometer`, `Fan tachometer 2`, `Temp limit`, `Power limit`, `Voltage limit`, `No load limit`
 (0/1 flags), `CPU temperature`, `CPU usage`, `CPU clock`, `CPU power`, `CPUn temperature/usage/clock/power`
 (per thread, n = 1..16), `RAM usage` (MB), `Commit charge`. Unit strings are ANSI (the degree sign is `0xB0`).
-
-### RivaTuner Statistics Server
-
-FPS comes from the RTSS shared memory `RTSSSharedMemoryV2` (opened read-only and re-opened on every
-read, like Afterburner's). All values little-endian. SideDeck relies on this part of the layout of the
-RTSS SDK (`RTSSSharedMemory.h`); anything else in the structures is ignored:
-
-Header:
-
-| Offset | Type | Field                                                             |
-| ------ | ---- | ----------------------------------------------------------------- |
-| 0      | u32  | signature `0x52545353` ('RTSS'); `0xDEAD` = RTSS is shutting down |
-| 4      | u32  | version (`0x00020000` or newer)                                   |
-| 8      | u32  | `dwAppEntrySize`, size of one application entry                   |
-| 12     | u32  | `dwAppArrOffset`, offset of the application array                 |
-| 16     | u32  | `dwAppArrSize`, number of application entries (256 typical)       |
-
-Application entry `i` starts at `dwAppArrOffset + i * dwAppEntrySize` (minimum size 284):
-
-| Offset | Type      | Field                                                        |
-| ------ | --------- | ------------------------------------------------------------ |
-| 0      | u32       | `dwProcessID` (0 = unused slot)                              |
-| 4      | char[260] | `szName`, full path of the executable (ANSI)                 |
-| 268    | u32       | `dwTime0`, start of the sampling window (ms, `GetTickCount`) |
-| 272    | u32       | `dwTime1`, end of the sampling window (ms)                   |
-| 276    | u32       | `dwFrames`, frames rendered inside the window                |
-| 280    | u32       | `dwFrameTime`, last frame time in microseconds               |
-
-FPS = `dwFrames * 1000 / (dwTime1 - dwTime0)`; if the window is empty it falls back to
-`1000000 / dwFrameTime`. The foreground application comes from `GetForegroundWindow` +
-`GetWindowThreadProcessId` and is matched against `dwProcessID`. An entry whose `dwTime1` is more than
-3 s older than `GetTickCount()` is considered idle (no FPS). The layout above comes from the public SDK
-headers; it could not be verified against a live RTSS yet (RTSS was not running while it was written).
 
 ## Keyboard actions (SendInput notes)
 

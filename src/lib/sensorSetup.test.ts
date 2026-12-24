@@ -1,13 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import type { Sources } from "./api/status";
-import { sensorProblems } from "./sensorSetup";
+import { experimentalCpu, sensorProblems } from "./sensorSetup";
 
 const sources = (changes: Partial<Sources> = {}): Sources => ({
   native: true,
   lhm: false,
   afterburner: false,
-  rtss: false,
   cpuService: "ok",
   fpsService: "ok",
   ...changes,
@@ -33,5 +32,16 @@ describe("sensorProblems", () => {
 
   it("does not offer PawnIO for an unsupported CPU", () => {
     expect(sensorProblems(sources({ cpuService: "unsupportedCpu" }), "missing")).toEqual([]);
+  });
+});
+
+describe("experimentalCpu", () => {
+  it("is said only on Intel with a service that reads the CPU", () => {
+    expect(experimentalCpu(sources(), true)).toBe(true);
+    expect(experimentalCpu(sources({ cpuService: "driverError" }), true)).toBe(true);
+    expect(experimentalCpu(sources(), false)).toBe(false);
+    // An older service does not read Intel.
+    expect(experimentalCpu(sources({ cpuService: "unsupportedCpu" }), true)).toBe(false);
+    expect(experimentalCpu(sources({ cpuService: "notInstalled" }), true)).toBe(false);
   });
 });

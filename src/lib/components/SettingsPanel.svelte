@@ -183,10 +183,6 @@
       <input type="checkbox" bind:checked={config.sensors.afterburnerEnabled} />
       {t("settings.sensors.afterburner")}
     </label>
-    <label class="inline">
-      <input type="checkbox" bind:checked={config.sensors.rtssEnabled} />
-      {t("settings.sensors.rtss")}
-    </label>
     <p class="muted">{t("settings.sensors.hint")}</p>
   </fieldset>
 

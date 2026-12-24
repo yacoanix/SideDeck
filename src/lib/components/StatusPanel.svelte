@@ -9,7 +9,7 @@
     type Status,
   } from "$lib/api/status";
   import { t } from "$lib/i18n";
-  import { sensorProblems } from "$lib/sensorSetup";
+  import { experimentalCpu, sensorProblems } from "$lib/sensorSetup";
 
   let status = $state<Status | null>(null);
   let error = $state("");
@@ -87,11 +87,13 @@
         {t("status.sources")}: {t("status.native")}
         {available(status.sources.native)}, {t("status.lhm")}
         {available(status.sources.lhm)}, {t("status.afterburner")}
-        {available(status.sources.afterburner)}, {t("status.rtss")}
-        {available(status.sources.rtss)}
+        {available(status.sources.afterburner)}
       </li>
       <li>
         {t("status.cpuService")}: {t(`status.cpuService.${status.sources.cpuService}`)}
+        {#if experimentalCpu(status.sources, status.intelCpu)}
+          <span class="muted">({t("status.cpuExperimental")})</span>
+        {/if}
       </li>
       <li>
         {t("status.fpsService")}: {t(`status.fpsService.${status.sources.fpsService}`)}

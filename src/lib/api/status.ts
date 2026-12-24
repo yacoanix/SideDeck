@@ -33,7 +33,6 @@ export interface Sources {
   native: boolean;
   lhm: boolean;
   afterburner: boolean;
-  rtss: boolean;
   cpuService: CpuServiceState;
   fpsService: FpsServiceState;
 }
@@ -64,6 +63,8 @@ export interface Status {
   pairedDevices: number;
   pairingCodeActive: boolean;
   sources: Sources;
+  /** CPU temperature and power are experimental on Intel. */
+  intelCpu: boolean;
   pawnIo: PawnIoState;
   lan: LanStatus;
   lanPort: number;

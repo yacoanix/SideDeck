@@ -143,7 +143,6 @@ export const es: Record<MessageKey, string> = {
   "settings.sensors.lhm": "LibreHardwareMonitor (temperatura y consumo de la CPU)",
   "settings.sensors.lhmPort": "Puerto del servidor web de LibreHardwareMonitor",
   "settings.sensors.afterburner": "MSI Afterburner",
-  "settings.sensors.rtss": "RivaTuner (FPS)",
   "settings.sensors.hint":
     "Los cambios se aplican un momento después de guardar; no hace falta reiniciar.",
   "settings.wifi": "Modo Wi-Fi",
@@ -171,6 +170,7 @@ export const es: Record<MessageKey, string> = {
   "status.cpuService.driverError": "error del controlador PawnIO, reintentando",
   "status.cpuService.ok": "correcto",
   "status.cpuService.appOutdated": "más nuevo que esta app: actualiza SideDeck",
+  "status.cpuExperimental": "experimental en Intel",
   "status.fpsService": "FPS en juego",
   "status.fpsService.notInstalled": "servicio de sensores no instalado",
   "status.fpsService.stopped": "el servicio de sensores está parado",
@@ -182,7 +182,6 @@ export const es: Record<MessageKey, string> = {
   "status.fpsService.sessionLimit": "Windows no tiene sesiones de traza libres, reintentando",
   "status.fpsService.error": "error de medición, reintentando",
   "status.fpsService.ok": "correcto",
-  "status.rtss": "RTSS",
   "setup.pawnIoMissing":
     "La temperatura y el consumo de la CPU necesitan PawnIO, que no está instalado.",
   "setup.pawnIoOutdated": "PawnIO es más antiguo que la versión que trae este SideDeck.",
