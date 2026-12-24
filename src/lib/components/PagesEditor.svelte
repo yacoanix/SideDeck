@@ -39,6 +39,7 @@
     newPage,
   } from "$lib/editor/model";
   import { t } from "$lib/i18n";
+  import AutoShowSettings from "./AutoShowSettings.svelte";
   import ButtonForm from "./ButtonForm.svelte";
   import IndicatorForm from "./IndicatorForm.svelte";
   import PageCanvas from "./PageCanvas.svelte";
@@ -405,6 +406,18 @@
           />
         {/key}
         <p class="muted">{t("canvas.hint")}</p>
+        <!-- Only top-level pages can be switched to. -->
+        {#if depth === 0}
+          {#key page.id}
+            <AutoShowSettings
+              rule={page.autoShow}
+              onchange={(rule) => {
+                if (rule) pages[index].autoShow = rule;
+                else delete pages[index].autoShow;
+              }}
+            />
+          {/key}
+        {/if}
       </section>
 
       <div class="props">

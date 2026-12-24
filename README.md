@@ -31,6 +31,8 @@ No release is published yet: you build the installer from source (see
   clock, and RAM.
 - **Button pages** on the tablet, edited in the PC app: launch programs, send keyboard shortcuts,
   media keys, microphone mute, folders and page links.
+- **Automatic pages:** the tablet shows a page of your choice while a given program, or any game,
+  is in front on the PC, and goes back afterwards.
 - **Tray app plus editor window** on the PC (pages, buttons, devices, pairing, settings; English
   and Spanish).
 - **USB mode** through `adb reverse`, with TLS, certificate pinning and a token that only the

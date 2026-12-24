@@ -111,6 +111,15 @@
   </fieldset>
 
   <fieldset>
+    <legend>{t("settings.autoPages")}</legend>
+    <label class="inline">
+      <input type="checkbox" bind:checked={config.autoPages} />
+      {t("settings.autoPages.enable")}
+    </label>
+    <p class="muted">{t("settings.autoPages.hint")}</p>
+  </fieldset>
+
+  <fieldset>
     <legend>{t("settings.connection")}</legend>
     <p>{t("settings.port", { port: config.port })}</p>
     <label class="inline">

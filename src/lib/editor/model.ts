@@ -1,6 +1,15 @@
 /** Pure helpers of the editor: ids, defaults, reordering and form validation. */
 
-import type { Action, ActionKind, Button, Config, MediaKey, MicMode, Page } from "../api/config";
+import type {
+  Action,
+  ActionKind,
+  AutoShow,
+  Button,
+  Config,
+  MediaKey,
+  MicMode,
+  Page,
+} from "../api/config";
 import type { MessageKey } from "../i18n";
 import { MAX_COMBO } from "./combo";
 
@@ -14,6 +23,8 @@ export const LIMITS = {
   maxGrid: 12,
   maxPages: 32,
   maxFolderDepth: 3,
+  programs: 10,
+  programName: 128,
 } as const;
 
 export const ACTION_KINDS: readonly ActionKind[] = [
@@ -238,6 +249,38 @@ export function tidyButton(button: Button): Button {
   const { x, y, w, h } = button;
   if (x != null && y != null && w != null && h != null) Object.assign(out, { x, y, w, h });
   return out;
+}
+
+/** Why `name` cannot be added to a page rule that already has `chosen`, or `null` when it can.
+ * Mirrors the Rust sanitizer: a bare executable file name, never a path. */
+export function programIssue(name: string, chosen: readonly string[]): MessageKey | null {
+  const lower = name.toLowerCase();
+  if (
+    lower.length <= ".exe".length ||
+    !lower.endsWith(".exe") ||
+    name.trim() !== name ||
+    charCount(name) > LIMITS.programName ||
+    /[\\/:*?"<>|\p{Cc}]/u.test(name)
+  ) {
+    return "error.program.invalid";
+  }
+  if (chosen.some((p) => p.toLowerCase() === lower)) return "error.program.duplicate";
+  return chosen.length >= LIMITS.programs ? "error.program.full" : null;
+}
+
+/** The rule to store, or `null` when it asks for nothing (the page then has none). */
+export function autoShowRule(programs: readonly string[], games: boolean): AutoShow | null {
+  if (programs.length === 0 && !games) return null;
+  const rule: AutoShow = {};
+  if (programs.length > 0) rule.programs = [...programs];
+  if (games) rule.games = true;
+  return rule;
+}
+
+/** The open programs that are not in the rule yet. */
+export function notChosen(open: readonly string[], chosen: readonly string[]): string[] {
+  const has = new Set(chosen.map((p) => p.toLowerCase()));
+  return open.filter((name) => !has.has(name.toLowerCase()));
 }
 
 /** Ids of the pages that a button of `config` refers to via `openPage` and that no longer exist. */

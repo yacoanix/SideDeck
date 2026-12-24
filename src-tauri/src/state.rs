@@ -51,6 +51,8 @@ pub struct AppState {
     pub sensors_cfg_tx: watch::Sender<SensorsConfig>,
     /// Bumped whenever a device is revoked so open connections re-check their token at once.
     pub devices_rev: watch::Sender<u64>,
+    /// Id of the page the program in front asks for (see [`crate::autopage`]).
+    pub auto_page: watch::Sender<Option<String>>,
     pub pairing: Mutex<Pairing>,
     pub devices: Mutex<DeviceStore>,
     pub sensors: watch::Receiver<Option<Arc<Snapshot>>>,
@@ -101,6 +103,7 @@ impl AppState {
             save_lock: Mutex::new(()),
             sensors_cfg_tx,
             devices_rev: watch::channel(0).0,
+            auto_page: watch::channel(None).0,
             pairing: Mutex::new(Pairing::default()),
             devices: Mutex::new(devices),
             sensors,

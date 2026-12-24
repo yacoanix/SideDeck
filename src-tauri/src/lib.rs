@@ -3,6 +3,7 @@
 pub mod actions;
 pub mod adb;
 pub mod assets;
+pub mod autopage;
 pub mod commands;
 pub mod config;
 #[cfg(debug_assertions)]
@@ -49,7 +50,8 @@ pub fn run() {
             let devices = DeviceStore::open(dir.join("devices.json"))?;
             let (sensors_cfg_tx, sensors_cfg_rx) =
                 tokio::sync::watch::channel(config.sensors.clone());
-            let sensors = sensors::spawn_sampler(sensors_cfg_rx);
+            let (foreground_tx, foreground_rx) = tokio::sync::watch::channel(None);
+            let sensors = sensors::spawn_sampler(sensors_cfg_rx, foreground_tx);
             let state = AppState::new(
                 dir,
                 config,
@@ -63,6 +65,7 @@ pub fn run() {
             // by the server task (it retries) and shown in the status.
             let _ = state.tls_identity();
             tauri::async_runtime::spawn(server::run(state.clone()));
+            tauri::async_runtime::spawn(autopage::run(state.clone(), foreground_rx));
             tauri::async_runtime::spawn(lan::run(state.clone()));
             tauri::async_runtime::spawn(adb::run_monitor(state.clone()));
             #[cfg(debug_assertions)]
@@ -98,6 +101,7 @@ pub fn run() {
             commands::import_pack_icon,
             commands::icon_pack,
             commands::get_image,
+            commands::list_programs,
             update::commands::update_status,
             update::commands::check_for_update,
             update::commands::dismiss_update,
