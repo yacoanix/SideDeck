@@ -43,9 +43,11 @@ network and other local programs may be hostile.
   impostor on the network never receives a usable code. The tag is short: an impostor needs a certificate whose
   tag matches by luck (about 1 in a million per attempt; a mismatch is detected locally on the tablet, so retries leak nothing), and the
   code is single use, valid for 120 s and locked after 5 wrong tries. See `docs/architecture.md`.
-- **The pairing QR (Wi-Fi only) carries the code and the whole certificate fingerprint**, so the tablet pins
-  the PC before it connects. It lives as long as the code (120 s, single use). Treat it like the code: anyone who
-  can see the screen and reach your network could use it first. Do not scan a QR you did not generate yourself.
+- **The pairing QR carries the code and the whole certificate fingerprint**, so the tablet pins the PC
+  before it connects, over USB and Wi-Fi alike: the code is sent once, only to a server presenting that
+  certificate, and a channel where it was not seen is not stored. The QR lives as long as the code (120 s,
+  single use). Treat it like the code: anyone who can see the screen and reach your network could use it
+  first. Do not scan a QR you did not generate yourself.
 - **`Origin` and `Host` are checked** on every request and WebSocket upgrade (DNS rebinding and
   cross-site WebSocket hijacking protection).
 - **The app has no administrator rights.** Sensors come from NVML and Windows counters, and

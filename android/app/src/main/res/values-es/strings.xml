@@ -42,7 +42,7 @@
     <string name="usb_forget">Olvidar emparejamiento USB</string>
     <string name="usb_forgotten">Emparejamiento USB eliminado</string>
     <string name="usb_title">Emparejar por USB</string>
-    <string name="usb_intro">Conecta el cable y deja SideDeck abierto en el PC con la depuración USB activada. Compara la huella de abajo con la del editor de SideDeck (pestaña Dispositivos) y escribe el código de emparejamiento con sus 4 caracteres (p. ej. 123456-K7QF) como lo muestra el editor.</string>
+    <string name="usb_intro">Conecta el cable y deja SideDeck abierto en el PC con la depuración USB activada. Escanea el QR del editor de SideDeck (pestaña Dispositivos), o compara la huella de abajo con la del editor y escribe el código de emparejamiento con sus 4 caracteres (p. ej. 123456-K7QF).</string>
     <string name="usb_unreachable">No se pudo contactar con el PC por el cable. Revisa el cable, la depuración USB y que SideDeck esté abierto; luego pulsa Emparejar para reintentar.</string>
     <string name="usb_paired">Emparejada. Esta tablet confía ahora en este PC por USB.</string>
     <string name="pair_store_failed">Esta tablet no pudo guardar el emparejamiento de forma segura, así que no se guardó nada.</string>
@@ -58,7 +58,7 @@
     <string name="wifi_forget">Olvidar este PC</string>
     <string name="wifi_forgotten">Emparejamiento Wi-Fi eliminado</string>
     <string name="wifi_title">Configurar Wi-Fi</string>
-    <string name="wifi_intro">Activa el modo Wi-Fi en el editor de SideDeck del PC (Ajustes) y búscalo aquí. Ambos dispositivos deben estar en la misma red, y Windows debe considerarla una red Privada.</string>
+    <string name="wifi_intro">Escanea el QR del editor de SideDeck en el PC (pestaña Dispositivos), o busca el PC y escribe el código. Para el Wi-Fi, activa el modo Wi-Fi en el editor (Ajustes); ambos dispositivos deben estar en la misma red, y Windows debe considerarla una red Privada.</string>
     <string name="wifi_search">Buscar PC</string>
     <string name="wifi_searching">Buscando…</string>
     <string name="wifi_none_found">No se encontró ningún PC. Comprueba que el modo Wi-Fi está activado o escribe la dirección abajo.</string>
@@ -92,15 +92,21 @@
     <string name="scan_switch">Cambiar de cámara</string>
     <string name="scan_not_sidedeck">Ese no es un QR de emparejamiento de SideDeck.</string>
     <string name="scan_camera_failed">No se pudo abrir la cámara. Vuelve atrás y escribe el código.</string>
-    <string name="scan_no_camera">Este dispositivo no tiene cámara. Busca el PC abajo y escribe el código.</string>
-    <string name="scan_denied">Sin permiso de cámara. Busca el PC abajo y escribe el código.</string>
-    <string name="scan_denied_forever">El permiso de cámara está bloqueado. Actívalo en los ajustes de Android (Aplicaciones, SideDeck, Permisos), o busca el PC abajo y escribe el código.</string>
+    <string name="scan_no_camera">Este dispositivo no tiene cámara. Escribe el código.</string>
+    <string name="scan_denied">Sin permiso de cámara. Escribe el código.</string>
+    <string name="scan_denied_forever">El permiso de cámara está bloqueado. Actívalo en los ajustes de Android (Aplicaciones, SideDeck, Permisos), o escribe el código.</string>
     <string name="scan_newer">Este QR viene de un SideDeck más nuevo. Actualiza la app de esta tablet.</string>
     <string name="scan_malformed">Ese QR no es válido. Genera otro en el PC o escribe el código.</string>
-    <string name="scan_replace_title">¿Sustituir el emparejamiento Wi-Fi?</string>
-    <string name="scan_replace_message">Esta tablet ya está emparejada con %1$s:%2$d. El QR escaneado es de «%3$s» en %4$s. Sustitúyelo solo si ese QR lo has generado en tu propio PC.</string>
+    <string name="scan_replace_title">¿Sustituir el emparejamiento?</string>
+    <string name="scan_replace_message">Esta tablet ya está emparejada por %1$s. El QR escaneado es de «%2$s» (%3$s) y lo sustituye. Sustitúyelo solo si ese QR lo has generado en tu propio PC.</string>
     <string name="scan_replace_confirm">Sustituir</string>
     <string name="scan_replace_keep">Conservar el actual</string>
     <string name="scan_mismatch">Un PC respondió con un certificado que no coincide con el del QR. No se ha enviado nada. Comprueba que el QR es de tu PC.</string>
     <string name="scan_expired">El PC rechazó el código: caducó o ya se había usado. Genera otro y vuelve a escanear.</string>
+    <string name="scan_replace_wifi">Wi-Fi (%1$s:%2$d)</string>
+    <string name="scan_replace_both">%1$s y %2$s</string>
+    <string name="mode_usb_short">USB</string>
+    <string name="scan_checking">Buscando el PC…</string>
+    <string name="scan_unreachable">No se pudo contactar con el PC. Revisa el cable y que SideDeck esté abierto en el PC, o que ambos estén en la misma red.</string>
+    <string name="both_paired">Emparejada por USB y Wi-Fi.</string>
 </resources>

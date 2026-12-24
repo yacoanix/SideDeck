@@ -26,7 +26,6 @@ class SettingsActivity : Activity() {
 
         val port = findViewById<EditText>(R.id.port)
         port.inputType = InputType.TYPE_CLASS_NUMBER
-        port.setText(prefs.port.toString())
         findViewById<Button>(R.id.port_save).setOnClickListener {
             val value = port.text.toString().toIntOrNull()
             if (value != null && PanelOrigin.isValidPort(value)) {
@@ -129,6 +128,8 @@ class SettingsActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // A scanned pairing may have changed the port.
+        findViewById<EditText>(R.id.port).setText(prefs.port.toString())
         showWifiStatus()
         // A pairing just completed in the setup screen may have switched the mode.
         findViewById<RadioGroup>(R.id.mode_group)

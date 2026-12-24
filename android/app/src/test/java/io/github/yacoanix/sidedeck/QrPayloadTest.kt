@@ -8,7 +8,7 @@ import org.junit.Test
 import java.io.File
 
 /** Vectors shared with the Rust encoder (`security::qr`). */
-internal fun qrVectors() = JSONObject(File("../../src-tauri/src/testdata/qr-pairing-v1.json").readText(Charsets.UTF_8))
+internal fun qrVectors() = JSONObject(File("../../src-tauri/src/testdata/qr-pairing-v2.json").readText(Charsets.UTF_8))
 
 class QrPayloadTest {
     private val vectors = qrVectors()
@@ -22,7 +22,8 @@ class QrPayloadTest {
             val payload = (QrPayload.parse(case.getString("payload")) as QrResult.Valid).payload
             val addresses = case.getJSONArray("addresses")
             assertEquals(case.getString("code"), payload.code)
-            assertEquals(case.getInt("port"), payload.port)
+            assertEquals(case.getInt("usbPort"), payload.usbPort)
+            assertEquals(case.getInt("lanPort"), payload.lanPort)
             assertEquals(case.getString("name"), payload.name)
             assertEquals((0 until addresses.length()).map(addresses::getString), payload.addresses)
             assertArrayEquals(fingerprint, payload.fingerprint)

@@ -16,8 +16,8 @@ the PC app in a fullscreen immersive WebView. Two connection modes (Settings > C
   fingerprint shown with the editor's, type the pairing code with its tag. The tablet checks the tag against the certificate before it
   sends the code (nothing is sent on a mismatch). See `docs/architecture.md`, _Wi-Fi mode_.
 
-  Instead of all that, **Scan QR** reads the code the editor shows while Wi-Fi mode is on: address, code and
-  certificate fingerprint in one go (see _QR pairing_ in `docs/architecture.md`).
+**Scan QR**, on both pairing screens, replaces the typing: one scan of the QR the editor shows with a new code pairs
+USB and, while Wi-Fi mode is on and reachable, Wi-Fi (see _QR pairing_ in `docs/architecture.md`).
 
 - `applicationId` / namespace: `io.github.yacoanix.sidedeck` (the GitHub owner path, same convention as
   the repository). `minSdk 26`, `targetSdk 35`, tested on a Galaxy Tab A7 Lite (Android 11+).

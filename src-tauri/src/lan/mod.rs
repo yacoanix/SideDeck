@@ -413,6 +413,35 @@ mod tests {
         assert_eq!(lock(&state.devices).list().len(), 1);
     }
 
+    /// What the pairing QR relies on: the USB and Wi-Fi listeners share the certificate, the
+    /// single-use code and the device list, so one pairing serves both.
+    #[tokio::test]
+    async fn one_pairing_serves_the_usb_and_the_wifi_listener() {
+        let (wifi_port, state, fp) = start().await;
+        let usb_tcp = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let usb_port = usb_tcp.local_addr().unwrap().port();
+        let identity = state.tls_identity().unwrap();
+        assert_eq!(identity.fingerprint, fp);
+        tokio::spawn(server::serve(usb_tcp, state.clone(), identity));
+
+        let (code, _) = lock(&state.pairing).new_code(Instant::now());
+        // The loopback Host is checked against the configured panel port.
+        let usb_host = format!("127.0.0.1:{}", state.config().port);
+        let (res, seen) = https(usb_port, &pair_request(&usb_host, None, &code)).await;
+        assert!(res.starts_with("HTTP/1.1 200"), "{res}");
+        assert_eq!(seen, fp);
+        let body = res.split("\r\n\r\n").nth(1).unwrap();
+        let json: serde_json::Value = serde_json::from_str(body.trim()).unwrap();
+
+        let wifi_host = format!("127.0.0.1:{wifi_port}");
+        let (res, seen) = https(wifi_port, &pair_request(&wifi_host, None, &code)).await;
+        assert!(res.starts_with("HTTP/1.1 401"), "{res}");
+        assert_eq!(seen, fp);
+        let token = json["token"].as_str().unwrap();
+        assert!(lock(&state.devices).authenticate(token, 1).is_some());
+        assert_eq!(lock(&state.devices).list().len(), 1);
+    }
+
     #[tokio::test]
     async fn plain_http_on_the_tls_port_is_dropped() {
         let (port, _state, _fp) = start().await;

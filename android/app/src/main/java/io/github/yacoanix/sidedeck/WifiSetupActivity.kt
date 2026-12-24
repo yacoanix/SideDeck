@@ -22,8 +22,9 @@ import android.widget.Toast
  * so it is checked before the code is sent, and the code only travels over a connection pinned to that exact
  * certificate. From then on it is the only certificate the tablet will load.
  *
- * "Scan QR" is the other way over Wi-Fi: the QR shown by the PC already holds the address, the code and the whole
- * fingerprint, so the certificate is pinned before the first connection and nothing has to be compared by eye.
+ * "Scan QR" is the other way, on both screens: the QR shown by the PC already holds the ports, the addresses, the
+ * code and the whole fingerprint, so the certificate is pinned before the first connection, nothing has to be
+ * compared by eye and one scan pairs every channel that works (see [QrPairing]).
  */
 class WifiSetupActivity : Activity() {
     private lateinit var prefs: Prefs
@@ -135,65 +136,101 @@ class WifiSetupActivity : Activity() {
         if (requestCode != REQUEST_SCAN || resultCode != RESULT_OK) return
         val text = data?.getStringExtra(QrScanActivity.EXTRA_TEXT) ?: return
         when (val result = QrPayload.parse(text)) {
-            is QrResult.Valid -> confirmReplace(result.payload)
+            is QrResult.Valid -> pairFromQr(result.payload)
             QrResult.NewerVersion -> scanMessage(getString(R.string.scan_newer))
             QrResult.NotSideDeck -> scanMessage(getString(R.string.scan_not_sidedeck))
             QrResult.Malformed -> scanMessage(getString(R.string.scan_malformed))
         }
     }
 
-    /** A QR never replaces a pairing on its own. */
-    private fun confirmReplace(payload: QrPayload) {
-        val current = prefs.wifi
-        if (current == null) {
-            pairFromQr(payload)
+    /** Looks for the PC in the QR over every channel. Nothing is sent yet. */
+    private fun pairFromQr(payload: QrPayload) {
+        val button = findViewById<Button>(R.id.scan_qr)
+        // The typed-code section is put back as it was if the scan does not end in a pairing.
+        val typed = pairSection.visibility
+        val done = { message: String ->
+            button.isEnabled = true
+            pairSection.visibility = typed
+            scanMessage(message)
+        }
+        button.isEnabled = false
+        pairSection.visibility = View.GONE
+        scanMessage(getString(R.string.scan_checking))
+        Thread {
+            val reach = QrPairing.probe(payload) { host, port ->
+                WifiPairing.fetchFingerprint(host, port, QrPairing.PROBE_TIMEOUT_MS)
+            }
+            ui {
+                val plan = QrPairing.plan(payload, reach, usb)
+                if (plan == null) {
+                    done(getString(if (reach.mismatch) R.string.scan_mismatch else R.string.scan_unreachable))
+                } else {
+                    confirmReplace(payload, plan, done)
+                }
+            }
+        }.start()
+    }
+
+    /** A QR never replaces a pairing on its own: one question naming everything it would replace. */
+    private fun confirmReplace(payload: QrPayload, plan: QrPairing.Plan, done: (String) -> Unit) {
+        val usbName = if (plan.usbPort != null && prefs.usb != null) getString(R.string.mode_usb_short) else null
+        val wifiName = prefs.wifi?.takeIf { plan.wifi != null }
+            ?.let { getString(R.string.scan_replace_wifi, it.host, it.port) }
+        val replaced = listOfNotNull(usbName, wifiName)
+        if (replaced.isEmpty()) {
+            pairScanned(payload, plan, done)
             return
         }
+        val current = if (replaced.size == 2) {
+            getString(R.string.scan_replace_both, replaced[0], replaced[1])
+        } else {
+            replaced[0]
+        }
+        val found = plan.wifi?.let { "${it.host}:${it.port}" } ?: getString(R.string.mode_usb_short)
+        scanMessage("")
         AlertDialog.Builder(this)
             .setTitle(R.string.scan_replace_title)
-            .setMessage(
-                getString(
-                    R.string.scan_replace_message,
-                    current.host, current.port, payload.name, payload.addresses.joinToString(),
-                ),
-            )
-            .setPositiveButton(R.string.scan_replace_confirm) { _, _ -> pairFromQr(payload) }
-            .setNegativeButton(R.string.scan_replace_keep, null)
+            .setMessage(getString(R.string.scan_replace_message, current, payload.name, found))
+            .setPositiveButton(R.string.scan_replace_confirm) { _, _ -> pairScanned(payload, plan, done) }
+            .setNegativeButton(R.string.scan_replace_keep) { _, _ -> done("") }
+            .setOnCancelListener { done("") }
             .show()
     }
 
-    private fun pairFromQr(payload: QrPayload) {
-        val button = findViewById<Button>(R.id.scan_qr)
-        button.isEnabled = false
-        pairSection.visibility = View.GONE
+    /** Pairs once, over a connection pinned to the certificate in the QR, and stores what the plan says. */
+    private fun pairScanned(payload: QrPayload, plan: QrPairing.Plan, done: (String) -> Unit) {
         scanMessage(getString(R.string.wifi_pairing))
         val name = deviceName()
         Thread {
-            val target = QrPairing.locate(payload.addresses, payload.fingerprint) {
-                WifiPairing.fetchFingerprint(it, payload.port, QrPairing.PROBE_TIMEOUT_MS)
-            }
-            val result = (target as? QrPairing.Target.Found)?.let {
-                WifiPairing.pair(it.host, payload.port, payload.fingerprint, payload.code, name)
-            }
+            val result = WifiPairing.pair(plan.request.host, plan.request.port, payload.fingerprint, payload.code, name)
             ui {
-                button.isEnabled = true
-                val message = when (result) {
+                when (result) {
                     is PairResult.Success -> {
-                        val host = target.host
-                        if (store(host, payload.port, payload.fingerprint, result.token)) "" else getString(R.string.pair_store_failed)
+                        if (prefs.storeScanned(plan, Fingerprint.toHex(payload.fingerprint), result.token)) {
+                            paired(
+                                when {
+                                    plan.usbPort != null && plan.wifi != null -> R.string.both_paired
+                                    plan.usbPort != null -> R.string.usb_paired
+                                    else -> R.string.wifi_paired
+                                },
+                            )
+                        } else {
+                            done(getString(R.string.pair_store_failed))
+                        }
                     }
-                    null -> getString(
-                        if (target == QrPairing.Target.Mismatch) R.string.scan_mismatch else R.string.wifi_unreachable,
-                    )
-                    PairResult.WrongCode -> getString(R.string.scan_expired)
-                    is PairResult.Locked -> getString(R.string.wifi_locked, result.retryAfterSecs)
-                    PairResult.ProofMismatch -> getString(R.string.wifi_proof_failed)
-                    PairResult.CertificateChanged -> getString(R.string.wifi_cert_changed)
-                    PairResult.Unreachable -> getString(R.string.wifi_unreachable)
+                    PairResult.WrongCode -> done(getString(R.string.scan_expired))
+                    is PairResult.Locked -> done(getString(R.string.wifi_locked, result.retryAfterSecs))
+                    PairResult.ProofMismatch -> done(getString(R.string.wifi_proof_failed))
+                    PairResult.CertificateChanged -> done(getString(R.string.wifi_cert_changed))
+                    PairResult.Unreachable -> done(getString(R.string.scan_unreachable))
                 }
-                scanMessage(message)
             }
         }.start()
+    }
+
+    private fun paired(message: Int) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        finish()
     }
 
     private fun deviceName(): String =
@@ -211,8 +248,7 @@ class WifiSetupActivity : Activity() {
         }
         if (stored) {
             prefs.mode = if (usb) Prefs.MODE_USB else Prefs.MODE_WIFI
-            Toast.makeText(this, if (usb) R.string.usb_paired else R.string.wifi_paired, Toast.LENGTH_LONG).show()
-            finish()
+            paired(if (usb) R.string.usb_paired else R.string.wifi_paired)
         }
         return stored
     }
