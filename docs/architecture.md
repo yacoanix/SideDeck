@@ -80,15 +80,18 @@ empty and never part of the layout the device gets. `autoPages` (default `true`)
   reads the name from a process list snapshot (no process is opened) and the window's class. SideDeck's own
   windows, the desktop, the taskbar and its flyouts, alt-tab and task view, and the shell overlays (Start,
   search, notifications, quick settings, touch keyboard, lock screen, permission prompt) are not a change:
-  the panel stays as it is. Explorer folder windows count. Store apps hosted by Windows are seen as
-  `ApplicationFrameHost.exe`.
+  the panel stays as it is while the last program still runs. Once it has exited (its process id no longer
+  belongs to that executable; checked in the process snapshot only while such a window, or none, is in
+  front) there is nothing in front, after the same two ticks, and the id becomes `null`. Explorer folder
+  windows count. Store apps hosted by Windows are seen as `ApplicationFrameHost.exe`.
 - **Matching.** A new program counts after it stayed in front for two ticks. A page naming it wins over a
   `games` page; among equals the first page wins (`src-tauri/src/autopage.rs`).
 - **Delivery.** `autoPage` carries only the id of a page of the layout, or `null`: once after the layout on
   every connection, then on each change. The device cannot send it.
 - **Panel.** It shows the page and, on `null`, returns to where it was (open folders included). A page change
   by hand (swipe, bar, folder, page link) wins: the panel does not move again until the id changes, and does
-  not go back afterwards. Nothing moves while a finger is on the screen.
+  not go back afterwards. Nothing moves while a finger is on the screen; a change that arrived during a
+  gesture is applied after it, unless that gesture ends in a page change by hand, which wins over it.
 
 ## Button images
 

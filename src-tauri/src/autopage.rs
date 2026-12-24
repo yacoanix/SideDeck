@@ -6,7 +6,8 @@
 //! debounces it ([`Debounce`]), matches it against the pages ([`match_page`]) and publishes the
 //! page id on [`AppState::auto_page`].
 //!
-//! Some windows are not a change of program and leave the panel as it is: SideDeck's own windows
+//! Some windows are not a change of program and leave the panel as it is while the last program is
+//! still running (once it has exited there is nothing in front): SideDeck's own windows
 //! (the editor and its dialogs), the desktop, the taskbar and its flyouts, the alt-tab and task
 //! view switchers, and the shell's overlays (Start, search, notifications and quick settings,
 //! touch keyboard, lock screen, permission prompt). Explorer's folder windows do count. Store
@@ -54,6 +55,8 @@ const IGNORED_PROGRAMS: &[&str] = &[
 /// The program in front, as far as page rules care.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Foreground {
+    /// Process id, to tell later whether this very program still runs.
+    pub pid: u32,
     /// Executable file name, lower case.
     pub program: String,
     /// Whether it is taken for a game (see the sensor gate).
@@ -75,28 +78,40 @@ pub fn observe(
     game: bool,
 ) -> Option<Foreground> {
     let program = name?.to_lowercase();
-    (pid != own_pid && !ignored(&program, class)).then_some(Foreground { program, game })
+    (pid != own_pid && !ignored(&program, class)).then_some(Foreground { pid, program, game })
 }
 
 /// Holds a new foreground back until it stayed for [`DEBOUNCE`], so alt-tab does not flicker.
 #[derive(Debug, Default)]
 pub struct Debounce {
     stable: Option<Foreground>,
-    pending: Option<(Foreground, Instant)>,
+    /// What is waiting to be confirmed; the inner `None` is "nothing in front".
+    pending: Option<(Option<Foreground>, Instant)>,
 }
 
 impl Debounce {
-    /// Takes one observation. `None` (an ignored window) keeps the current state and forgets
-    /// whatever was waiting.
-    pub fn observe(&mut self, seen: Option<Foreground>, now: Instant) {
-        let Some(seen) = seen.filter(|s| self.stable.as_ref() != Some(s)) else {
+    /// Takes one observation. `None` (an ignored window, or none at all) keeps the current state
+    /// and forgets whatever was waiting, unless the confirmed program is gone: then "nothing in
+    /// front" waits like any other change. `running` is only asked in that case (ignored window
+    /// with a confirmed program).
+    pub fn observe(
+        &mut self,
+        seen: Option<Foreground>,
+        now: Instant,
+        running: impl FnOnce(&Foreground) -> bool,
+    ) {
+        let unchanged = match &seen {
+            Some(_) => seen == self.stable,
+            None => self.stable.as_ref().is_none_or(running),
+        };
+        if unchanged {
             self.pending = None;
             return;
-        };
+        }
         match &self.pending {
             Some((pending, since)) if *pending == seen => {
                 if now.duration_since(*since) >= DEBOUNCE {
-                    self.stable = Some(seen);
+                    self.stable = seen;
                     self.pending = None;
                 }
             }
@@ -129,6 +144,12 @@ pub fn match_page<'a>(config: &'a Config, seen: Option<&Foreground>) -> Option<&
         .find(named)
         .or_else(|| config.pages.iter().find(any_game))
         .map(|page| page.id.as_str())
+}
+
+/// Whether the program of `seen` still runs: its process id must still belong to the same
+/// executable, so a reused id does not count. Reads a process list snapshot only.
+fn still_running(seen: &Foreground) -> bool {
+    crate::sensors::process_name(seen.pid).is_some_and(|name| name.to_lowercase() == seen.program)
 }
 
 /// The distinct executable names behind `windows` (process id and window class), sorted, without
@@ -166,7 +187,7 @@ pub async fn run(state: Arc<AppState>, mut foreground: watch::Receiver<Option<Fo
                     return;
                 }
                 let seen = foreground.borrow_and_update().clone();
-                debounce.observe(seen, Instant::now());
+                debounce.observe(seen, Instant::now(), still_running);
             }
             // An edited rule applies at once.
             changed = config.changed() => {
@@ -193,6 +214,7 @@ mod tests {
 
     fn front(program: &str, game: bool) -> Foreground {
         Foreground {
+            pid: 5,
             program: program.into(),
             game,
         }
@@ -274,28 +296,80 @@ mod tests {
         let at = |ms| start + Duration::from_millis(ms);
         let (a, b) = (front("a.exe", false), front("b.exe", false));
         let mut debounce = Debounce::default();
-        debounce.observe(Some(a.clone()), at(0));
+        // The process question is only for ignored windows with a confirmed program.
+        let see = |d: &mut Debounce, seen: Option<&Foreground>, ms| {
+            d.observe(seen.cloned(), at(ms), |_| {
+                assert!(seen.is_none(), "asked about a visible program");
+                true
+            });
+        };
+        see(&mut debounce, None, 0);
+        see(&mut debounce, Some(&a), 0);
         assert_eq!(debounce.stable(), None);
-        debounce.observe(Some(a.clone()), at(1000));
+        see(&mut debounce, Some(&a), 1000);
         assert_eq!(debounce.stable(), Some(&a));
         // Alt-tab through another program: it never settles.
-        debounce.observe(Some(b.clone()), at(2000));
-        debounce.observe(Some(a.clone()), at(2500));
-        debounce.observe(Some(b.clone()), at(3000));
+        see(&mut debounce, Some(&b), 2000);
+        see(&mut debounce, Some(&a), 2500);
+        see(&mut debounce, Some(&b), 3000);
         assert_eq!(debounce.stable(), Some(&a));
         // An ignored window keeps the state and restarts the wait.
-        debounce.observe(None, at(3500));
-        debounce.observe(Some(b.clone()), at(4000));
+        see(&mut debounce, None, 3500);
+        see(&mut debounce, Some(&b), 4000);
         assert_eq!(debounce.stable(), Some(&a));
-        debounce.observe(Some(b.clone()), at(4500));
+        see(&mut debounce, Some(&b), 4500);
         assert_eq!(debounce.stable(), Some(&a));
-        debounce.observe(Some(b.clone()), at(5000));
+        see(&mut debounce, Some(&b), 5000);
         assert_eq!(debounce.stable(), Some(&b));
         // Going full screen is a change too.
         let full = front("b.exe", true);
-        debounce.observe(Some(full.clone()), at(6000));
-        debounce.observe(Some(full.clone()), at(7000));
+        see(&mut debounce, Some(&full), 6000);
+        see(&mut debounce, Some(&full), 7000);
         assert_eq!(debounce.stable(), Some(&full));
+    }
+
+    #[test]
+    fn a_closed_program_is_released_on_an_ignored_window() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let game = front("game.exe", true);
+        let mut debounce = Debounce::default();
+        debounce.observe(Some(game.clone()), at(0), |_| true);
+        debounce.observe(Some(game.clone()), at(1000), |_| true);
+        // On the desktop with the program still running (minimised): nothing changes.
+        debounce.observe(None, at(2000), |_| true);
+        debounce.observe(None, at(9000), |_| true);
+        assert_eq!(debounce.stable(), Some(&game));
+        // It exits: released after the same wait, not before.
+        debounce.observe(None, at(10_000), |asked| {
+            assert_eq!(asked, &game);
+            false
+        });
+        assert_eq!(debounce.stable(), Some(&game));
+        debounce.observe(None, at(11_000), |_| false);
+        assert_eq!(debounce.stable(), None);
+        // With nothing confirmed there is nothing to ask about.
+        debounce.observe(None, at(12_000), |_| panic!("asked without a program"));
+        // A visible program in between restarts the wait.
+        debounce.observe(Some(game.clone()), at(13_000), |_| true);
+        debounce.observe(Some(game.clone()), at(14_000), |_| true);
+        debounce.observe(None, at(15_000), |_| false);
+        debounce.observe(Some(game.clone()), at(15_500), |_| true);
+        debounce.observe(None, at(16_000), |_| false);
+        assert_eq!(debounce.stable(), Some(&game));
+    }
+
+    #[test]
+    fn a_reused_process_id_is_not_the_same_program() {
+        let pid = std::process::id();
+        let own = crate::sensors::process_name(pid).unwrap().to_lowercase();
+        let seen = |program: String| Foreground {
+            pid,
+            program,
+            game: false,
+        };
+        assert!(still_running(&seen(own)));
+        assert!(!still_running(&seen("other.exe".into())));
     }
 
     #[test]

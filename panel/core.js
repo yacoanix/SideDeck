@@ -558,9 +558,10 @@
         apply();
       },
       apply: apply,
-      /* The user changed page. */
+      /* The user changed page. A wish still held back by that same gesture loses to it. */
       manual: function () {
         back = null;
+        if (host.busy()) acted = want;
       },
       /* The screens were rebuilt. */
       layout: function () {

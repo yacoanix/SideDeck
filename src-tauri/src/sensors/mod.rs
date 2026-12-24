@@ -16,7 +16,7 @@ pub mod system;
 mod win;
 mod winsys;
 
-pub(crate) use win::{process_names, visible_windows};
+pub(crate) use win::{process_name, process_names, visible_windows};
 
 use crate::autopage::{self, Foreground};
 use crate::config::SensorsConfig;

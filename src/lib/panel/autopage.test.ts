@@ -99,6 +99,43 @@ describe("automatic page state", () => {
     expect(screen.at).toBe("obs");
   });
 
+  it("lets a manual change in the same gesture beat the wish that was waiting", () => {
+    const { auto, screen, user } = machine();
+    screen.touching = true;
+    auto.set("obs");
+    user("deck");
+    screen.touching = false;
+    auto.apply();
+    expect([screen.at, screen.moves]).toEqual(["deck", []]);
+    auto.set("obs"); // the same wish again changes nothing
+    expect(screen.at).toBe("deck");
+    auto.set("game");
+    expect(screen.at).toBe("game");
+  });
+
+  it("does not go back after a manual change made while the end of a match was waiting", () => {
+    const { auto, screen, user } = machine();
+    auto.set("obs");
+    screen.touching = true;
+    auto.set(null);
+    user("deck");
+    screen.touching = false;
+    auto.apply();
+    expect([screen.at, screen.moves]).toEqual(["deck", ["obs"]]);
+    auto.set("obs");
+    expect(screen.at).toBe("obs");
+  });
+
+  it("applies a wish that arrives after the manual change of a gesture", () => {
+    const { auto, screen, user } = machine();
+    screen.touching = true;
+    user("deck");
+    auto.set("obs");
+    screen.touching = false;
+    auto.apply();
+    expect(screen.at).toBe("obs");
+  });
+
   it("waits for a page the layout does not have yet", () => {
     const { auto, screen } = machine();
     auto.set("new");
@@ -153,7 +190,20 @@ class FakeElement {
   }
 }
 
-const DECK = { id: "deck", columns: 1, rows: 1, buttons: [{ id: "k1", label: "Key" }] };
+const DECK = {
+  id: "deck",
+  columns: 3,
+  rows: 1,
+  buttons: [
+    { id: "k1", label: "Key" },
+    {
+      id: "dir",
+      label: "Folder",
+      action: { kind: "folder", pages: [{ id: "sub", columns: 1, rows: 1, buttons: [] }] },
+    },
+    { id: "link", label: "Link", action: { kind: "openPage", pageId: "home" } },
+  ],
+};
 const PAGES = [
   { id: "home", columns: 1, rows: 1, buttons: [] },
   DECK,
@@ -222,7 +272,28 @@ function panel() {
   };
   sockets[0].onopen?.();
   layout();
-  return { at, nav, want, layout, flush, doc, reconnect, sockets, byId };
+  /** One finger gesture: `during` runs while it is down, `end` is what it turns into. */
+  const gesture = (during: () => void, end: () => void = () => {}) => {
+    doc.emit("touchstart", { touches: [{}] });
+    during();
+    end();
+    doc.emit("touchend", { touches: [] });
+    flush();
+  };
+  const swipe = (from: number, to: number) => {
+    const view = byId("view");
+    const point = (x: number, t: number) => ({
+      touches: [{ clientX: x, clientY: 100 }],
+      timeStamp: t,
+    });
+    view.emit("touchstart", point(from, 0));
+    view.emit("touchmove", point(to, 100));
+    view.emit("touchend", { timeStamp: 100 });
+  };
+  /** Taps a button of the deck page. */
+  const tap = (i: number) => track.children[1].children[i].emit("click");
+  const folderOpen = () => !byId("folder").hidden;
+  return { at, nav, want, layout, flush, gesture, swipe, tap, folderOpen, reconnect, sockets, doc };
 }
 
 describe("panel automatic switching", () => {
@@ -259,6 +330,44 @@ describe("panel automatic switching", () => {
     expect(p.at()).toBe(0);
     p.flush();
     expect(p.at()).toBe(2);
+  });
+
+  it.each([
+    ["a swipe", (p: ReturnType<typeof panel>) => p.swipe(800, 200), 2, false],
+    ["a bar tap", (p: ReturnType<typeof panel>) => p.nav(0), 0, false],
+    ["opening a folder", (p: ReturnType<typeof panel>) => p.tap(1), 1, true],
+    ["a page link", (p: ReturnType<typeof panel>) => p.tap(2), 0, false],
+  ])("keeps the choice made with %s over a waiting switch", (_name, act, page, folder) => {
+    const p = panel();
+    p.nav(1);
+    // The wish is a page none of the gestures goes to.
+    p.layout([...PAGES, { id: "game", columns: 1, rows: 1, buttons: [] }]);
+    p.gesture(
+      () => p.want("game"),
+      () => act(p),
+    );
+    expect([p.at(), p.folderOpen()]).toEqual([page, folder]);
+  });
+
+  it("applies the waiting switch after a gesture without a page change", () => {
+    const p = panel();
+    p.nav(1);
+    p.gesture(
+      () => p.want("obs"),
+      () => p.tap(0),
+    );
+    expect(p.at()).toBe(2);
+  });
+
+  it("stays on a page chosen while the end of a match was waiting", () => {
+    const p = panel();
+    p.nav(1);
+    p.want("obs");
+    p.gesture(
+      () => p.want(null),
+      () => p.nav(0),
+    );
+    expect(p.at()).toBe(0);
   });
 
   it("does not move again after reconnecting to the same state", () => {
