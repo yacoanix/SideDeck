@@ -127,7 +127,7 @@ function open(language = "en") {
   function tap(n: number) {
     view.emit("touchstart", { touches: [{ clientX: 500, clientY: 100 }], timeStamp: now });
     view.emit("touchend", { timeStamp: now });
-    key(n).emit("click");
+    key(n).emit("click", { timeStamp: now });
   }
   function swipe(from: number, to: number) {
     view.emit("touchstart", { touches: [{ clientX: from, clientY: 100 }], timeStamp: now });
@@ -184,14 +184,51 @@ describe("panel press confirmation", () => {
     const panel = open();
     panel.tap(0);
     panel.swipe(500, 560);
-    panel.key(0).emit("click");
+    panel.key(0).emit("click", { timeStamp: 0 });
     expect(panel.armed(0)).toBe(false);
     expect(panel.presses()).toEqual([]);
     // The next gesture counts again, from the start.
     panel.tap(0);
     expect(panel.armed(0)).toBe(true);
+    panel.advance(600);
     panel.tap(0);
     expect(panel.presses()).toEqual(["off"]);
+  });
+
+  it("ignores an accidental double tap and stays armed", () => {
+    const panel = open();
+    panel.tap(0);
+    panel.advance(100);
+    panel.tap(0);
+    expect(panel.presses()).toEqual([]);
+    expect(panel.armed(0)).toBe(true);
+    expect(panel.label(0)).toBe("Tap again");
+    panel.advance(600);
+    panel.tap(0);
+    expect(panel.presses()).toEqual(["off"]);
+    expect(panel.armed(0)).toBe(false);
+  });
+
+  it("accepts a second tap from 500 ms on", () => {
+    const panel = open();
+    panel.tap(0);
+    panel.advance(499);
+    panel.tap(0);
+    expect(panel.presses()).toEqual([]);
+    panel.advance(1);
+    panel.tap(0);
+    expect(panel.presses()).toEqual(["off"]);
+  });
+
+  it("counts the three seconds from the first tap, not from an ignored one", () => {
+    const panel = open();
+    panel.tap(0);
+    panel.advance(400);
+    panel.tap(0);
+    panel.advance(2600);
+    expect(panel.armed(0)).toBe(false);
+    panel.tap(0);
+    expect(panel.presses()).toEqual([]);
   });
 
   it("disarms when the screen goes off or the layout changes", () => {

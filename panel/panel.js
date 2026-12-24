@@ -352,9 +352,11 @@
   }
 
   /* Buttons that need confirmation: the first tap arms them, a second one within CONFIRM_MS
-   * sends the press. Only one is armed at a time. */
+   * sends the press. Only one is armed at a time. A second tap sooner than CONFIRM_MIN_MS is an
+   * accidental double tap and is ignored. */
   var CONFIRM_MS = 3000;
-  var armed = null; // { el, label, text, timer }
+  var CONFIRM_MIN_MS = 500;
+  var armed = null; // { el, label, text, at, timer }
 
   function disarm() {
     if (!armed) return;
@@ -364,12 +366,14 @@
     armed = null;
   }
 
-  function arm(el, label) {
+  // `at` is the timestamp of the arming tap (event time, not the wall clock).
+  function arm(el, label, at) {
     disarm();
     armed = {
       el: el,
       label: label,
       text: label.textContent,
+      at: at,
       timer: setTimeout(disarm, CONFIRM_MS),
     };
     label.textContent = S.confirm;
@@ -437,16 +441,18 @@
       el.style.setProperty("--k", b.color);
     }
     var act = b.action && typeof b.action === "object" ? b.action : null;
-    el.addEventListener("click", function () {
+    el.addEventListener("click", function (e) {
       if (swiped) return;
       var confirmed = armed !== null && armed.el === el;
+      // Too soon to be deliberate: stay armed, and the window still counts from the first tap.
+      if (confirmed && e.timeStamp - armed.at < CONFIRM_MIN_MS) return;
       disarm(); // any tap ends a pending confirmation
       if (act && act.kind === "folder" && Array.isArray(act.pages) && act.pages.length) {
         openFolder(act.pages[0]);
       } else if (act && act.kind === "openPage") {
         openPage(String(act.pageId));
       } else if (b.confirm === true && !confirmed) {
-        arm(el, lb);
+        arm(el, lb, e.timeStamp);
       } else {
         press(b.id);
       }
