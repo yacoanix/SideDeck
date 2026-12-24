@@ -226,6 +226,13 @@ pub struct Button {
         skip_serializing_if = "Option::is_none"
     )]
     pub action: Option<Action>,
+    /// The panel asks for a second tap before sending the press.
+    #[serde(
+        default,
+        deserialize_with = "lenient_confirm",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub confirm: bool,
     /// Grid position and size in cells. All four or none: without them the button sits in the
     /// next free cell by index, one cell big.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -239,6 +246,15 @@ pub struct Button {
 }
 
 impl Button {
+    /// Whether the panel must ask for a second tap before sending the press.
+    fn needs_confirm(&self) -> bool {
+        match &self.action {
+            Some(action) if action.is_navigation() => false,
+            Some(action) => self.confirm || action.always_confirms(),
+            None => self.confirm,
+        }
+    }
+
     /// The explicit placement, when all four values are given.
     fn placement(&self) -> Option<Rect> {
         Some(Rect {
@@ -263,6 +279,11 @@ fn lenient_image<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<
         Some(serde_json::Value::String(id)) => Some(id),
         Some(_) => Some(String::new()),
     })
+}
+
+/// A damaged value asks for confirmation: the cautious reading.
+fn lenient_confirm<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<bool, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?.as_bool().unwrap_or(true))
 }
 
 fn lenient_action<'de, D: Deserializer<'de>>(
@@ -309,6 +330,7 @@ fn example_page() -> Page {
         image: None,
         color: color.map(str::to_owned),
         action: Some(action),
+        confirm: false,
         x: None,
         y: None,
         w: None,
@@ -900,6 +922,9 @@ fn panel_button(b: &Button) -> serde_json::Value {
     if let Some(color) = &b.color {
         v["color"] = color.clone().into();
     }
+    if b.needs_confirm() {
+        v["confirm"] = true.into();
+    }
     match &b.action {
         Some(Action::Folder { pages }) => {
             v["action"] = serde_json::json!({ "kind": "folder", "pages": panel_pages(pages) });
@@ -1405,6 +1430,80 @@ mod tests {
         assert!(text.contains(r#""kind":"micMute""#));
         assert!(text.contains(r#""kind":"folder""#));
         assert!(text.contains(r#""id":"m""#));
+    }
+
+    #[test]
+    fn panel_layout_only_says_that_a_button_needs_confirmation() {
+        let config = load_json(
+            "config-panel-confirm",
+            r#"{"schemaVersion":1,"pages":[{"id":"p","name":"P","columns":4,"rows":2,"buttons":[
+              {"id":"t","label":"T","confirm":true,"action":{"kind":"text","text":"hunter2"}},
+              {"id":"m","label":"M","action":{"kind":"macro","steps":[
+                {"kind":"text","text":"macro-secret"},{"kind":"delay","ms":1234},
+                {"kind":"launch","target":"steps.exe"},{"kind":"keys","combo":["ctrl","v"]}]}},
+              {"id":"r","label":"R","action":{"kind":"system","command":"restart"}},
+              {"id":"s","label":"S","confirm":false,"action":{"kind":"system","command":"shutdown"}},
+              {"id":"l","label":"L","action":{"kind":"system","command":"lock"}},
+              {"id":"o","label":"O","confirm":true,"action":{"kind":"openPage","pageId":"p"}}]}]}"#,
+        );
+        let view = config.panel_pages();
+        let text = view.to_string();
+        for secret in [
+            "hunter2",
+            "macro-secret",
+            "1234",
+            "steps.exe",
+            "ctrl",
+            "restart",
+            "shutdown",
+            "lock",
+            "system",
+            "steps",
+        ] {
+            assert!(!text.contains(secret), "{secret} leaked: {text}");
+        }
+        let flags: Vec<bool> = view[0]["buttons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["confirm"] == true)
+            .collect();
+        assert_eq!(flags, [true, false, true, true, false, false]);
+    }
+
+    #[test]
+    fn confirm_is_omitted_when_false_and_cautious_when_damaged() {
+        let button = |extra: &str| -> Button {
+            serde_json::from_str(&format!(r#"{{"id":"a","label":"A"{extra}}}"#)).unwrap()
+        };
+        let plain = button("");
+        assert!(!plain.confirm);
+        assert!(!serde_json::to_string(&plain).unwrap().contains("confirm"));
+        assert!(button(r#","confirm":true"#).confirm);
+        assert!(button(r#","confirm":"yes""#).confirm);
+    }
+
+    #[test]
+    fn oversized_text_and_bad_macros_drop_only_their_button() {
+        let long = "a".repeat(1001);
+        let config = load_json(
+            "config-bad-macro",
+            &format!(
+                r#"{{"schemaVersion":1,"pages":[{{"id":"p","name":"P","columns":4,"rows":1,"buttons":[
+                  {{"id":"long","label":"a","action":{{"kind":"text","text":"{long}"}}}},
+                  {{"id":"nested","label":"b","action":{{"kind":"macro","steps":[
+                    {{"kind":"macro","steps":[]}}]}}}},
+                  {{"id":"empty","label":"c","action":{{"kind":"macro","steps":[]}}}},
+                  {{"id":"good","label":"d","action":{{"kind":"macro","steps":[
+                    {{"kind":"delay","ms":10}}]}}}}]}}]}}"#
+            ),
+        );
+        let kept: Vec<&str> = config.pages[0]
+            .buttons
+            .iter()
+            .map(|b| b.id.as_str())
+            .collect();
+        assert_eq!(kept, ["good"]);
     }
 
     // ---- editable panel: schema, migration and layout validation ----

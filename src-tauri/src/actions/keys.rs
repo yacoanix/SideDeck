@@ -231,9 +231,85 @@ pub fn build_sequence(keys: &[Key]) -> Vec<KeyEvent> {
         .collect()
 }
 
+/// Longest text a `text` action types, in characters.
+pub const MAX_TEXT_CHARS: usize = 1000;
+
+/// One keyboard event of typed text: a UTF-16 code unit, or a virtual key for Enter and Tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextStroke {
+    pub code: u16,
+    /// `code` is a UTF-16 code unit (`KEYEVENTF_UNICODE`), otherwise a virtual key.
+    pub unicode: bool,
+    pub up: bool,
+}
+
+/// Whether the text can be typed: 1 to [`MAX_TEXT_CHARS`] characters, no control characters
+/// other than newline and tab.
+pub fn valid_text(text: &str) -> bool {
+    !text.is_empty()
+        && text.chars().count() <= MAX_TEXT_CHARS
+        && text
+            .chars()
+            .all(|c| c == '\n' || c == '\t' || !c.is_control())
+}
+
+/// Press and release of every UTF-16 code unit in order (surrogate pairs stay adjacent);
+/// newline is the Enter key and tab the Tab key.
+pub fn text_sequence(text: &str) -> Vec<TextStroke> {
+    let mut strokes = Vec::with_capacity(text.len() * 2);
+    let mut tap = |code, unicode| {
+        for up in [false, true] {
+            strokes.push(TextStroke { code, unicode, up });
+        }
+    };
+    for c in text.chars() {
+        match c {
+            '\n' => tap(0x0D, false),
+            '\t' => tap(0x09, false),
+            _ => {
+                let mut units = [0u16; 2];
+                for unit in c.encode_utf16(&mut units) {
+                    tap(*unit, true);
+                }
+            }
+        }
+    }
+    strokes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_uses_code_units_and_keys_for_newline_and_tab() {
+        let got: Vec<(u16, bool, bool)> = text_sequence("\u{e9}\u{1F600}\n\t")
+            .iter()
+            .map(|s| (s.code, s.unicode, s.up))
+            .collect();
+        let tap = |code, unicode| [(code, unicode, false), (code, unicode, true)];
+        let want: Vec<_> = [
+            tap(0x00E9, true),
+            tap(0xD83D, true),
+            tap(0xDE00, true),
+            tap(0x0D, false),
+            tap(0x09, false),
+        ]
+        .concat();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn text_limits() {
+        assert!(valid_text("hello\n\tworld \u{1F600}"));
+        assert!(!valid_text(""));
+        // The limit counts characters, not bytes or code units.
+        assert!(valid_text(&"\u{1F600}".repeat(MAX_TEXT_CHARS)));
+        assert!(!valid_text(&"a".repeat(MAX_TEXT_CHARS + 1)));
+        for bad in ["\r", "a\0", "\u{8}", "\u{1b}[31m", "\u{7f}", "\u{85}"] {
+            assert!(!valid_text(bad), "{bad:?}");
+        }
+    }
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()

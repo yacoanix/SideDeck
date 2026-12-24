@@ -13,7 +13,8 @@
 //! `https` origin on one of those hosts. Requests without `Origin` come from non-browser clients and
 //! still need a valid token or pairing code.
 
-use crate::actions::{self, Executor};
+use crate::actions::macros::{self, MacroRuns, MacroStep};
+use crate::actions::{self, Action, Executor};
 use crate::assets;
 use crate::config::Config;
 use crate::images;
@@ -39,7 +40,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
-use tokio::sync::OwnedSemaphorePermit;
+use tokio::sync::{OwnedSemaphorePermit, mpsc};
 use tokio_rustls::TlsAcceptor;
 use tokio_util::sync::CancellationToken;
 
@@ -47,7 +48,7 @@ use tokio_util::sync::CancellationToken;
 const MAX_BODY: usize = 4096;
 /// Time a new WebSocket has to authenticate.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
-/// Longest an action may run before the device is told it timed out.
+/// Longest an action (or one macro step) may run before the device is told it timed out.
 const ACTION_TIMEOUT: Duration = Duration::from_secs(5);
 /// Minimum time between two presses of the same connection.
 const PRESS_GAP: Duration = Duration::from_millis(150);
@@ -480,6 +481,46 @@ pub async fn press(config: &Config, executor: &Arc<dyn Executor>, id: &str) -> P
     }
 }
 
+/// The reply to a press of a macro button. It takes as long as the macro, so it is never awaited
+/// on a connection's loop. A macro that is already running is refused with `busy`.
+pub async fn press_macro(
+    runs: &MacroRuns,
+    executor: &Arc<dyn Executor>,
+    id: &str,
+    steps: &[MacroStep],
+) -> PressReply {
+    let result = match runs.try_start(id) {
+        Some(guard) => macros::run(executor.clone(), steps, guard, ACTION_TIMEOUT)
+            .await
+            .map_err(|e| e.code()),
+        None => Err("busy"),
+    };
+    PressReply {
+        ack: ack(id, result.err()),
+        mic_muted: result.ok().and_then(|outcome| outcome.mic_muted),
+    }
+}
+
+/// Sends the `ack` of a press and, when it touched the microphone, its new state.
+async fn send_reply(
+    socket: &mut WebSocket,
+    reply: PressReply,
+    last_mic: &mut Option<bool>,
+) -> bool {
+    if !send_json(socket, &reply.ack).await {
+        return false;
+    }
+    let Some(muted) = reply.mic_muted else {
+        return true;
+    };
+    *last_mic = Some(muted);
+    send_json(
+        socket,
+        &serde_json::json!({ "type": "state", "micMuted": muted }),
+    )
+    .await
+}
+
 /// The `layout` message: theme and pages as the device may see them.
 pub fn layout_message(config: &Config) -> serde_json::Value {
     serde_json::json!({
@@ -592,6 +633,8 @@ async fn client(
         return;
     }
     let mut last_press: Option<Instant> = None;
+    // Replies of the macros this connection started; they arrive when each one ends.
+    let (macro_tx, mut macro_rx) = mpsc::unbounded_channel::<PressReply>();
     loop {
         tokio::select! {
             () = cancel.cancelled() => {
@@ -692,6 +735,11 @@ async fn client(
                 }
                 pictures.sent.insert(id);
             }
+            Some(reply) = macro_rx.recv() => {
+                if !send_reply(&mut socket, reply, &mut last_mic).await {
+                    return;
+                }
+            }
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Close(_)) | Err(_)) | None => return,
                 Some(Ok(Message::Text(text))) => {
@@ -702,17 +750,25 @@ async fn client(
                         PressReply { ack: ack(&id, Some("busy")), mic_muted: None }
                     } else {
                         last_press = Some(now);
-                        press(&state.config(), &state.executor, &id).await
-                    };
-                    if !send_json(&mut socket, &reply.ack).await {
-                        return;
-                    }
-                    if let Some(muted) = reply.mic_muted {
-                        last_mic = Some(muted);
-                        let message = serde_json::json!({ "type": "state", "micMuted": muted });
-                        if !send_json(&mut socket, &message).await {
-                            return;
+                        let config = state.config();
+                        let action = config.find_button(&id).and_then(|b| b.action.as_ref());
+                        if let Some(Action::Macro { steps }) = action {
+                            // Its own task: the loop keeps serving sensors and presses, and the
+                            // macro finishes even if this connection drops.
+                            let (state, steps, tx) =
+                                (state.clone(), steps.clone(), macro_tx.clone());
+                            tokio::spawn(async move {
+                                let reply =
+                                    press_macro(&state.macros, &state.executor, &id, &steps).await;
+                                // Nobody to tell when the device is already gone.
+                                let _ = tx.send(reply);
+                            });
+                            continue;
                         }
+                        press(&config, &state.executor, &id).await
+                    };
+                    if !send_reply(&mut socket, reply, &mut last_mic).await {
+                        return;
                     }
                 }
                 Some(Ok(_)) => {}
@@ -918,6 +974,10 @@ mod tests {
     }
 
     async fn start() -> (u16, Arc<AppState>, [u8; 32]) {
+        start_with(Arc::new(Fake::default())).await
+    }
+
+    async fn start_with(executor: Arc<dyn Executor>) -> (u16, Arc<AppState>, [u8; 32]) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let dir = std::env::temp_dir().join(format!("sidedeck-test-server-{port}"));
@@ -937,7 +997,7 @@ mod tests {
             watch::channel(Default::default()).0,
             devices,
             rx,
-            Arc::new(Fake::default()),
+            executor,
             lock_rx,
         );
         let identity = state.tls_identity().unwrap();
@@ -1336,6 +1396,70 @@ mod tests {
             .config_tx
             .send_replace(config_with_images(port, &[&second, &first]));
         assert_eq!(images_in(&messages(&mut ws).await), [first]);
+    }
+
+    #[tokio::test]
+    async fn a_running_macro_blocks_nothing_runs_once_and_survives_a_disconnect() {
+        let (fake, exec) = fake();
+        let (port, state, _fp) = start_with(exec).await;
+        let (_id, token) = lock(&state.devices).add("Tablet", 0).unwrap();
+        let mut config: Config = serde_json::from_str(
+            r#"{"pages":[{"id":"p","name":"P","columns":2,"rows":1,"buttons":[
+              {"id":"mac","label":"m","action":{"kind":"macro","steps":[
+                {"kind":"delay","ms":2500},{"kind":"media","key":"mute"}]}},
+              {"id":"vol","label":"v","action":{"kind":"media","key":"volumeUp"}}]}]}"#,
+        )
+        .unwrap();
+        config.port = port;
+        state.config_tx.send_replace(Arc::new(config.clone()));
+        let mut first = ws_connect(port, &token).await;
+        let mut second = ws_connect(port, &token).await;
+        messages(&mut first).await;
+        messages(&mut second).await;
+        let acks = |all: Vec<serde_json::Value>| -> Vec<serde_json::Value> {
+            all.into_iter().filter(|m| m["type"] == "ack").collect()
+        };
+        let busy = serde_json::json!({ "type": "ack", "id": "mac", "ok": false, "code": "busy" });
+
+        send_text(&mut first, r#"{"type":"press","id":"mac"}"#).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        // The same macro cannot start again, from this connection or from another one.
+        send_text(&mut first, r#"{"type":"press","id":"mac"}"#).await;
+        send_text(&mut second, r#"{"type":"press","id":"mac"}"#).await;
+        assert_eq!(
+            acks(messages(&mut first).await),
+            std::slice::from_ref(&busy)
+        );
+        assert_eq!(acks(messages(&mut second).await), [busy]);
+        // Meanwhile the connection still gets pushes and serves other buttons.
+        state.config_tx.send_replace(Arc::new(config));
+        send_text(&mut first, r#"{"type":"press","id":"vol"}"#).await;
+        let got = messages(&mut first).await;
+        assert!(got.iter().any(|m| m["type"] == "layout"), "{got:?}");
+        assert_eq!(acks(got)[0]["id"], "vol");
+        assert_eq!(calls(&fake).len(), 1, "the macro is still waiting");
+
+        drop(first);
+        tokio::time::sleep(Duration::from_millis(2000)).await;
+        assert_eq!(calls(&fake).len(), 2, "the macro did not finish");
+        assert!(state.macros.try_start("mac").is_some());
+    }
+
+    #[tokio::test]
+    async fn a_macro_is_acked_when_it_ends() {
+        let (fake, exec) = fake();
+        let runs = MacroRuns::default();
+        let steps: Vec<MacroStep> =
+            serde_json::from_str(r#"[{"kind":"text","text":"a"},{"kind":"delay","ms":10}]"#)
+                .unwrap();
+        let reply = press_macro(&runs, &exec, "m", &steps).await;
+        assert_eq!(reply.ack["ok"], true);
+        assert_eq!(calls(&fake).len(), 1);
+        let held = runs.try_start("m").unwrap();
+        let reply = press_macro(&runs, &exec, "m", &steps).await;
+        assert_eq!(reply.ack["code"], "busy");
+        drop(held);
+        assert_eq!(calls(&fake).len(), 1);
     }
 
     #[tokio::test]
