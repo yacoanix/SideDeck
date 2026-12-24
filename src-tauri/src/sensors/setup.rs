@@ -7,8 +7,9 @@ use serde::Serialize;
 use sidedeck_sensors_ipc::pawnio_setup::{self, Installed, SetupResult};
 use sidedeck_sensors_ipc::under_program_files;
 use std::fs::File;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
-use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{ERROR_CANCELLED, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
 };
@@ -67,27 +68,31 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// `ShellExecuteExW`; `wait` returns the exit code of the started process.
-fn shell_execute(
+/// `ShellExecuteExW`; with `keep_process` returns a handle to the started process.
+pub(crate) fn start_program(
     verb: PCWSTR,
     file: &str,
     parameters: &str,
-    wait: bool,
-) -> windows::core::Result<Option<u32>> {
+    keep_process: bool,
+) -> windows::core::Result<Option<OwnedHandle>> {
     let (file, parameters) = (wide(file), wide(parameters));
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOASYNC
             | SEE_MASK_FLAG_NO_UI
-            | if wait { SEE_MASK_NOCLOSEPROCESS } else { 0 },
+            | if keep_process {
+                SEE_MASK_NOCLOSEPROCESS
+            } else {
+                0
+            },
         lpVerb: verb,
         lpFile: PCWSTR(file.as_ptr()),
         lpParameters: PCWSTR(parameters.as_ptr()),
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };
-    // SAFETY: `info` and the strings it points to outlive the call; the process handle is only
-    // used and closed here; COM initialization is balanced.
+    // SAFETY: `info` and the strings it points to outlive the call; a returned process handle is
+    // owned by the result; COM initialization is balanced.
     unsafe {
         let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         let result = ShellExecuteExW(&mut info);
@@ -95,19 +100,24 @@ fn shell_execute(
             CoUninitialize();
         }
         result?;
-        if info.hProcess.is_invalid() {
-            return Ok(None);
-        }
-        let mut code = 0;
-        let finished = WaitForSingleObject(info.hProcess, SETUP_TIMEOUT_MS) == WAIT_OBJECT_0
-            && GetExitCodeProcess(info.hProcess, &mut code).is_ok();
-        let _ = CloseHandle(info.hProcess);
-        Ok(finished.then_some(code))
+        Ok((!info.hProcess.is_invalid()).then(|| OwnedHandle::from_raw_handle(info.hProcess.0)))
     }
 }
 
+/// Exit code of `process`, or `None` if it is still running after `timeout_ms`.
+pub(crate) fn exit_code(process: &OwnedHandle, timeout_ms: u32) -> Option<u32> {
+    let handle = HANDLE(process.as_raw_handle());
+    let mut code = 0;
+    // SAFETY: `process` keeps the handle open for both calls.
+    let finished = unsafe {
+        WaitForSingleObject(handle, timeout_ms) == WAIT_OBJECT_0
+            && GetExitCodeProcess(handle, &mut code).is_ok()
+    };
+    finished.then_some(code)
+}
+
 fn open_page(url: &str) -> std::io::Result<()> {
-    shell_execute(w!("open"), url, "", false)
+    start_program(w!("open"), url, "", false)
         .map(|_| ())
         .map_err(|_| std::io::Error::other("cannot open the browser"))
 }
@@ -125,8 +135,8 @@ pub fn install_pawnio() -> std::io::Result<PawnIoOutcome> {
     };
     let arguments = pawnio_setup::SETUP_ARGS.join(" ");
     Ok(
-        match shell_execute(w!("runas"), &setup.to_string_lossy(), &arguments, true) {
-            Ok(code) => outcome(code),
+        match start_program(w!("runas"), &setup.to_string_lossy(), &arguments, true) {
+            Ok(process) => outcome(process.and_then(|p| exit_code(&p, SETUP_TIMEOUT_MS))),
             Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => PawnIoOutcome::Cancelled,
             Err(_) => PawnIoOutcome::Failed,
         },

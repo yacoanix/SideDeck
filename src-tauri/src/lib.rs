@@ -18,6 +18,7 @@ pub mod server;
 pub mod session;
 pub mod state;
 pub mod tray;
+pub mod update;
 
 use security::devices::DeviceStore;
 use state::AppState;
@@ -36,6 +37,8 @@ pub fn run() {
             tauri::async_runtime::spawn_blocking(move || tray::open_editor(&app, false));
         }))
         .plugin(tauri_plugin_dialog::init())
+        // Driven from Rust only: the webview gets no updater permission.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![tray::MINIMIZED_ARG]),
@@ -66,6 +69,7 @@ pub fn run() {
             devpair::run_from_env(&state);
             app.manage(state);
             tray::setup(app.handle())?;
+            update::setup(app.handle());
             if !tray::started_minimized() {
                 tray::open_editor(app.handle(), false);
             }
@@ -94,6 +98,10 @@ pub fn run() {
             commands::import_pack_icon,
             commands::icon_pack,
             commands::get_image,
+            update::commands::update_status,
+            update::commands::check_for_update,
+            update::commands::dismiss_update,
+            update::commands::install_update,
         ])
         .build(tauri::generate_context!())
         .expect("error while building SideDeck");
