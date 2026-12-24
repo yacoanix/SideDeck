@@ -5,6 +5,13 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Reads the broadcast address of the current network for discovery; grants no other access. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Only to scan the pairing QR, asked when "Scan QR" is tapped. Without a camera or the permission,
+         the code is typed instead, so nothing here is required. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 
     <application
         android:allowBackup="false"
@@ -47,6 +54,11 @@
             android:name=".WifiSetupActivity"
             android:exported="false"
             android:label="@string/wifi_title" />
+
+        <activity
+            android:name=".QrScanActivity"
+            android:exported="false"
+            android:label="@string/scan_title" />
 
         <activity
             android:name=".SettingsActivity"

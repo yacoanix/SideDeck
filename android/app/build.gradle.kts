@@ -68,6 +68,8 @@ kotlin {
 }
 
 dependencies {
+    // QR decoding for pairing: ZXing core only (Apache-2.0, plain Java, no Google Play Services, no AndroidX).
+    implementation("com.google.zxing:core:3.5.3")
     testImplementation("junit:junit:4.13.2")
     // The Android runtime provides org.json; plain JVM unit tests need the same API (test only).
     testImplementation("org.json:json:20240303")

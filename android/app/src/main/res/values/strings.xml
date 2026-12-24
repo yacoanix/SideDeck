@@ -86,4 +86,23 @@
     <string name="wifi_proof_failed">The PC could not prove that it owns this certificate. Pairing was cancelled; do not trust this network.</string>
     <string name="wifi_cert_changed">The certificate changed while pairing. Start again.</string>
     <string name="wifi_mismatch_discovery">The certificate does not match the one announced on the network. Pairing was cancelled.</string>
+    <string name="scan_button">Scan QR</string>
+    <string name="scan_title">Scan the pairing QR</string>
+    <string name="scan_hint">Point the camera at the QR in the SideDeck editor on the PC (Devices tab, New pairing code). If it looks blurry, move the tablet a little further away.</string>
+    <string name="scan_preview">Camera preview</string>
+    <string name="scan_cancel">Type the code instead</string>
+    <string name="scan_switch">Switch camera</string>
+    <string name="scan_not_sidedeck">That is not a SideDeck pairing QR.</string>
+    <string name="scan_camera_failed">The camera could not be opened. Go back and type the code instead.</string>
+    <string name="scan_no_camera">This device has no camera. Search for the PC below and type the code.</string>
+    <string name="scan_denied">No camera permission. Search for the PC below and type the code.</string>
+    <string name="scan_denied_forever">Camera permission is blocked. Allow it in Android settings (Apps, SideDeck, Permissions), or search for the PC below and type the code.</string>
+    <string name="scan_newer">This QR comes from a newer SideDeck. Update the app on this tablet.</string>
+    <string name="scan_malformed">That QR is not valid. Generate a new one on the PC, or type the code.</string>
+    <string name="scan_replace_title">Replace the Wi-Fi pairing?</string>
+    <string name="scan_replace_message">This tablet is already paired with %1$s:%2$d. The scanned QR is for “%3$s” at %4$s. Replace only if you generated that QR on your own PC.</string>
+    <string name="scan_replace_confirm">Replace</string>
+    <string name="scan_replace_keep">Keep current</string>
+    <string name="scan_mismatch">A PC answered with a certificate that does not match the QR. Nothing was sent. Check that the QR is from your PC.</string>
+    <string name="scan_expired">The PC rejected the code: it expired or was already used. Generate a new one and scan again.</string>
 </resources>

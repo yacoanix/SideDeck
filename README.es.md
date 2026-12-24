@@ -69,7 +69,8 @@ que actives **Desactivar el tiempo límite de autorización de adb** en Opciones
 ### Wi-Fi
 
 No hacen falta Opciones de desarrollador. La red del PC debe estar configurada como **Privada** en
-Windows. Abre el editor, genera un código de emparejamiento y escríbelo en la tablet. La tablet
+Windows. Abre el editor, genera un código de emparejamiento y escanea el QR que aparece con él ("Escanear
+QR" en la app) o escribe el código en la tablet. Al escribirlo, la tablet
 comprueba la huella del certificado del PC antes de fiarse; compárala con la que muestra el
 editor.
 

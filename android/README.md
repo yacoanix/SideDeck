@@ -1,6 +1,6 @@
 # SideDeck Android app
 
-Thin Kotlin app (no AndroidX, no Compose, no runtime dependencies) that shows the panel served by
+Thin Kotlin app (no AndroidX, no Compose; the only runtime dependency is ZXing core for the pairing QR) that shows the panel served by
 the PC app in a fullscreen immersive WebView. Two connection modes (Settings > Connection):
 
 - **USB** (default): the PC app runs `adb reverse tcp:PORT tcp:PORT`, so the tablet reaches the panel at
@@ -15,6 +15,9 @@ the PC app in a fullscreen immersive WebView. Two connection modes (Settings > C
   the network Private), then Settings > Set up Wi-Fi: _Search PC_ (UDP discovery) or type `IP[:port]`, compare the
   fingerprint shown with the editor's, type the pairing code with its tag. The tablet checks the tag against the certificate before it
   sends the code (nothing is sent on a mismatch). See `docs/architecture.md`, _Wi-Fi mode_.
+
+  Instead of all that, **Scan QR** reads the code the editor shows while Wi-Fi mode is on: address, code and
+  certificate fingerprint in one go (see _QR pairing_ in `docs/architecture.md`).
 
 - `applicationId` / namespace: `io.github.yacoanix.sidedeck` (the GitHub owner path, same convention as
   the repository). `minSdk 26`, `targetSdk 35`, tested on a Galaxy Tab A7 Lite (Android 11+).
@@ -55,7 +58,8 @@ in the repository. The release workflow sets them from repository secrets, see
   editor (Devices tab).
 - **Fallback.** In USB mode, with a Wi-Fi pairing and the setting on (default), a failed loopback load alternates
   between the cable and Wi-Fi on every retry.
-- **Minimal manifest.** `INTERNET` and `ACCESS_NETWORK_STATE` (broadcast address for discovery); `allowBackup=false` and the data extraction rules
+- **Minimal manifest.** `INTERNET`, `ACCESS_NETWORK_STATE` (broadcast address for discovery) and `CAMERA`
+  (optional, asked only when "Scan QR" is tapped; the WebView is never granted it); `allowBackup=false` and the data extraction rules
   exclude everything (the tokens live in the app preferences, sealed). The only exported components are
   the launcher activity and the disabled-by-default home alias.
 - **JS bridge.** `window.SideDeck` has `setScreenOn(bool)`, `getToken()` (the device token, in both modes, only

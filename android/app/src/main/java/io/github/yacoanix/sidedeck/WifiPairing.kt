@@ -62,12 +62,12 @@ object WifiPairing {
      * Connects once and returns the SHA-256 of the certificate the server presents, without sending anything.
      * The result is only shown to the user; nothing is trusted by it. Blocking.
      */
-    fun fetchFingerprint(host: String, port: Int): ByteArray? {
+    fun fetchFingerprint(host: String, port: Int, timeoutMs: Int = TIMEOUT_MS): ByteArray? {
         val trust = PinTrust(null)
         return try {
             context(trust).socketFactory.createSocket().use { socket ->
-                socket.connect(InetSocketAddress(host, port), TIMEOUT_MS)
-                socket.soTimeout = TIMEOUT_MS
+                socket.connect(InetSocketAddress(host, port), timeoutMs)
+                socket.soTimeout = timeoutMs
                 (socket as SSLSocket).startHandshake()
             }
             trust.seen

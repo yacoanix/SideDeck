@@ -209,6 +209,12 @@ export const es: Record<MessageKey, string> = {
   "pairing.generate": "Nuevo código de emparejamiento",
   "pairing.expires": "Caduca en {seconds} s",
   "pairing.expired": "Código caducado",
+  "pairing.qr.hint":
+    "O escanéalo con la app SideDeck (Configurar Wi-Fi, Escanear QR). Contiene el código: no lo compartas ni lo fotografíes.",
+  "pairing.qr.label": "Código QR de emparejamiento",
+  "pairing.qr.expired": "QR caducado. Genera un código nuevo.",
+  "pairing.qr.needsWifi":
+    "Para emparejar escaneando un QR, activa el modo Wi-Fi (Ajustes) en una red Privada y genera un código nuevo.",
   "page.list": "Páginas",
   "page.reset": "Restablecer página por defecto",
   "page.reset.confirm":

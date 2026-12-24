@@ -1,6 +1,10 @@
 package io.github.yacoanix.sidedeck
 
+import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -17,6 +21,9 @@ import android.widget.Toast
  * `adb reverse`, without the search. The tag authenticates the PC: it is derived from the code and the certificate,
  * so it is checked before the code is sent, and the code only travels over a connection pinned to that exact
  * certificate. From then on it is the only certificate the tablet will load.
+ *
+ * "Scan QR" is the other way over Wi-Fi: the QR shown by the PC already holds the address, the code and the whole
+ * fingerprint, so the certificate is pinned before the first connection and nothing has to be compared by eye.
  */
 class WifiSetupActivity : Activity() {
     private lateinit var prefs: Prefs
@@ -59,6 +66,7 @@ class WifiSetupActivity : Activity() {
         usb = intent.getBooleanExtra(EXTRA_USB, false)
 
         search.setOnClickListener { startSearch() }
+        findViewById<Button>(R.id.scan_qr).setOnClickListener { scanTapped() }
         findViewById<Button>(R.id.manual_use).setOnClickListener {
             val parsed = PanelOrigin.parseHostPort(findViewById<EditText>(R.id.manual).text.toString())
             if (parsed == null) {
@@ -84,6 +92,129 @@ class WifiSetupActivity : Activity() {
 
     private fun ui(block: () -> Unit) {
         runOnUiThread { if (!closed) block() }
+    }
+
+    private fun scanTapped() {
+        val hasCamera = packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+        val granted = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        apply(CameraAccess.onTap(hasCamera, granted))
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (requestCode != REQUEST_CAMERA) return
+        apply(
+            CameraAccess.afterRequest(
+                grantResults.isNotEmpty(),
+                grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED,
+                shouldShowRequestPermissionRationale(Manifest.permission.CAMERA),
+            ),
+        )
+    }
+
+    /** Scans, asks, or says why not and leaves the code flow on screen. */
+    private fun apply(access: CameraAccess) {
+        when (access) {
+            CameraAccess.GRANTED -> {
+                scanMessage("")
+                @Suppress("DEPRECATION") // The replacement is AndroidX.
+                startActivityForResult(Intent(this, QrScanActivity::class.java), REQUEST_SCAN)
+            }
+            CameraAccess.ASK -> requestPermissions(arrayOf(Manifest.permission.CAMERA), REQUEST_CAMERA)
+            CameraAccess.NO_CAMERA -> scanMessage(getString(R.string.scan_no_camera))
+            CameraAccess.DENIED -> scanMessage(getString(R.string.scan_denied))
+            CameraAccess.DENIED_FOREVER -> scanMessage(getString(R.string.scan_denied_forever))
+        }
+    }
+
+    private fun scanMessage(text: String) {
+        findViewById<TextView>(R.id.scan_message).text = text
+    }
+
+    @Deprecated("The replacement is AndroidX.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != REQUEST_SCAN || resultCode != RESULT_OK) return
+        val text = data?.getStringExtra(QrScanActivity.EXTRA_TEXT) ?: return
+        when (val result = QrPayload.parse(text)) {
+            is QrResult.Valid -> confirmReplace(result.payload)
+            QrResult.NewerVersion -> scanMessage(getString(R.string.scan_newer))
+            QrResult.NotSideDeck -> scanMessage(getString(R.string.scan_not_sidedeck))
+            QrResult.Malformed -> scanMessage(getString(R.string.scan_malformed))
+        }
+    }
+
+    /** A QR never replaces a pairing on its own. */
+    private fun confirmReplace(payload: QrPayload) {
+        val current = prefs.wifi
+        if (current == null) {
+            pairFromQr(payload)
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.scan_replace_title)
+            .setMessage(
+                getString(
+                    R.string.scan_replace_message,
+                    current.host, current.port, payload.name, payload.addresses.joinToString(),
+                ),
+            )
+            .setPositiveButton(R.string.scan_replace_confirm) { _, _ -> pairFromQr(payload) }
+            .setNegativeButton(R.string.scan_replace_keep, null)
+            .show()
+    }
+
+    private fun pairFromQr(payload: QrPayload) {
+        val button = findViewById<Button>(R.id.scan_qr)
+        button.isEnabled = false
+        pairSection.visibility = View.GONE
+        scanMessage(getString(R.string.wifi_pairing))
+        val name = deviceName()
+        Thread {
+            val target = QrPairing.locate(payload.addresses, payload.fingerprint) {
+                WifiPairing.fetchFingerprint(it, payload.port, QrPairing.PROBE_TIMEOUT_MS)
+            }
+            val result = (target as? QrPairing.Target.Found)?.let {
+                WifiPairing.pair(it.host, payload.port, payload.fingerprint, payload.code, name)
+            }
+            ui {
+                button.isEnabled = true
+                val message = when (result) {
+                    is PairResult.Success -> {
+                        val host = target.host
+                        if (store(host, payload.port, payload.fingerprint, result.token)) "" else getString(R.string.pair_store_failed)
+                    }
+                    null -> getString(
+                        if (target == QrPairing.Target.Mismatch) R.string.scan_mismatch else R.string.wifi_unreachable,
+                    )
+                    PairResult.WrongCode -> getString(R.string.scan_expired)
+                    is PairResult.Locked -> getString(R.string.wifi_locked, result.retryAfterSecs)
+                    PairResult.ProofMismatch -> getString(R.string.wifi_proof_failed)
+                    PairResult.CertificateChanged -> getString(R.string.wifi_cert_changed)
+                    PairResult.Unreachable -> getString(R.string.wifi_unreachable)
+                }
+                scanMessage(message)
+            }
+        }.start()
+    }
+
+    private fun deviceName(): String =
+        findViewById<EditText>(R.id.device_name).text.toString().trim().ifEmpty { "Tablet" }
+
+    /** Keeps a fresh pairing, switches to its mode and closes; false when the Keystore refused. */
+    private fun store(host: String, port: Int, fingerprint: ByteArray, token: String): Boolean {
+        val hex = Fingerprint.toHex(fingerprint)
+        val stored = if (usb) {
+            prefs.usb = PairedUsb(hex, token)
+            prefs.usb != null
+        } else {
+            prefs.wifi = PairedPc(host, port, hex, token)
+            prefs.wifi != null
+        }
+        if (stored) {
+            prefs.mode = if (usb) Prefs.MODE_USB else Prefs.MODE_WIFI
+            Toast.makeText(this, if (usb) R.string.usb_paired else R.string.wifi_paired, Toast.LENGTH_LONG).show()
+            finish()
+        }
+        return stored
     }
 
     private fun startSearch() {
@@ -167,7 +298,7 @@ class WifiSetupActivity : Activity() {
             }
             is PairInputCheck.Authenticated -> check.code
         }
-        val name = findViewById<EditText>(R.id.device_name).text.toString().trim().ifEmpty { "Tablet" }
+        val name = deviceName()
         pairButton.isEnabled = false
         pairStatus.setText(R.string.wifi_pairing)
         val host = host
@@ -178,22 +309,8 @@ class WifiSetupActivity : Activity() {
                 pairButton.isEnabled = true
                 when (result) {
                     is PairResult.Success -> {
-                        val hex = Fingerprint.toHex(fp)
-                        val stored = if (usb) {
-                            prefs.usb = PairedUsb(hex, result.token)
-                            prefs.usb != null
-                        } else {
-                            prefs.wifi = PairedPc(host, port, hex, result.token)
-                            prefs.wifi != null
-                        }
-                        if (stored) {
-                            prefs.mode = if (usb) Prefs.MODE_USB else Prefs.MODE_WIFI
-                            Toast.makeText(this, if (usb) R.string.usb_paired else R.string.wifi_paired, Toast.LENGTH_LONG).show()
-                            finish()
-                        } else {
-                            // The Keystore refused: never fall back to keeping the token in the clear.
-                            pairStatus.setText(R.string.pair_store_failed)
-                        }
+                        // The Keystore may refuse: never fall back to keeping the token in the clear.
+                        if (!store(host, port, fp, result.token)) pairStatus.setText(R.string.pair_store_failed)
                     }
                     PairResult.WrongCode -> pairStatus.setText(R.string.wifi_wrong_code)
                     is PairResult.Locked -> pairStatus.text = getString(R.string.wifi_locked, result.retryAfterSecs)
@@ -217,5 +334,7 @@ class WifiSetupActivity : Activity() {
         const val EXTRA_USB = "usb"
         private const val USB_HOST = "127.0.0.1"
         private const val SEARCH_MS = 3_000
+        private const val REQUEST_CAMERA = 1
+        private const val REQUEST_SCAN = 2
     }
 }

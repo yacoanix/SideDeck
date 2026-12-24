@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { errorMessage, getStatus, newPairingCode } from "$lib/api/status";
+  import { qrShape } from "$lib/editor/qr";
   import { t } from "$lib/i18n";
 
   /** Increment to request a new code (the tray's "New pairing code"). */
@@ -9,6 +10,7 @@
   let code = $state<string | null>(null);
   let tag = $state("");
   let secondsLeft = $state(0);
+  let qr = $state<{ size: number; path: string } | null>(null);
   let error = $state("");
   /** Fingerprint of this PC's certificate: the tablet shows it too, and the user compares both. */
   let fingerprint = $state("");
@@ -26,6 +28,7 @@
       const issued = await newPairingCode();
       code = issued.code;
       tag = issued.tag;
+      qr = issued.qr ? qrShape(issued.qr.rows) : null;
       secondsLeft = issued.expiresInSecs;
       error = "";
       void loadFingerprint();
@@ -65,6 +68,23 @@
     <p class="muted">
       {secondsLeft > 0 ? t("pairing.expires", { seconds: secondsLeft }) : t("pairing.expired")}
     </p>
+    {#if !qr}
+      <p class="muted">{t("pairing.qr.needsWifi")}</p>
+    {:else if secondsLeft > 0}
+      <p class="muted">{t("pairing.qr.hint")}</p>
+      <svg
+        class="qr"
+        viewBox="0 0 {qr.size} {qr.size}"
+        shape-rendering="crispEdges"
+        role="img"
+        aria-label={t("pairing.qr.label")}
+      >
+        <rect width={qr.size} height={qr.size} />
+        <path d={qr.path} />
+      </svg>
+    {:else}
+      <p class="qr expired">{t("pairing.qr.expired")}</p>
+    {/if}
   {/if}
 </section>
 
@@ -73,6 +93,26 @@
     font-family: ui-monospace, Consolas, monospace;
     word-spacing: 0.4em;
     overflow-wrap: anywhere;
+  }
+  .qr {
+    display: block;
+    width: min(20rem, 100%);
+    aspect-ratio: 1;
+  }
+  .qr rect {
+    fill: var(--color-qr-light);
+  }
+  .qr path {
+    fill: var(--color-qr-dark);
+  }
+  .expired {
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    padding: 1rem;
+    text-align: center;
+    border: 2px dashed var(--color-border);
+    color: var(--color-muted);
   }
   .code {
     font-family: var(--font-mono);

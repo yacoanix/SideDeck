@@ -67,7 +67,8 @@ your own PC. Android also revokes these authorizations after about 7 days unless
 ### Wi-Fi
 
 No Developer options needed. The PC's network must be set to **Private** in Windows. Open the
-editor, generate a pairing code, and type it on the tablet. The tablet checks the certificate
+editor and generate a pairing code, then scan the QR shown with it ("Scan QR" in the app) or type the
+code on the tablet. When typing it, the tablet checks the certificate
 fingerprint of the PC before trusting it; compare it with the one shown in the editor.
 
 The installer adds Windows Firewall rules for this (Private networks and the local subnet only).

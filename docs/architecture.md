@@ -137,6 +137,29 @@ certificate fingerprint bytes)`, as four Crockford base32 characters (`security:
 base64url(HMAC-SHA256(key = code, msg = fingerprint))` (vector in `cert_proof_known_vector`), which the tablet
   still verifies, but it proves nothing against an impostor by itself (an impostor that received the code could
   compute it): the tag is the authentication. After pairing, pinning makes a man in the middle impossible.
+- **QR pairing.** While Wi-Fi mode is serving, the editor shows a QR next to the code (`security::qr`; drawn as
+  SVG from a module matrix, the payload text never reaches the editor and is never logged or stored). Payload, at
+  most 512 bytes, error correction M:
+
+  `SDPAIR|1|<6-digit code>|<lanPort>|<64 hex: certificate SHA-256>|<ip>[,<ip>...]|<PC name>`
+
+  Up to four of the addresses being served; the name is at most 32 characters without `|`. It is neither a URL nor
+  has a URI scheme, and the app declares no intent filter for it, so no other app can register to receive it: only
+  the app's own "Scan QR" reads it. The tablet treats it as untrusted input: strict parsing, canonical RFC 1918
+  addresses only (no host names, public, loopback or link-local addresses; the PC never serves those), ports
+  1024-65535, and any other version number answers "update the app". It then asks each address for its certificate
+  (2 s each, nothing sent) and pairs with the first one whose SHA-256 equals the one in the QR, with the trust manager
+  pinned to it and the usual `certProof` check. If none does, nothing is sent and nothing is stored. Because the
+  whole 256-bit fingerprint arrives over the camera, from the screen the user is looking at, there is nothing to
+  compare by eye and the 4-character tag is not needed: it exists only to carry a few bits of the fingerprint through
+  a human. A scan never replaces an existing Wi-Fi pairing without asking. The code inside the QR is the same one,
+  with the same limits (120 s, single use, lockout); the editor removes the QR when the countdown ends.
+  _What it does not protect against:_ anyone who can see the screen can photograph the QR (or read the digits) and,
+  if they are on the same Private network, race the user to redeem it; the user's own pairing then fails as
+  "expired or used", and the unknown entry in the Devices tab must be revoked. A QR made by someone else leads the
+  tablet to their PC: they get the presses and choose what the panel shows, nothing on the user's PC. Shared test
+  vectors: `src-tauri/src/testdata/qr-pairing-v1.json`. USB pairing has no QR (it would need its own payload).
+
 - **Discovery (UDP 47131, only with Wi-Fi mode and `discovery: true`).** The socket is bound to the interface
   address only, never to `0.0.0.0` (Windows delivers subnet and limited broadcasts to a socket bound to a unicast
   address too; binding to the directed-broadcast address is refused). A datagram of at most 128 bytes that is
@@ -173,6 +196,10 @@ server's fingerprint (provisional trust, nothing sent yet), shows it for compari
 the code with its tag, the tablet checks the tag against that fingerprint and only then sends the code with a trust
 manager that accepts exactly that certificate. The `certProof` is verified as an extra check before the pairing is stored in the app-private preferences (`MODE_PRIVATE`; `allowBackup` is off and the data
 extraction rules exclude it) with the token sealed by an Android Keystore key (AES-GCM, platform API, no AndroidX).
+_Scan QR_ on the same screen needs the CAMERA permission, asked only when tapped; the camera is optional
+(`uses-feature required="false"`) and refusing it, or having none, leaves the code flow. Decoding uses ZXing core
+(Apache-2.0) on the platform camera API, without Google Play Services; frames are only held in memory and the
+camera is released on pause, on success and on leaving.
 USB pairing is the same screen aimed at `127.0.0.1:<port>` (through `adb reverse`) and stores only
 `{fingerprint, token}`. The WebView proceeds past its certificate error (`onReceivedSslError`) only when the
 certificate's SHA-256 equals the pinned fingerprint and the URL is the paired origin; with no pairing it loads
