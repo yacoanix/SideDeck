@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="Licencia: GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-blue" /></a>
-  <a href="https://github.com/yacoanix/SideDeck/releases"><img alt="Última versión" src="https://img.shields.io/github/v/release/yacoanix/SideDeck?include_prereleases&amp;label=release" /></a>
+  <a href="https://github.com/yacoanix/SideDeck/releases"><img alt="Última versión" src="https://img.shields.io/github/v/release/yacoanix/SideDeck?include_prereleases&amp;sort=semver&amp;filter=v*&amp;label=release" /></a>
   <a href="https://github.com/yacoanix/SideDeck/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/yacoanix/SideDeck/ci.yml?branch=develop&amp;label=CI" /></a>
   <img alt="Plataforma: Windows 10/11 y Android" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Android-lightgrey" />
 </p>
@@ -20,9 +20,39 @@ de sensores en vivo** y **páginas de botones programables** al estilo Stream De
 
 ## Estado
 
-Pre-lanzamiento (`0.1.0-beta.x`). Se puede probar, pero espera cambios incompatibles y asperezas.
-Todavía no hay ninguna versión publicada: el instalador se compila desde el código (ver
-[Compilar desde el código](#compilar-desde-el-código)).
+**Beta abierta** (`0.1.0-beta.x`). Se puede probar, pero espera cambios incompatibles y asperezas.
+[Avisa de los problemas](https://github.com/yacoanix/SideDeck/issues); los de seguridad, [en
+privado](SECURITY.md).
+
+## Descarga e instalación
+
+Descarga los archivos de la [página de Releases](https://github.com/yacoanix/SideDeck/releases)
+(las betas aparecen como "Pre-release"; la entrada "Updater feed" no es una descarga):
+
+- `SideDeck_<versión>_x64-setup.exe` para el PC (Windows 10 u 11 de 64 bits).
+- `SideDeck-<versión>.apk` para el móvil o la tablet (Android 8.0 o posterior).
+- `SHA256SUMS.txt` para comprobarlos.
+
+**Comprueba la descarga** en PowerShell y compara el resultado con la línea de ese archivo en
+`SHA256SUMS.txt` (da igual mayúsculas o minúsculas):
+
+```powershell
+Get-FileHash .\SideDeck_<versión>_x64-setup.exe -Algorithm SHA256
+```
+
+**PC.** El instalador no lleva firma Authenticode, así que Windows SmartScreen avisa de un editor
+desconocido y algún antivirus puede marcarlo. Si la suma coincide, elige **Más información >
+Ejecutar de todas formas**. No desactives el antivirus; si bloquea el archivo, abre una incidencia.
+
+El instalador es para todos los usuarios del PC: pide permiso de administrador e instala en Archivos
+de programa (en ningún otro sitio, porque el servicio de sensores se ejecuta desde ahí). Instala
+SideDeck, su servicio de sensores y, en las CPU que el servicio sabe leer, el instalador oficial de
+[PawnIO](https://pawnio.eu). Al desinstalar SideDeck se quita el servicio y se conserva PawnIO, que
+otros programas pueden usar.
+
+**Tablet.** Descarga el APK en el dispositivo, ábrelo y permite a tu navegador o gestor de archivos
+**instalar apps desconocidas** cuando Android lo pida. Después [conéctala](#conectar-la-tablet). La
+app del PC se actualiza cuando se lo pides; para actualizar la de Android, instala el APK nuevo encima.
 
 ### Qué funciona hoy
 
@@ -57,27 +87,32 @@ Todavía no hay ninguna versión publicada: el instalador se compila desde el c�
   previa en vivo.
 - **Imágenes en los botones:** una imagen o SVG tuyo, el icono de un programa o un paquete de
   iconos incluido.
-- **Actualizaciones desde la app** del PC: listas, activas a partir de la primera versión publicada.
+- **Actualizaciones desde la app** del PC, iniciadas por ti.
 - **Temperatura y consumo de la CPU y FPS en juego** con el servicio de sensores propio de
   SideDeck: la CPU con el driver firmado [PawnIO](https://pawnio.eu) (AMD; Intel es experimental) y los FPS
   con eventos ETW de Windows. El instalador configura el servicio y PawnIO.
+
+### Experimental y límites conocidos
+
 - **La temperatura y el consumo de CPU Intel son experimentales:** nunca se han probado en hardware
   Intel. Si tienes un PC con Intel, abre una incidencia con el modelo de tu CPU y cómo se comparan
   los valores con [HWiNFO](https://www.hwinfo.com) en reposo y bajo carga, también si aparece `--`.
-
-### Todavía no disponible
-
-- **Las lecturas de GPU AMD e Intel** no se hacen
-  de forma nativa. MSI Afterburner y LibreHardwareMonitor siguen como alternativas
-  opcionales por ahora.
+- **Las lecturas de GPU AMD e Intel** no se hacen de forma nativa. MSI Afterburner y
+  LibreHardwareMonitor siguen como alternativas opcionales por ahora.
+- La app de Android se ha probado en una Samsung Galaxy Tab A7 Lite; otros dispositivos pueden
+  comportarse de otra forma.
+- Ni el instalador ni los programas propios de SideDeck llevan firma Authenticode (ver
+  [Descarga e instalación](#descarga-e-instalación)).
 
 ## Conectar la tablet
 
 ### USB (recomendado)
 
-1. En la tablet, activa las Opciones de desarrollador y la **Depuración USB**.
-2. Conecta el cable y acepta la autorización de tu PC.
-3. En el editor, genera un código de emparejamiento y escanea el QR que aparece con él ("Escanear QR" en la
+1. En el PC, descomprime las [SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)
+   de Google y añade su carpeta al `PATH` (no hace falta si ya tienes el SDK de Android); reinicia SideDeck.
+2. En la tablet, activa las Opciones de desarrollador y la **Depuración USB**.
+3. Conecta el cable y acepta la autorización de tu PC.
+4. En el editor, genera un código de emparejamiento y escanea el QR que aparece con él ("Escanear QR" en la
    app) o escribe el código en la tablet.
 
 Para que la tablet se encienda y abra SideDeck sola al conectarla, activa **Encender el dispositivo y abrir
@@ -115,18 +150,12 @@ local).
 
 Detalles en [SECURITY.md](SECURITY.md) y [docs/architecture.md](docs/architecture.md).
 
-## Instalación
-
-El instalador es para todos los usuarios del PC: pide permiso de administrador e instala en Archivos
-de programa (en ningún otro sitio, porque el servicio de sensores se ejecuta desde ahí). Instala
-SideDeck, su servicio de sensores y, en las CPU que el servicio sabe leer, el instalador oficial de
-[PawnIO](https://pawnio.eu). Al desinstalar SideDeck se quita el servicio y se conserva PawnIO, que
-otros programas pueden usar.
-
 ## Requisitos
 
-- Windows 10 u 11.
-- Un dispositivo Android (para el modo USB se usa Android Debug Bridge).
+- Windows 10 u 11 de 64 bits.
+- Un móvil o tablet con Android 8.0 o posterior.
+- Para el modo USB, las [SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)
+  de Android (`adb`) en el PC. SideDeck no las incluye.
 
 ## Compilar desde el código
 
