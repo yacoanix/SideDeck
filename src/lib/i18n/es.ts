@@ -258,6 +258,9 @@ export const es: Record<MessageKey, string> = {
   "page.reset.yes": "Sustituir",
   "page.reset.done": "Página por defecto restablecida.",
   "page.reset.full": "No caben más páginas.",
+  "page.duplicate": "Duplicar página",
+  "page.copyName": "{name} (copia)",
+  "button.duplicate": "Duplicar",
   "backup.title": "Copia de seguridad",
   "backup.hint":
     "Una copia guarda tus páginas, botones, imágenes, el tema del panel, la animación y el cambio automático de página. Nunca incluye los dispositivos emparejados, las claves ni los ajustes de conexión.",

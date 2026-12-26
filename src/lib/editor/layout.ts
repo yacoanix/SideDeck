@@ -300,6 +300,26 @@ export function duplicateIndicator(page: Page, id: string, newId: string): AddRe
   return { ok: true, page: { ...ready.page, indicators: [...ready.page.indicators, copy] } };
 }
 
+/** Adds `copy` (a fresh copy of the button `id`) in the next free cell that fits its size. */
+export function duplicateButton(page: Page, id: string, copy: Button): AddResult {
+  const index = page.buttons.findIndex((b) => b.id === id);
+  if (index < 0) return { ok: false, reason: "room" };
+  if (!usesPlacement(page)) {
+    if (page.buttons.length >= MAX_ELEMENTS) return { ok: false, reason: "count" };
+    if (page.buttons.length >= page.columns * page.rows) return { ok: false, reason: "room" };
+    return { ok: true, page: { ...page, buttons: [...page.buttons, copy] } };
+  }
+  const ready = prepare(page);
+  if (!ready.ok) return ready;
+  const { w, h } = buttonRect(page.buttons[index], index, page.columns);
+  const spot = firstFit(ready.page, { w, h });
+  if (!spot) return { ok: false, reason: "room" };
+  return {
+    ok: true,
+    page: { ...ready.page, buttons: [...ready.page.buttons, { ...copy, ...spot }] },
+  };
+}
+
 /** Changes the style of an indicator, growing it to the new minimum size if there is space. */
 export function restyle(
   page: Page,

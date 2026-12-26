@@ -249,6 +249,9 @@ export const en = {
   "page.reset.yes": "Replace it",
   "page.reset.done": "Default page restored.",
   "page.reset.full": "There is no room for another page.",
+  "page.duplicate": "Duplicate page",
+  "page.copyName": "{name} (copy)",
+  "button.duplicate": "Duplicate",
   "backup.title": "Backup",
   "backup.hint":
     "A backup holds your pages, buttons, images, panel theme, animation and automatic page switching. Paired devices, keys and connection settings are never included.",
