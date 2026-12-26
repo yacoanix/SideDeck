@@ -20,7 +20,7 @@
     <string name="oled_no">No</string>
     <string name="oled_unsure">Not sure</string>
     <string name="oled_warning_title">Burn-in warning</string>
-    <string name="oled_warning">OLED and AMOLED screens can suffer burn-in from static images. SideDeck slowly shifts the pixels all the time and keeps the screen black when the PC is off, locked or disconnected. For extra protection keep the brightness low and use a short screen timeout.</string>
+    <string name="oled_warning">OLED and AMOLED screens can suffer burn-in from static images. SideDeck slowly shifts the pixels all the time, keeps the screen black while the PC is locked and, without a connection, stops keeping it on after 10 minutes. For extra protection keep the brightness low and use a short screen timeout.</string>
     <string name="ok">OK</string>
 
     <string name="home_title">Home app</string>

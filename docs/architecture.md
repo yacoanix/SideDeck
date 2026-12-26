@@ -9,7 +9,8 @@
   Must stay light (target: 2021 Cortex-A53 tablet, 3 GB RAM).
 - **Android app** (`android/`, Kotlin, no dependencies): thin fullscreen WebView locked to
   the pinned `https://localhost:<port>/` (USB via `adb reverse`) or the pinned `https://<pc>:<lanPort>/` (Wi-Fi); see `android/README.md`. The panel calls
-  `window.SideDeck.setScreenOn(bool)` (when present) so the device may sleep while the panel is black.
+  `window.SideDeck.setScreenOn(bool)`, `setKeepAwake(bool)` and `setBrightness(percent)` (when present), see
+  _Burn-in protection and screen brightness_.
 
 ## Connection
 
@@ -460,7 +461,7 @@ editor appends to the first free cell and reorders with the arrows. Folders nest
 
 Every 2 s the PC polls `OpenInputDesktop` + `GetUserObjectInformationW(UOI_NAME)` (no admin, no hidden window). While
 the input desktop is not `Default` (lock screen, secure desktop) the `power` message says `off` and the panel
-shows its black overlay.
+goes black and dims.
 
 ## Security model (summary)
 
@@ -470,13 +471,34 @@ checks, no admin rights in the app, and one kernel driver
 (PawnIO) used only by the separate sensor service below, which also measures frame rates through ETW.
 See [SECURITY.md](../SECURITY.md).
 
-## Burn-in protection
+## Burn-in protection and screen brightness
 
-Pixel shift always on, one device pixel every 16 s or less around a square of at least +/-4 px (about 8.5
-minutes per cycle, no transition); the panel goes fully black while the WebSocket is
-disconnected (tap to see the reason) and releases its wake lock; labels and frames are dim, only
-changing values are bright, never pure white; screen off when the PC is off, locked or the device is disconnected;
-screensaver optional and off by default; a warning only for OLED/AMOLED screens.
+Pixel shift is always on, one device pixel every 16 s or less around a square of at least +/-4 px (about 8.5
+minutes per cycle, no transition). Labels and frames are dim, only changing values are bright, never pure white.
+The screensaver is optional and off by default, and only OLED/AMOLED screens get a warning.
+
+| State                        | Panel                                  | Screen                                       |
+| ---------------------------- | -------------------------------------- | -------------------------------------------- |
+| Connected                    | Pages                                  | Kept on                                      |
+| PC locked                    | Black                                  | Not kept on, backlight dimmed until unlock   |
+| No connection, first 10 min  | Permanent "No connection" message      | Kept on, normal brightness                   |
+| No connection, later         | Same message                           | The device's timeout decides, never dimmed   |
+| Connection lost while locked | Black, as before; a tap shows the text | As locked; after the tap, as "No connection" |
+
+A tap while there is no connection starts the 10 minutes again, and reconnecting ends them. The lock state is sent
+right after every layout, so a connected and unlocked panel is never left dark; the Android app also forgets
+what a page asked of the screen whenever a page load starts or its native waiting screen appears.
+
+The panel tells the Android app what it wants through the bridge: `setScreenOn(false)` (let it sleep and dim,
+for the lock only), `setScreenOn(true)` and `setKeepAwake(false)` (let it sleep without dimming). An app without
+`setKeepAwake` gets `setScreenOn(false)` instead after the 10 minutes, so it dims then.
+
+**Brightness.** By default the device's own brightness applies. The Settings tab can fix a level instead
+(`panelBrightness` in `config.json`, 10-100 percent, absent for the device's own). It travels as `brightness` in the
+`layout` message, so a save applies at once, and reaches the app through `setBrightness(percent)` (negative: the
+device's own). The app honours it only on the pinned page, clamps it to 10-100, applies it as a window brightness
+override (no system setting, no permission) and remembers it for its native waiting screen. Dimming while the PC
+is locked wins. It is not part of backups, as the right level depends on the device and its room.
 
 ## Sensor service (CPU and FPS)
 

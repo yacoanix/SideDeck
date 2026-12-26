@@ -45,8 +45,11 @@ Todavía no hay ninguna versión publicada: el instalador se compila desde el c�
 - **Modo Wi-Fi** con TLS, fijado del certificado, código de emparejamiento y descubrimiento
   automático. Solo funciona en redes que Windows clasifica como Privadas.
 - **Protección contra quemado:** el desplazamiento de píxeles siempre está activo, el panel se
-  pone en negro (y baja la retroiluminación) mientras el PC está desconectado o bloqueado, y la
+  pone en negro (y baja la retroiluminación) mientras el PC está bloqueado; sin conexión muestra un
+  mensaje y a los 10 minutos deja de mantener la pantalla encendida; y la
   app pregunta si la pantalla es OLED/AMOLED para mostrar el aviso solo en esos casos.
+- **Brillo de la tablet:** el de la propia tablet, o un nivel fijo elegido en el PC mientras se
+  muestra SideDeck.
 - Un panel ligero (HTML/CSS/JS plano) pensado para hardware antiguo.
 - **Relojes analógicos con aguja** estilo coche y otros indicadores (anillo, LEDs, número, gráfica),
   con temas.
