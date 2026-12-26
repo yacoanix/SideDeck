@@ -4,9 +4,7 @@
 //! the app runs unchanged on machines without an NVIDIA GPU and cannot be tricked into loading
 //! a planted DLL. NVML is read-only here and needs no administrator rights.
 //!
-//! AMD GPUs are not covered natively: ADLX is a C++ COM-style interface without a C ABI and
-//! cannot be called safely from Rust without a shim. They are still reported through
-//! LibreHardwareMonitor or Afterburner.
+//! Other GPUs are read through Windows itself by [`super::wddm`].
 
 #![allow(unsafe_code)]
 

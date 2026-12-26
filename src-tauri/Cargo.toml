@@ -1,6 +1,6 @@
 [package]
 name = "sidedeck"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 description = "Turn an old Android device into a PC companion: sensor screen and programmable buttons"
 authors = ["SideDeck contributors"]
 license = "GPL-3.0-only"
@@ -56,10 +56,12 @@ qrcodegen = "1.8"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
+  "Wdk_Graphics_Direct3D",
   "Wdk_System_SystemInformation",
   "Win32_Foundation",
   "Win32_Globalization",
   "Win32_Graphics_Dwm",
+  "Win32_Graphics_Dxgi",
   "Win32_Graphics_Gdi",
   "Win32_Media_Audio",
   "Win32_Media_Audio_Endpoints",
