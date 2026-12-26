@@ -1,0 +1,29 @@
+{
+  "port": 47130,
+  "lanEnabled": false,
+  "lanPort": 47132,
+  "discovery": true,
+  "adbAutoReverse": true,
+  "adbAutoOpen": false,
+  "sensors": { "lhmEnabled": true, "lhmPort": 8085, "afterburnerEnabled": true, "rtssEnabled": true },
+  "theme": "terminal",
+  "pages": [
+    {
+      "id": "example",
+      "name": "Example",
+      "columns": 3,
+      "rows": 2,
+      "buttons": [
+        { "id": "example-1", "label": "Play/Pause", "icon": "\u23ef", "action": { "kind": "media", "key": "playPause" } },
+        { "id": "example-2", "label": "Mute", "icon": "\ud83d\udd07", "color": "#e5484d", "action": { "kind": "media", "key": "mute" } },
+        { "id": "example-3", "label": "Task Manager", "color": "#30a46c", "action": { "kind": "keys", "combo": ["ctrl", "shift", "esc"] } },
+        { "id": "example-4", "label": "GitHub", "action": { "kind": "launch", "target": "https://github.com/yacoanix/SideDeck", "args": [] } },
+        { "id": "mic", "label": "Mic", "action": { "kind": "micMute", "mode": "toggle" } },
+        { "id": "tools", "label": "Tools", "action": { "kind": "folder", "pages": [
+          { "id": "tools-1", "name": "Tools", "columns": 2, "rows": 2, "buttons": [
+            { "id": "back", "label": "Back", "action": { "kind": "openPage", "pageId": "example" } } ] } ] } }
+      ]
+    },
+    { "id": "empty", "name": "Empty", "columns": 4, "rows": 3, "buttons": [] }
+  ]
+}

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TLS only, in both modes: USB reaches the PC through `adb reverse` (loopback) and Wi-Fi reaches its address,
+     and the PC's self-signed certificate is pinned by fingerprint in code. No cleartext traffic is allowed, not
+     even to loopback, and only the system trust store is used for anything else. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

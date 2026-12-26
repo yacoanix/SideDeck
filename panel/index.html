@@ -2,25 +2,42 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"
+    />
     <title>SideDeck panel</title>
-    <style>
-      html,
-      body {
-        margin: 0;
-        height: 100%;
-        background: #000;
-        color: #39ff88;
-        font-family: sans-serif;
-      }
-      body {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      }
-    </style>
+    <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <meta name="theme-color" content="#000000" />
+    <link rel="stylesheet" href="panel.css" />
+    <link rel="stylesheet" href="themes.css" />
   </head>
   <body>
-    <p>SideDeck panel (placeholder)</p>
+    <div id="pair" hidden>
+      <h1>SideDeck</h1>
+      <p id="pair-title"></p>
+    </div>
+
+    <main id="app" hidden>
+      <div id="view">
+        <div id="track"></div>
+      </div>
+      <nav id="nav"></nav>
+      <div id="folder" hidden>
+        <header>
+          <button id="back" type="button"></button>
+          <span id="ftitle"></span>
+        </header>
+        <div id="fgrid" class="deck"></div>
+      </div>
+    </main>
+
+    <div id="off" hidden><p id="note"></p></div>
+    <script src="core.js"></script>
+    <script src="faces.js"></script>
+    <script src="indicators.js"></script>
+    <script src="panel.js"></script>
   </body>
 </html>

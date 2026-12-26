@@ -1,6 +1,5 @@
 import { defineConfig, configDefaults } from "vitest/config";
 import { sveltekit } from "@sveltejs/kit/vite";
-// @ts-expect-error type error without @types/node package
 import process from "node:process";
 const host = process.env.TAURI_DEV_HOST;
 
@@ -8,7 +7,7 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(() => ({
   plugins: [sveltekit()],
 
-  test: { exclude: [...configDefaults.exclude, ".claude/**"] },
+  test: { exclude: [...configDefaults.exclude] },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
@@ -19,6 +18,8 @@ export default defineConfig(() => ({
     port: 1420,
     strictPort: true,
     host: host || "127.0.0.1",
+    // The editor preview loads the tablet panel's own scripts and stylesheet.
+    fs: { allow: ["panel"] },
     hmr: host
       ? {
           protocol: "ws",

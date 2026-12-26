@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">SideDeck</string>
+
+    <string name="waiting_title">Waiting for the PC…</string>
+    <string name="waiting_hint">Connect the USB cable, enable USB debugging and keep SideDeck running on the PC.</string>
+    <string name="open_settings">Settings</string>
+
+    <string name="settings_title">SideDeck settings</string>
+    <string name="settings_tip">Tip: press Back or hold three fingers on the screen for two seconds to open these settings.</string>
+    <string name="port_label">Panel port</string>
+    <string name="port_hint">Must match the port in the PC app (default 47130).</string>
+    <string name="port_save">Save</string>
+    <string name="port_saved">Port saved</string>
+    <string name="port_invalid">Enter a port between 1024 and 65535.</string>
+
+    <string name="oled_title">Screen type</string>
+    <string name="oled_question">Is your screen OLED or AMOLED?</string>
+    <string name="oled_yes">Yes</string>
+    <string name="oled_no">No</string>
+    <string name="oled_unsure">Not sure</string>
+    <string name="oled_warning_title">Burn-in warning</string>
+    <string name="oled_warning">OLED and AMOLED screens can suffer burn-in from static images. SideDeck slowly shifts the pixels all the time, keeps the screen black while the PC is locked and, without a connection, stops keeping it on after 10 minutes. For extra protection keep the brightness low and use a short screen timeout.</string>
+    <string name="ok">OK</string>
+
+    <string name="home_title">Home app</string>
+    <string name="home_switch">Use SideDeck as the home app</string>
+    <string name="home_hint">After enabling this, press the Home button and choose SideDeck as the default home app.</string>
+    <string name="home_choose">Choose home app</string>
+
+    <string name="battery_hint">Battery tip: if your device can limit charging (for example to 80%), enable it, since the tablet stays plugged in.</string>
+    <string name="close">Done</string>
+    <string name="version_format">Version %1$s</string>
+
+    <string name="waiting_wifi_hint">Make sure SideDeck is running on the PC with Wi-Fi mode on, and that both devices are on the same Private network.</string>
+    <string name="waiting_wifi_setup_title">Wi-Fi is not set up</string>
+    <string name="waiting_wifi_setup_hint">Open Settings, choose Set up Wi-Fi and pair with your PC.</string>
+    <string name="waiting_pair">Pair</string>
+    <string name="waiting_usb_setup_title">Not paired over USB</string>
+    <string name="waiting_usb_setup_hint">For your safety nothing is loaded until this tablet is paired with your PC. Connect the cable, keep SideDeck running on the PC and press Pair.</string>
+    <string name="usb_status_none">No PC paired over USB.</string>
+    <string name="usb_status_paired">Paired over USB. Fingerprint: %1$s</string>
+    <string name="usb_setup">Pair over USB</string>
+    <string name="usb_forget">Forget USB pairing</string>
+    <string name="usb_forgotten">USB pairing removed</string>
+    <string name="usb_title">Pair over USB</string>
+    <string name="usb_intro">Connect the cable and keep SideDeck running on the PC with USB debugging on. Scan the QR in the SideDeck editor (Devices tab), or compare the fingerprint below with the editor’s and type the pairing code with its 4 characters (e.g. 123456-K7QF).</string>
+    <string name="usb_unreachable">Could not reach the PC over the cable. Check the cable, USB debugging and that SideDeck is running, then press Pair to try again.</string>
+    <string name="usb_paired">Paired. This tablet now trusts this PC over USB.</string>
+    <string name="pair_store_failed">This tablet could not store the pairing securely, so nothing was saved.</string>
+    <string name="waiting_cert_title">Certificate does not match</string>
+    <string name="waiting_cert_hint">Something answered with a different certificate than the one this tablet paired with: another app, another PC, or SideDeck was reinstalled on the PC. Nothing was loaded. If you reinstalled SideDeck, forget the pairing and pair again from Settings.</string>
+    <string name="connection_title">Connection</string>
+    <string name="mode_usb">USB cable (adb)</string>
+    <string name="mode_wifi">Wi-Fi (TLS)</string>
+    <string name="fallback_switch">If USB is not reachable, try Wi-Fi</string>
+    <string name="wifi_status_none">No PC paired over Wi-Fi.</string>
+    <string name="wifi_status_paired">Paired over Wi-Fi with %1$s:%2$d. Fingerprint: %3$s</string>
+    <string name="wifi_setup">Set up Wi-Fi</string>
+    <string name="wifi_forget">Forget this PC</string>
+    <string name="wifi_forgotten">Wi-Fi pairing removed</string>
+    <string name="wifi_title">Set up Wi-Fi</string>
+    <string name="wifi_intro">Scan the QR in the SideDeck editor on the PC (Devices tab), or search for the PC and type the code. For Wi-Fi, turn on Wi-Fi mode in the editor (Settings); both devices must be on the same network, and Windows must call it a Private network.</string>
+    <string name="wifi_search">Search PC</string>
+    <string name="wifi_searching">Searching…</string>
+    <string name="wifi_none_found">No PC found. Check that Wi-Fi mode is on, or enter the address below.</string>
+    <string name="wifi_found_item">%1$s  (%2$s:%3$d)\nFingerprint %4$s…</string>
+    <string name="wifi_manual_label">Or enter the PC address (IP or IP:port)</string>
+    <string name="wifi_manual_hint">192.168.1.20</string>
+    <string name="wifi_manual_use">Connect</string>
+    <string name="wifi_address_invalid">Enter a private IPv4 address such as 192.168.1.20, optionally with :port.</string>
+    <string name="wifi_checking">Checking the PC’s certificate…</string>
+    <string name="wifi_unreachable">Could not reach the PC over TLS. Is Wi-Fi mode on, and does the Windows firewall allow SideDeck on Private networks?</string>
+    <string name="wifi_target">PC at %1$s:%2$d</string>
+    <string name="wifi_verify">Compare this fingerprint with the one in the SideDeck editor (Settings, Wi-Fi mode):</string>
+    <string name="wifi_verify_warning">If they differ, do not continue.</string>
+    <string name="wifi_code_label">Pairing code and tag (e.g. 123456-K7QF)</string>
+    <string name="wifi_name_label">Device name</string>
+    <string name="wifi_pair">Pair</string>
+    <string name="wifi_pairing">Pairing…</string>
+    <string name="wifi_paired">Paired. This tablet now uses Wi-Fi.</string>
+    <string name="wifi_wrong_code">Wrong or expired code.</string>
+    <string name="wifi_code_invalid">Enter the 6-digit code and the 4 characters shown on the PC, e.g. 123456-K7QF.</string>
+    <string name="pair_tag_mismatch">This is not your PC, or the code is wrong. Nothing was sent.</string>
+    <string name="wifi_locked">Too many attempts. Try again in %1$d s.</string>
+    <string name="wifi_proof_failed">The PC could not prove that it owns this certificate. Pairing was cancelled; do not trust this network.</string>
+    <string name="wifi_cert_changed">The certificate changed while pairing. Start again.</string>
+    <string name="wifi_mismatch_discovery">The certificate does not match the one announced on the network. Pairing was cancelled.</string>
+    <string name="scan_button">Scan QR</string>
+    <string name="scan_title">Scan the pairing QR</string>
+    <string name="scan_hint">Point the camera at the QR in the SideDeck editor on the PC (Devices tab, New pairing code). If it looks blurry, move the tablet a little further away.</string>
+    <string name="scan_preview">Camera preview</string>
+    <string name="scan_cancel">Type the code instead</string>
+    <string name="scan_switch">Switch camera</string>
+    <string name="scan_not_sidedeck">That is not a SideDeck pairing QR.</string>
+    <string name="scan_camera_failed">The camera could not be opened. Go back and type the code instead.</string>
+    <string name="scan_no_camera">This device has no camera. Type the code instead.</string>
+    <string name="scan_denied">No camera permission. Type the code instead.</string>
+    <string name="scan_denied_forever">Camera permission is blocked. Allow it in Android settings (Apps, SideDeck, Permissions), or type the code instead.</string>
+    <string name="scan_newer">This QR comes from a newer SideDeck. Update the app on this tablet.</string>
+    <string name="scan_malformed">That QR is not valid. Generate a new one on the PC, or type the code.</string>
+    <string name="scan_replace_title">Replace the pairing?</string>
+    <string name="scan_replace_message">This tablet is already paired over %1$s. The scanned QR is for “%2$s” (%3$s) and replaces that. Replace only if you generated that QR on your own PC.</string>
+    <string name="scan_replace_confirm">Replace</string>
+    <string name="scan_replace_keep">Keep current</string>
+    <string name="scan_mismatch">A PC answered with a certificate that does not match the QR. Nothing was sent. Check that the QR is from your PC.</string>
+    <string name="scan_expired">The PC rejected the code: it expired or was already used. Generate a new one and scan again.</string>
+    <string name="scan_replace_wifi">Wi-Fi (%1$s:%2$d)</string>
+    <string name="scan_replace_both">%1$s and %2$s</string>
+    <string name="mode_usb_short">USB</string>
+    <string name="scan_checking">Looking for the PC…</string>
+    <string name="scan_unreachable">Could not reach the PC. Check the cable and that SideDeck is open on the PC, or that both are on the same network.</string>
+    <string name="both_paired">Paired over USB and Wi-Fi.</string>
+</resources>

@@ -13,6 +13,7 @@ src-tauri/gen/schemas/
 
 # Android
 android/.gradle/
+android/.kotlin/
 android/build/
 android/app/build/
 android/local.properties
@@ -43,7 +44,5 @@ pnpm-debug.log*
 .DS_Store
 Thumbs.db
 
-# Claude Code local files
-.claude/
-CLAUDE.md
-CLAUDE.local.md
+# What scripts/prepare-bundle.mjs gathers for the installer
+/src-tauri/bundle-extras/

@@ -5,6 +5,5 @@ src-tauri
 pnpm-lock.yaml
 CHANGELOG.md
 LICENSE
-.claude
 android
 panel/vendor

@@ -7,18 +7,11 @@
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
     "beforeBuildCommand": "pnpm build",
+    "beforeBundleCommand": "node scripts/prepare-bundle.mjs",
     "frontendDist": "../build"
   },
   "app": {
-    "windows": [
-      {
-        "title": "SideDeck",
-        "width": 1100,
-        "height": 740,
-        "minWidth": 800,
-        "minHeight": 540
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
       "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost ws://localhost:1420 http://localhost:1420; object-src 'none'; base-uri 'none'"
@@ -36,7 +29,7 @@
     ],
     "windows": {
       "nsis": {
-        "installMode": "both",
+        "installMode": "perMachine",
         "languages": ["English", "Spanish"],
         "displayLanguageSelector": false,
         "installerHooks": "windows/hooks.nsh"
@@ -45,7 +38,8 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "REPLACE_WITH_MINISIGN_PUBLIC_KEY_BEFORE_ENABLING_THE_UPDATER",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDkxMEExRTQxNkQ1NzAzQTYKUldTbUExZHRRUjRLa1VZbGorMTJMQllQVk9uVXR5eVZRUitxK0N6dVorQVVhRnFNNURYUjh5WEgK",
+      "requireSignedVersion": true,
       "endpoints": ["https://github.com/yacoanix/SideDeck/releases/download/updater/latest.json"],
       "windows": {
         "installMode": "passive"

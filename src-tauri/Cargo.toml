@@ -7,6 +7,12 @@ license = "GPL-3.0-only"
 repository = "https://github.com/yacoanix/SideDeck"
 edition = "2024"
 
+# The privileged CPU sensor service and its pipe protocol are separate crates, so that the
+# service never links Tauri. `default-members` keeps plain cargo commands covering them.
+[workspace]
+members = ["sensors-ipc", "sensors-service"]
+default-members = [".", "sensors-ipc", "sensors-service"]
+
 [lib]
 # The `_lib` suffix is needed to keep the lib name unique from the bin name on Windows,
 # see https://github.com/rust-lang/cargo/issues/8519
@@ -17,8 +23,72 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+sidedeck-sensors-ipc = { path = "sensors-ipc", version = "0.0.0" }
+tauri = { version = "2", features = ["tray-icon", "image-ico"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "net", "process", "macros", "io-util"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws"] }
+thiserror = "2"
+sha2 = "0.11"
+base64 = "0.23"
+getrandom = "0.4"
+subtle = "2"
+hmac = "0.13"
+hyper = { version = "1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio", "service"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-util = { version = "0.7", default-features = false }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-dialog = "2"
+# In-app updates, driven from Rust only. NSIS setups are not compressed: no `zip` feature.
+tauri-plugin-updater = { version = "2.14", default-features = false, features = ["rustls-tls", "system-proxy"] }
+# Only to tell whether the configured updater key is a real one (already used by the updater).
+minisign-verify = "0.3"
+# Button images: only the four accepted input formats; SVG without fonts or embedded rasters.
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+resvg = { version = "0.51", default-features = false }
+# Pairing QR: a small dependency-free encoder (MIT, Nayuki).
+qrcodegen = "1.8"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+  "Wdk_System_SystemInformation",
+  "Win32_Foundation",
+  "Win32_Globalization",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
+  "Win32_Media_Audio",
+  "Win32_Media_Audio_Endpoints",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_NetworkListManager",
+  "Win32_Networking_WinSock",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_Performance",
+  "Win32_System_Power",
+  "Win32_System_Registry",
+  "Win32_System_Shutdown",
+  "Win32_System_StationsAndDesktops",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_System_Variant",
+  "Win32_System_WindowsProgramming",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_PropertiesSystem",
+  "Win32_UI_WindowsAndMessaging",
+] }
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

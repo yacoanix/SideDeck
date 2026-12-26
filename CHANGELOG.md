@@ -3,3 +3,25 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the project uses [SemVer](https://semver.org/).
 
+## [0.1.0-beta.1] - 2026-12-26
+
+First public release, an open beta. Expect rough edges and breaking changes.
+
+### Highlights
+
+- **Sensor screen** for an old Android phone or tablet: NVIDIA GPU, CPU, RAM and in-game FPS, as analog gauges and other indicators with themes.
+- **Programmable button pages:** programs, keyboard shortcuts, media keys, volume, sound output, typed text, power actions, macros and folders, with your own images or bundled icons.
+- **Editor on the PC** with an editable grid and live preview, automatic pages per program or game, and backup and import. English and Spanish.
+- **USB and Wi-Fi** connection with TLS, certificate pinning and pairing by code or QR.
+- **Burn-in protection** and adjustable tablet brightness.
+- **Updates from the PC app** for later releases.
+
+### Experimental and known limits
+
+- Intel CPU temperature and power have never been tried on Intel hardware.
+- AMD and Intel GPUs are not read natively; MSI Afterburner or LibreHardwareMonitor can be used instead.
+- The installer is not Authenticode-signed, so Windows SmartScreen warns and some antivirus tools may flag it. Check your download against `SHA256SUMS.txt`.
+- USB mode needs Android SDK Platform-Tools (`adb`) on the PC.
+
+How to install and connect: [README](https://github.com/yacoanix/SideDeck#readme).
+
