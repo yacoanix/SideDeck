@@ -8,6 +8,7 @@
     type MediaKey,
     type MicMode,
     type Page,
+    type SystemCommand,
     pickPath,
     validateKeys,
   } from "$lib/api/config";
@@ -17,17 +18,25 @@
     MEDIA_KEYS,
     MIC_MODES,
     type PageRef,
+    type StepDraft,
+    SYSTEM_COMMANDS,
+    alwaysConfirms,
     buttonIssues,
+    canConfirm,
+    charCount,
     joinArgs,
     liveFolderPages,
     newPage,
     parseArgs,
     tidyButton,
+    toStep,
+    toStepDraft,
     validColor,
   } from "$lib/editor/model";
   import { type MessageKey, t } from "$lib/i18n";
   import ComboBuilder from "./ComboBuilder.svelte";
   import ImagePicker from "./ImagePicker.svelte";
+  import MacroEditor from "./MacroEditor.svelte";
   import PagesEditor from "./PagesEditor.svelte";
 
   let {
@@ -56,6 +65,7 @@
   const kindKey = (kind: ActionKind): MessageKey => `action.kind.${kind}`;
   const mediaKey = (key: MediaKey): MessageKey => `action.media.${key}`;
   const micKey = (mode: MicMode): MessageKey => `action.mic.${mode}`;
+  const commandKey = (command: SystemCommand): MessageKey => `action.system.${command}`;
 
   // The form edits a copy; nothing reaches the config until "Apply".
   const initial = untrack(() => button);
@@ -77,6 +87,11 @@
   let pageId = $state(
     start?.kind === "openPage" ? start.pageId : untrack(() => linkTargets[0]?.id ?? ""),
   );
+
+  let text = $state(start?.kind === "text" ? start.text : "");
+  let command = $state<SystemCommand>(start?.kind === "system" ? start.command : "lock");
+  let steps = $state<StepDraft[]>(start?.kind === "macro" ? start.steps.map(toStepDraft) : []);
+  let confirm = $state(initial.confirm ?? false);
 
   // Changes inside a folder of the config apply at once, like those of any other page; the rest
   // of the form still waits for "Apply".
@@ -113,6 +128,12 @@
         return { kind, pages: $state.snapshot(insidePages) };
       case "openPage":
         return { kind, pageId };
+      case "text":
+        return { kind, text };
+      case "system":
+        return { kind, command };
+      case "macro":
+        return { kind, steps: steps.map(toStep) };
     }
   }
 
@@ -122,6 +143,7 @@
     icon,
     image,
     color,
+    confirm,
     action: buildAction(),
   });
 
@@ -277,6 +299,26 @@
         {#each MIC_MODES as mode (mode)}<option value={mode}>{t(micKey(mode))}</option>{/each}
       </select>
     </label>
+  {:else if kind === "text"}
+    <label>
+      {t("action.text.label")}
+      <textarea bind:value={text} rows="5"></textarea>
+    </label>
+    <p class="muted small">
+      {t("action.text.count", { count: charCount(text), max: LIMITS.text })}
+    </p>
+    <p class="muted small">{t("action.text.hint")}</p>
+    {#each issueFor("text") as issue (issue.message)}<p class="error">{t(issue.message)}</p>{/each}
+  {:else if kind === "system"}
+    <label>
+      {t("action.system.command")}
+      <select bind:value={command}>
+        {#each SYSTEM_COMMANDS as c (c)}<option value={c}>{t(commandKey(c))}</option>{/each}
+      </select>
+    </label>
+    <p class="muted small">{t("action.system.hint")}</p>
+  {:else if kind === "macro"}
+    <MacroEditor bind:steps {keyNames} {issues} />
   {:else if kind === "openPage"}
     <label>
       {t("action.openPage.page")}
@@ -302,6 +344,20 @@
     {#each issueFor("folder") as issue (issue.message)}<p class="error">
         {t(issue.message)}
       </p>{/each}
+  {/if}
+
+  {#if canConfirm(built.action)}
+    {@const forced = alwaysConfirms(built.action)}
+    <label class="check">
+      <input
+        type="checkbox"
+        checked={forced || confirm}
+        disabled={forced}
+        onchange={(e) => (confirm = e.currentTarget.checked)}
+      />
+      {t("button.confirm")}
+    </label>
+    {#if forced}<p class="muted small">{t("button.confirmForced")}</p>{/if}
   {/if}
 
   <div class="row actions">
@@ -379,5 +435,15 @@
   }
   .muted {
     color: var(--color-muted);
+  }
+  .small {
+    margin: 0;
+    font-size: 0.8rem;
+  }
+  label.check {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    color: var(--color-text);
   }
 </style>

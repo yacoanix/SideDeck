@@ -1,6 +1,7 @@
 //! State shared by the Tauri commands, the HTTP/WebSocket server and the background tasks.
 
 use crate::actions::Executor;
+use crate::actions::macros::MacroRuns;
 use crate::config::{Config, SensorsConfig};
 use crate::error::Result;
 use crate::lan::LanStatus;
@@ -60,6 +61,8 @@ pub struct AppState {
     pub ws_slots: Arc<Semaphore>,
     /// Runs button actions (a fake in tests).
     pub executor: Arc<dyn Executor>,
+    /// Macros running right now, so one button never runs twice at once.
+    pub macros: MacroRuns,
     /// `true` while the Windows session is locked (the panel screen goes off).
     pub locked: watch::Receiver<bool>,
     /// The self-signed TLS identity shared by the USB and the Wi-Fi listeners; loaded on first use.
@@ -110,6 +113,7 @@ impl AppState {
             runtime: Mutex::new(RuntimeStatus::default()),
             ws_slots: Arc::new(Semaphore::new(MAX_WS_CLIENTS)),
             executor,
+            macros: MacroRuns::default(),
             locked,
             identity: OnceLock::new(),
         })

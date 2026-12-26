@@ -65,7 +65,8 @@ Elements may not overlap or leave the grid; at most 64 per page. `schemaVersion`
 "Sensors" page inserted first, once, when loaded.
 
 `ack` codes on failure: `unknown` (id not in the config, nothing executed), `invalid`, `failed`,
-`timeout` (action took over 5 s) and `busy` (more than one press per 150 ms on a connection). The
+`timeout` (action or macro step took over 5 s) and `busy` (more than one press per 150 ms on a
+connection, or that macro is already running). The
 device never receives OS error text.
 
 The device never sends commands, paths or arguments; unknown ids are rejected.
@@ -298,6 +299,9 @@ still acks `ok`. Everything is defined on the PC; the device only sends the butt
 | `micMute`  | `mode`: `toggle\|mute\|unmute`                                       | Core Audio `IAudioEndpointVolume` of the default capture devices (communications and console) on a dedicated COM thread |
 | `folder`   | `pages`: list of pages                                               | opens nested pages on the panel (first page), max depth 3                                                               |
 | `openPage` | `pageId`                                                             | jumps to a top-level or folder page by id                                                                               |
+| `text`     | `text`                                                               | typed with `SendInput` (`KEYEVENTF_UNICODE`), 1-1000 characters; newline is Enter, tab is Tab, no other controls        |
+| `system`   | `command`: `lock\|sleep\|displayOff\|restart\|shutdown`              | Win32 calls, no shell, no admin; applications are never forced to close                                                 |
+| `macro`    | `steps`: 1-20 steps                                                  | `keys`, `text`, `media`, `micMute`, `launch` or `delay` (`ms` 10-10000, 30 s in total); no nesting or navigation        |
 
 Key names (case-insensitive): letters, digits, `f1`-`f24`, `ctrl|shift|alt|win` (plus `l`/`r` variants),
 `esc tab enter space backspace capslock numlock scrolllock printscreen pause insert delete home end pageup pagedown
@@ -306,6 +310,24 @@ slash backslash semicolon quote backtick lbracket rbracket` or the character) an
 medianext mediaprevious mediastop mediaplaypause`. An unknown name, a non-http(s) URL, a bad enum value, a missing
 `openPage` target or an empty folder makes that button invalid: it is dropped at load and logged once (button id
 only, never targets or arguments). Duplicate button or page ids are dropped as well.
+
+**Macros** run in order on their own task and stop at the first failing step, whose code is the `ack`. The `ack`
+arrives when the macro ends; meanwhile the connection keeps getting sensors and serving presses. The 5 s limit
+applies to each step, not to the delays or the whole macro. One button's macro never runs twice at once (`busy`,
+across all devices). A started macro finishes even if the device disconnects, is revoked or Wi-Fi mode stops;
+quitting SideDeck drops it at its next pause. Each step presses and releases its keys in a single `SendInput`
+call, so no key stays held down between steps.
+
+**System commands.** `lock` is `LockWorkStation`; `sleep` is `SetSuspendState` (sent 300 ms late so the `ack` gets
+out first); `displayOff` posts `SC_MONITORPOWER` without waiting for any window; `restart` and `shutdown` are
+`ExitWindowsEx` without the force flags, after enabling `SeShutdownPrivilege` on SideDeck's own token.
+
+**Confirmation.** `"confirm": true` on a button (omitted when false) makes the panel arm it on the first tap and
+send the press on a second one within 3 s (one sooner than 500 ms is taken for an accidental double tap and
+ignored, without extending the 3 s); swiping or changing page disarms it. When an automatic page switch disarms
+a button, taps on buttons are also ignored for 1 s, so the second tap cannot press what moved under the finger. `restart` and `shutdown` always
+confirm. The layout carries only that flag: texts, steps, targets and commands never reach the device. The
+confirmation is a panel feature against accidental taps, not a security check on the PC.
 
 **Folders** are nested pages stored inside the `folder` button. The panel builds the folder page on demand, adds a
 `Back` header button automatically and navigates locally; the server only validates ids (nested ones are found by

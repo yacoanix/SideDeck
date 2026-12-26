@@ -17,6 +17,17 @@ export type Animation = "continuous" | "smooth" | "off";
 export type MediaKey =
   "playPause" | "next" | "previous" | "stop" | "volumeUp" | "volumeDown" | "mute";
 export type MicMode = "toggle" | "mute" | "unmute";
+export type SystemCommand = "lock" | "sleep" | "displayOff" | "restart" | "shutdown";
+
+/** One step of a macro. Mirrors `src-tauri/src/actions/macros.rs`. */
+export type MacroStep =
+  | { kind: "launch"; target: string; args: string[]; cwd?: string | null }
+  | { kind: "keys"; combo: string[] }
+  | { kind: "text"; text: string }
+  | { kind: "media"; key: MediaKey }
+  | { kind: "micMute"; mode: MicMode }
+  | { kind: "delay"; ms: number };
+export type StepKind = MacroStep["kind"];
 
 export type Action =
   | { kind: "launch"; target: string; args: string[]; cwd?: string | null }
@@ -24,7 +35,10 @@ export type Action =
   | { kind: "media"; key: MediaKey }
   | { kind: "micMute"; mode: MicMode }
   | { kind: "folder"; pages: Page[] }
-  | { kind: "openPage"; pageId: string };
+  | { kind: "openPage"; pageId: string }
+  | { kind: "text"; text: string }
+  | { kind: "system"; command: SystemCommand }
+  | { kind: "macro"; steps: MacroStep[] };
 
 export type ActionKind = Action["kind"];
 
@@ -120,6 +134,8 @@ export interface Button {
   image?: string | null;
   color?: string | null;
   action?: Action | null;
+  /** The panel asks for a second tap before sending the press. */
+  confirm?: boolean;
   /** Grid cell and size; all four or none (then the button sits in the next cell by index). */
   x?: number | null;
   y?: number | null;

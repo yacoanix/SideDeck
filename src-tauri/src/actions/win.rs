@@ -3,9 +3,11 @@
 
 #![allow(unsafe_code)]
 
-use super::keys::KeyEvent;
+mod system;
+
+use super::keys::{KeyEvent, TextStroke};
 use super::launch::join_args;
-use super::{ActionError, Executor, MicMode};
+use super::{ActionError, Executor, MicMode, SystemCommand};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -19,7 +21,7 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
-    KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput, VIRTUAL_KEY,
+    KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput, VIRTUAL_KEY,
 };
 use windows::Win32::UI::Shell::{
     SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
@@ -34,6 +36,33 @@ struct MicRequest {
     /// `None` only reads the state.
     mode: Option<MicMode>,
     reply: Sender<Option<bool>>,
+}
+
+/// Sends the events as one uninterrupted batch. If Windows takes only part of it, every key of
+/// the batch is released again so that none stays held down.
+fn send_inputs(inputs: &[INPUT]) -> Result<(), ActionError> {
+    let size = size_of::<INPUT>() as i32;
+    // SAFETY: `inputs` is a valid slice of fully initialized INPUT structs.
+    let sent = unsafe { SendInput(inputs, size) } as usize;
+    if sent == inputs.len() {
+        return Ok(());
+    }
+    let releases: Vec<INPUT> = inputs[..sent]
+        .iter()
+        // SAFETY: every entry is a keyboard input, so `ki` is the live field.
+        .filter(|i| unsafe { i.Anonymous.ki.dwFlags & KEYEVENTF_KEYUP == KEYBD_EVENT_FLAGS(0) })
+        .map(|i| {
+            let mut release = *i;
+            // SAFETY: as above.
+            unsafe { release.Anonymous.ki.dwFlags |= KEYEVENTF_KEYUP };
+            release
+        })
+        .collect();
+    if !releases.is_empty() {
+        // SAFETY: as above, a valid slice.
+        unsafe { SendInput(&releases, size) };
+    }
+    Err(ActionError::Failed)
 }
 
 /// The real executor.
@@ -102,13 +131,46 @@ impl Executor for WinExecutor {
                 }
             })
             .collect();
-        // SAFETY: `inputs` is a valid slice of fully initialized INPUT structs.
-        let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
-        if sent as usize == inputs.len() {
-            Ok(())
-        } else {
-            Err(ActionError::Failed)
-        }
+        send_inputs(&inputs)
+    }
+
+    fn send_text(&self, strokes: &[TextStroke]) -> Result<(), ActionError> {
+        let inputs: Vec<INPUT> = strokes
+            .iter()
+            .map(|s| {
+                let mut flags = KEYBD_EVENT_FLAGS(0);
+                if s.unicode {
+                    flags |= KEYEVENTF_UNICODE;
+                }
+                if s.up {
+                    flags |= KEYEVENTF_KEYUP;
+                }
+                let (vk, scan) = if s.unicode {
+                    (0, s.code)
+                } else {
+                    // SAFETY: plain table lookup.
+                    let scan = unsafe { MapVirtualKeyW(u32::from(s.code), MAPVK_VK_TO_VSC) };
+                    (s.code, scan as u16)
+                };
+                INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: VIRTUAL_KEY(vk),
+                            wScan: scan,
+                            dwFlags: flags,
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
+                }
+            })
+            .collect();
+        send_inputs(&inputs)
+    }
+
+    fn system(&self, command: SystemCommand) -> Result<(), ActionError> {
+        system::run(command)
     }
 
     fn mic(&self, mode: MicMode) -> Result<bool, ActionError> {

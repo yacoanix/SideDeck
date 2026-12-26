@@ -6,14 +6,17 @@ import type {
   AutoShow,
   Button,
   Config,
+  MacroStep,
   MediaKey,
   MicMode,
   Page,
+  StepKind,
+  SystemCommand,
 } from "../api/config";
 import type { MessageKey } from "../i18n";
 import { MAX_COMBO } from "./combo";
 
-/** Mirrors the limits of the Rust sanitizer (`config.rs`, `actions/launch.rs`). */
+/** Mirrors the limits of the Rust sanitizer (`config.rs` and `actions/`). */
 export const LIMITS = {
   name: 64,
   icon: 16,
@@ -25,6 +28,11 @@ export const LIMITS = {
   maxFolderDepth: 3,
   programs: 10,
   programName: 128,
+  text: 1000,
+  macroSteps: 20,
+  minDelay: 10,
+  maxDelay: 10_000,
+  totalDelay: 30_000,
 } as const;
 
 export const ACTION_KINDS: readonly ActionKind[] = [
@@ -34,6 +42,26 @@ export const ACTION_KINDS: readonly ActionKind[] = [
   "micMute",
   "folder",
   "openPage",
+  "text",
+  "system",
+  "macro",
+];
+
+export const SYSTEM_COMMANDS: readonly SystemCommand[] = [
+  "lock",
+  "sleep",
+  "displayOff",
+  "restart",
+  "shutdown",
+];
+
+export const STEP_KINDS: readonly StepKind[] = [
+  "keys",
+  "text",
+  "media",
+  "micMute",
+  "launch",
+  "delay",
 ];
 
 export const MEDIA_KEYS: readonly MediaKey[] = [
@@ -103,11 +131,162 @@ function scheme(target: string): string | null {
 const hasControl = (text: string) => /[\0\r\n]/.test(text);
 
 export type Field =
-  "label" | "icon" | "color" | "target" | "args" | "cwd" | "combo" | "pageId" | "folder";
+  | "label"
+  | "icon"
+  | "color"
+  | "target"
+  | "args"
+  | "cwd"
+  | "combo"
+  | "pageId"
+  | "folder"
+  | "text"
+  | "steps";
 
 export interface Issue {
   field: Field;
   message: MessageKey;
+  /** Index of the macro step the issue belongs to. */
+  step?: number;
+}
+
+/** A text the PC accepts: 1 to 1000 characters, no controls other than newline and tab. */
+export function textIssues(text: string): Issue[] {
+  if (text === "") return [{ field: "text", message: "error.text.empty" }];
+  if (charCount(text) > LIMITS.text) return [{ field: "text", message: "error.text.long" }];
+  if (/\p{Cc}/u.test(text.replace(/[\n\t]/g, ""))) {
+    return [{ field: "text", message: "error.text.control" }];
+  }
+  return [];
+}
+
+/** A macro step as the form holds it: every field of every kind, so switching kinds keeps them. */
+export interface StepDraft {
+  /** Identifies the step in the list while it moves. */
+  key: string;
+  kind: StepKind;
+  combo: string[];
+  text: string;
+  media: MediaKey;
+  mic: MicMode;
+  target: string;
+  /** One argument per line. */
+  args: string;
+  cwd: string;
+  /** `null` while the number field is empty. */
+  ms: number | null;
+}
+
+export function newStepDraft(kind: StepKind): StepDraft {
+  return {
+    key: newId("s"),
+    kind,
+    combo: [],
+    text: "",
+    media: "playPause",
+    mic: "toggle",
+    target: "",
+    args: "",
+    cwd: "",
+    ms: 500,
+  };
+}
+
+export function toStepDraft(step: MacroStep): StepDraft {
+  const draft = newStepDraft(step.kind);
+  switch (step.kind) {
+    case "keys":
+      draft.combo = [...step.combo];
+      break;
+    case "text":
+      draft.text = step.text;
+      break;
+    case "media":
+      draft.media = step.key;
+      break;
+    case "micMute":
+      draft.mic = step.mode;
+      break;
+    case "launch":
+      draft.target = step.target;
+      draft.args = joinArgs(step.args);
+      draft.cwd = step.cwd ?? "";
+      break;
+    case "delay":
+      draft.ms = step.ms;
+      break;
+  }
+  return draft;
+}
+
+export function toStep(draft: StepDraft): MacroStep {
+  switch (draft.kind) {
+    case "keys":
+      return { kind: "keys", combo: [...draft.combo] };
+    case "text":
+      return { kind: "text", text: draft.text };
+    case "media":
+      return { kind: "media", key: draft.media };
+    case "micMute":
+      return { kind: "micMute", mode: draft.mic };
+    case "launch":
+      return {
+        kind: "launch",
+        target: draft.target.trim(),
+        args: parseArgs(draft.args),
+        cwd: draft.cwd.trim() === "" ? null : draft.cwd.trim(),
+      };
+    case "delay":
+      return { kind: "delay", ms: draft.ms ?? 0 };
+  }
+}
+
+function comboIssues(combo: readonly string[]): Issue[] {
+  return combo.length === 0 || combo.length > MAX_COMBO
+    ? [{ field: "combo", message: "error.combo.size" }]
+    : [];
+}
+
+function stepIssues(step: MacroStep): Issue[] {
+  switch (step.kind) {
+    case "keys":
+      return comboIssues(step.combo);
+    case "text":
+      return textIssues(step.text);
+    case "launch":
+      return launchIssues(step.target, step.args, step.cwd ?? "");
+    case "delay": {
+      const ok =
+        Number.isInteger(step.ms) && step.ms >= LIMITS.minDelay && step.ms <= LIMITS.maxDelay;
+      return ok ? [] : [{ field: "steps", message: "error.macro.delay" }];
+    }
+    case "media":
+    case "micMute":
+      return [];
+  }
+}
+
+export function macroIssues(steps: readonly MacroStep[]): Issue[] {
+  if (steps.length === 0) return [{ field: "steps", message: "error.macro.empty" }];
+  const issues: Issue[] = steps.flatMap((step, index) =>
+    stepIssues(step).map((issue) => ({ ...issue, step: index })),
+  );
+  if (steps.length > LIMITS.macroSteps) {
+    issues.push({ field: "steps", message: "error.macro.size" });
+  }
+  const waits = steps.reduce((sum, s) => (s.kind === "delay" ? sum + s.ms : sum), 0);
+  if (waits > LIMITS.totalDelay) issues.push({ field: "steps", message: "error.macro.total" });
+  return issues;
+}
+
+/** Restart and shutdown always ask for a second tap. */
+export function alwaysConfirms(action: Action | null | undefined): boolean {
+  return action?.kind === "system" && ["restart", "shutdown"].includes(action.command);
+}
+
+/** Whether pressing does something on the PC, so asking for confirmation makes sense. */
+export function canConfirm(action: Action | null | undefined): boolean {
+  return !!action && action.kind !== "folder" && action.kind !== "openPage";
 }
 
 /** Validates a launch target the way the PC does (path, program or plain http(s) URL). */
@@ -166,9 +345,13 @@ export function buttonIssues({ button, pageIds }: ButtonCheck): Issue[] {
       issues.push(...launchIssues(action.target, action.args, action.cwd ?? ""));
       break;
     case "keys":
-      if (action.combo.length === 0 || action.combo.length > MAX_COMBO) {
-        issues.push({ field: "combo", message: "error.combo.size" });
-      }
+      issues.push(...comboIssues(action.combo));
+      break;
+    case "text":
+      issues.push(...textIssues(action.text));
+      break;
+    case "macro":
+      issues.push(...macroIssues(action.steps));
       break;
     case "openPage":
       if (!pageIds.has(action.pageId)) {
@@ -182,6 +365,7 @@ export function buttonIssues({ button, pageIds }: ButtonCheck): Issue[] {
       break;
     case "media":
     case "micMute":
+    case "system":
       break;
   }
   return issues;
@@ -229,6 +413,12 @@ export function defaultAction(kind: ActionKind, pageIds: readonly string[]): Act
       return { kind, pages: [newPage("1")] };
     case "openPage":
       return { kind, pageId: pageIds[0] ?? "" };
+    case "text":
+      return { kind, text: "" };
+    case "system":
+      return { kind, command: "lock" };
+    case "macro":
+      return { kind, steps: [] };
   }
 }
 
@@ -246,6 +436,7 @@ export function tidyButton(button: Button): Button {
   const color = button.color?.trim();
   if (color) out.color = color;
   if (button.action) out.action = button.action;
+  if (button.confirm && canConfirm(button.action)) out.confirm = true;
   const { x, y, w, h } = button;
   if (x != null && y != null && w != null && h != null) Object.assign(out, { x, y, w, h });
   return out;

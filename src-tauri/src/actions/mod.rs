@@ -9,9 +9,11 @@
 
 pub mod keys;
 pub mod launch;
+pub mod macros;
 pub mod win;
 
 use crate::config::Page;
+use macros::MacroStep;
 use serde::{Deserialize, Serialize};
 
 /// Deepest folder nesting accepted from the config.
@@ -43,9 +45,43 @@ pub enum Action {
     Folder { pages: Vec<Page> },
     /// Jumps to a page (top-level or inside a folder) by id.
     OpenPage { page_id: String },
+    /// Types a Unicode text.
+    Text { text: String },
+    /// Locks, sleeps, turns the screen off, restarts or shuts down the PC.
+    System { command: SystemCommand },
+    /// Runs several steps in order (see [`macros`]).
+    Macro { steps: Vec<MacroStep> },
     /// Placeholder for an action that failed to parse; removed when the config is sanitized.
     #[serde(skip)]
     Invalid,
+}
+
+impl Action {
+    /// Whether the panel must ask for a second tap whatever the button says.
+    pub fn always_confirms(&self) -> bool {
+        matches!(
+            self,
+            Self::System {
+                command: SystemCommand::Restart | SystemCommand::Shutdown
+            }
+        )
+    }
+
+    /// Whether the panel handles it itself, without ever sending a press.
+    pub fn is_navigation(&self) -> bool {
+        matches!(self, Self::Folder { .. } | Self::OpenPage { .. })
+    }
+}
+
+/// What a `system` button does. Nothing here forces applications closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SystemCommand {
+    Lock,
+    Sleep,
+    DisplayOff,
+    Restart,
+    Shutdown,
 }
 
 /// Media and volume keys.
@@ -103,6 +139,8 @@ pub enum ActionError {
     Invalid,
     /// The OS call failed.
     Failed,
+    /// A macro step did not return in time.
+    Timeout,
 }
 
 impl ActionError {
@@ -110,6 +148,7 @@ impl ActionError {
         match self {
             Self::Invalid => "invalid",
             Self::Failed => "failed",
+            Self::Timeout => "timeout",
         }
     }
 }
@@ -125,6 +164,8 @@ pub struct Outcome {
 pub trait Executor: Send + Sync + 'static {
     fn launch(&self, target: &str, args: &[String], cwd: Option<&str>) -> Result<(), ActionError>;
     fn send_keys(&self, events: &[keys::KeyEvent]) -> Result<(), ActionError>;
+    fn send_text(&self, strokes: &[keys::TextStroke]) -> Result<(), ActionError>;
+    fn system(&self, command: SystemCommand) -> Result<(), ActionError>;
     /// Applies the mode to the default microphone(s) and returns the new muted state.
     fn mic(&self, mode: MicMode) -> Result<bool, ActionError>;
     /// Current mute state of the default microphone, if it can be read.
@@ -157,6 +198,19 @@ pub fn execute(exec: &dyn Executor, action: &Action) -> Result<Outcome, ActionEr
         Action::MicMute { mode } => Ok(Outcome {
             mic_muted: Some(exec.mic(*mode)?),
         }),
+        Action::Text { text } => {
+            if !keys::valid_text(text) {
+                return Err(ActionError::Invalid);
+            }
+            exec.send_text(&keys::text_sequence(text))?;
+            Ok(Outcome::default())
+        }
+        Action::System { command } => {
+            exec.system(*command)?;
+            Ok(Outcome::default())
+        }
+        // Macros take time and are run by `macros::run`, never through this function.
+        Action::Macro { .. } => Err(ActionError::Invalid),
         // Navigation happens on the panel; nothing to run on the PC.
         Action::Folder { .. } | Action::OpenPage { .. } => Ok(Outcome::default()),
         Action::Invalid => Err(ActionError::Invalid),
@@ -171,7 +225,12 @@ pub fn is_valid_leaf(action: &Action) -> bool {
         Action::Keys { combo } => keys::parse_combo(combo).is_some(),
         Action::OpenPage { page_id } => !page_id.is_empty() && page_id.len() <= 64,
         Action::Invalid => false,
-        Action::Media { .. } | Action::MicMute { .. } | Action::Folder { .. } => true,
+        Action::Text { text } => keys::valid_text(text),
+        Action::Macro { steps } => macros::valid_steps(steps),
+        Action::Media { .. }
+        | Action::MicMute { .. }
+        | Action::Folder { .. }
+        | Action::System { .. } => true,
     }
 }
 
@@ -186,6 +245,10 @@ pub mod tests {
         pub calls: Mutex<Vec<String>>,
         pub muted: Mutex<bool>,
         pub fail: bool,
+        /// Only `launch` fails.
+        pub fail_launch: bool,
+        /// How long each key or text call takes.
+        pub step_sleep: std::time::Duration,
     }
 
     impl Executor for Fake {
@@ -195,7 +258,7 @@ pub mod tests {
             args: &[String],
             cwd: Option<&str>,
         ) -> Result<(), ActionError> {
-            if self.fail {
+            if self.fail || self.fail_launch {
                 return Err(ActionError::Failed);
             }
             self.calls
@@ -205,6 +268,7 @@ pub mod tests {
             Ok(())
         }
         fn send_keys(&self, events: &[keys::KeyEvent]) -> Result<(), ActionError> {
+            std::thread::sleep(self.step_sleep);
             if self.fail {
                 return Err(ActionError::Failed);
             }
@@ -216,6 +280,34 @@ pub mod tests {
                 .lock()
                 .unwrap()
                 .push(format!("keys {}", list.join(",")));
+            Ok(())
+        }
+        fn send_text(&self, strokes: &[keys::TextStroke]) -> Result<(), ActionError> {
+            std::thread::sleep(self.step_sleep);
+            if self.fail {
+                return Err(ActionError::Failed);
+            }
+            let list: Vec<String> = strokes
+                .iter()
+                .map(|s| {
+                    let kind = if s.unicode { "u" } else { "k" };
+                    format!("{kind}{:x}{}", s.code, if s.up { "^" } else { "v" })
+                })
+                .collect();
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("text {}", list.join(",")));
+            Ok(())
+        }
+        fn system(&self, command: SystemCommand) -> Result<(), ActionError> {
+            if self.fail {
+                return Err(ActionError::Failed);
+            }
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("system {command:?}"));
             Ok(())
         }
         fn mic(&self, mode: MicMode) -> Result<bool, ActionError> {
@@ -264,6 +356,46 @@ pub mod tests {
         assert_eq!(execute(&fake, &bad), Err(ActionError::Invalid));
         assert_eq!(execute(&fake, &Action::Invalid), Err(ActionError::Invalid));
         assert!(fake.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn text_and_system_actions_round_trip_and_reach_the_executor() {
+        let fake = Fake::default();
+        for json in [
+            r#"{"kind":"text","text":"a\n"}"#,
+            r#"{"kind":"system","command":"lock"}"#,
+            r#"{"kind":"system","command":"sleep"}"#,
+            r#"{"kind":"system","command":"displayOff"}"#,
+            r#"{"kind":"system","command":"restart"}"#,
+            r#"{"kind":"system","command":"shutdown"}"#,
+        ] {
+            let action: Action = serde_json::from_str(json).unwrap();
+            assert_eq!(serde_json::to_string(&action).unwrap(), json);
+            assert!(is_valid_leaf(&action));
+            execute(&fake, &action).unwrap();
+        }
+        let calls = fake.calls.lock().unwrap().clone();
+        assert_eq!(calls[0], "text u61v,u61^,kdv,kd^");
+        assert_eq!(
+            calls[1..],
+            [
+                "system Lock",
+                "system Sleep",
+                "system DisplayOff",
+                "system Restart",
+                "system Shutdown"
+            ]
+        );
+        assert!(serde_json::from_str::<Action>(r#"{"kind":"system","command":"format"}"#).is_err());
+    }
+
+    #[test]
+    fn only_restart_and_shutdown_always_confirm() {
+        let system = |command| Action::System { command };
+        assert!(system(SystemCommand::Restart).always_confirms());
+        assert!(system(SystemCommand::Shutdown).always_confirms());
+        assert!(!system(SystemCommand::Sleep).always_confirms());
+        assert!(!system(SystemCommand::Lock).always_confirms());
     }
 
     #[test]

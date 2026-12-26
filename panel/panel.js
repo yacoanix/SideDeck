@@ -124,6 +124,7 @@
     }
   }
   document.addEventListener("visibilitychange", function () {
+    disarm(); // a button armed before the screen went away must not stay armed
     if (document.visibilityState === "visible") {
       requestWakeLock();
       render(true);
@@ -194,6 +195,7 @@
     want = next;
     mode = next === "live" && asleep ? "off" : next;
     next = mode;
+    if (next !== "live") disarm();
     pairForm.hidden = next !== "pair";
     app.hidden = next !== "live";
     off.hidden = next !== "off";
@@ -217,6 +219,7 @@
   var swiped = false;
 
   function go(i, animate) {
+    disarm();
     index = clamp(i, 0, Math.max(0, pages.length - 1));
     // The track is only promoted to its own layer while it moves (see settle below), so the
     // idle sensor page does not keep a large composited layer that is re-rastered every tick.
@@ -284,6 +287,7 @@
         touch.state = Math.abs(mx) > Math.abs(my) ? 2 : 3;
         if (touch.state === 2) {
           swiped = true;
+          disarm();
           track.style.transition = "none";
           track.style.willChange = "transform";
         }
@@ -347,6 +351,36 @@
     }
   }
 
+  /* Buttons that need confirmation: the first tap arms them, a second one within CONFIRM_MS
+   * sends the press. Only one is armed at a time. A second tap sooner than CONFIRM_MIN_MS is an
+   * accidental double tap and is ignored. */
+  var CONFIRM_MS = 3000;
+  var CONFIRM_MIN_MS = 500;
+  var armed = null; // { el, label, text, at, timer }
+
+  function disarm() {
+    if (!armed) return;
+    clearTimeout(armed.timer);
+    armed.el.classList.remove("armed");
+    armed.label.textContent = armed.text;
+    armed = null;
+  }
+
+  // `at` is the timestamp of the arming tap (event time, not the wall clock).
+  function arm(el, label, at) {
+    disarm();
+    armed = {
+      el: el,
+      label: label,
+      text: label.textContent,
+      at: at,
+      timer: setTimeout(disarm, CONFIRM_MS),
+    };
+    label.textContent = S.confirm;
+    el.classList.add("armed");
+    if (navigator.vibrate) navigator.vibrate(15);
+  }
+
   /* Pictures of the buttons, sent by the PC once per connection: id -> data: URI. */
   var images = Object.create(null);
 
@@ -407,12 +441,18 @@
       el.style.setProperty("--k", b.color);
     }
     var act = b.action && typeof b.action === "object" ? b.action : null;
-    el.addEventListener("click", function () {
-      if (swiped) return;
+    el.addEventListener("click", function (e) {
+      if (swiped || shielded) return;
+      var confirmed = armed !== null && armed.el === el;
+      // Too soon to be deliberate: stay armed, and the window still counts from the first tap.
+      if (confirmed && e.timeStamp - armed.at < CONFIRM_MIN_MS) return;
+      disarm(); // any tap ends a pending confirmation
       if (act && act.kind === "folder" && Array.isArray(act.pages) && act.pages.length) {
         openFolder(act.pages[0]);
       } else if (act && act.kind === "openPage") {
         openPage(String(act.pageId));
+      } else if (b.confirm === true && !confirmed) {
+        arm(el, lb, e.timeStamp);
       } else {
         press(b.id);
       }
@@ -462,6 +502,7 @@
 
   /* Folders are built on demand and thrown away on close, so they cost nothing while closed. */
   function showFolder() {
+    disarm();
     var box = $("folder");
     var grid = $("fgrid");
     // Forget the keys of the page being replaced.
@@ -542,8 +583,21 @@
   var touching = false;
   var settleTimer = 0;
 
+  // Set for a moment after an automatic move interrupted a confirmation: the second tap may
+  // already be on its way, and it must not press whatever is under the finger now.
+  var SHIELD_MS = 1000;
+  var shielded = false;
+  var shieldTimer = 0;
+
   function moveTo(i, stack) {
     var redraw = folders.length || stack.length;
+    if (armed && (redraw || i !== index)) {
+      shielded = true;
+      clearTimeout(shieldTimer);
+      shieldTimer = setTimeout(function () {
+        shielded = false;
+      }, SHIELD_MS);
+    }
     folders = stack.slice();
     if (redraw) showFolder();
     go(i, mode === "live" && i !== index);
