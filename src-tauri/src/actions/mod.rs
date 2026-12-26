@@ -10,12 +10,14 @@
 pub mod keys;
 pub mod launch;
 pub mod macros;
+pub mod sound;
 pub mod typing;
 pub mod win;
 
 use crate::config::Page;
 use macros::MacroStep;
 use serde::{Deserialize, Serialize};
+use sound::{AudioDevice, SoundCommand};
 
 /// Deepest folder nesting accepted from the config.
 pub const MAX_FOLDER_DEPTH: usize = 3;
@@ -42,6 +44,10 @@ pub enum Action {
     Media { key: MediaKey },
     /// Mutes or unmutes the default microphone.
     MicMute { mode: MicMode },
+    /// Sets the volume of the default output device, in percent.
+    Volume { level: u8 },
+    /// Switches the default output device, or cycles through several.
+    AudioOutput { devices: Vec<AudioDevice> },
     /// Opens nested pages on the panel (the first one is shown).
     Folder { pages: Vec<Page> },
     /// Jumps to a page (top-level or inside a folder) by id.
@@ -174,6 +180,7 @@ pub trait Executor: Send + Sync + 'static {
     fn mic(&self, mode: MicMode) -> Result<bool, ActionError>;
     /// Current mute state of the default microphone, if it can be read.
     fn mic_muted(&self) -> Option<bool>;
+    fn sound(&self, command: SoundCommand<'_>) -> Result<(), ActionError>;
 }
 
 /// Runs an action on the executor.
@@ -202,6 +209,20 @@ pub fn execute(exec: &dyn Executor, action: &Action) -> Result<Outcome, ActionEr
         Action::MicMute { mode } => Ok(Outcome {
             mic_muted: Some(exec.mic(*mode)?),
         }),
+        Action::Volume { level } => {
+            if !sound::valid_level(*level) {
+                return Err(ActionError::Invalid);
+            }
+            exec.sound(SoundCommand::Volume(*level))?;
+            Ok(Outcome::default())
+        }
+        Action::AudioOutput { devices } => {
+            if !sound::valid_devices(devices) {
+                return Err(ActionError::Invalid);
+            }
+            exec.sound(SoundCommand::Output(devices))?;
+            Ok(Outcome::default())
+        }
         Action::Text { text } => {
             if !keys::valid_text(text) {
                 return Err(ActionError::Invalid);
@@ -231,6 +252,8 @@ pub fn is_valid_leaf(action: &Action) -> bool {
         Action::Invalid => false,
         Action::Text { text } => keys::valid_text(text),
         Action::Macro { steps } => macros::valid_steps(steps),
+        Action::Volume { level } => sound::valid_level(*level),
+        Action::AudioOutput { devices } => sound::valid_devices(devices),
         Action::Media { .. }
         | Action::MicMute { .. }
         | Action::Folder { .. }
@@ -326,6 +349,16 @@ pub mod tests {
         fn mic_muted(&self) -> Option<bool> {
             Some(*self.muted.lock().unwrap())
         }
+        fn sound(&self, command: SoundCommand<'_>) -> Result<(), ActionError> {
+            if self.fail {
+                return Err(ActionError::Failed);
+            }
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("sound {command:?}"));
+            Ok(())
+        }
     }
 
     #[test]
@@ -391,6 +424,36 @@ pub mod tests {
             ]
         );
         assert!(serde_json::from_str::<Action>(r#"{"kind":"system","command":"format"}"#).is_err());
+    }
+
+    #[test]
+    fn sound_actions_round_trip_and_reach_the_executor() {
+        let fake = Fake::default();
+        for json in [
+            r#"{"kind":"volume","level":0}"#,
+            r#"{"kind":"audioOutput","devices":[{"id":"a","name":"A"}]}"#,
+        ] {
+            let action: Action = serde_json::from_str(json).unwrap();
+            assert_eq!(serde_json::to_string(&action).unwrap(), json);
+            assert!(is_valid_leaf(&action));
+            execute(&fake, &action).unwrap();
+        }
+        for bad in [
+            Action::Volume { level: 101 },
+            Action::AudioOutput { devices: vec![] },
+        ] {
+            assert!(!is_valid_leaf(&bad));
+            assert_eq!(execute(&fake, &bad), Err(ActionError::Invalid));
+        }
+        let calls = fake.calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0], "sound Volume(0)");
+        let failing = Fake {
+            fail: true,
+            ..Fake::default()
+        };
+        let action = Action::Volume { level: 50 };
+        assert_eq!(execute(&failing, &action), Err(ActionError::Failed));
     }
 
     #[test]

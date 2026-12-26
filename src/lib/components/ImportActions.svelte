@@ -33,6 +33,12 @@
       <span>{t(`action.media.${action.key}`)}</span>
     {:else if action.kind === "micMute"}
       <span>{t(`action.mic.${action.mode}`)}</span>
+    {:else if action.kind === "volume"}
+      <span>{action.level} %</span>
+    {:else if action.kind === "audioOutput"}
+      {#each action.devices as device, i (i)}
+        <code>{device.name}</code>
+      {/each}
     {:else if action.kind === "macro"}
       <ol>
         {#each action.steps as step, i (i)}

@@ -44,6 +44,27 @@ describe("the list of actions of a backup", () => {
     expect(body).not.toContain(typing);
   });
 
+  it("shows the level and the device names of sound buttons", () => {
+    const body = html([
+      { label: "Low", action: { kind: "volume", level: 15 } },
+      {
+        label: "Swap",
+        action: {
+          kind: "audioOutput",
+          devices: [
+            { id: "id-1", name: "Speakers" },
+            { id: "id-2", name: "Headphones" },
+          ],
+        },
+      },
+    ]);
+    for (const text of ["15 %", "Speakers", "Headphones", t("action.kind.audioOutput")]) {
+      expect(body).toContain(text);
+    }
+    expect(body).not.toContain("id-1");
+    expect(body).not.toContain(typing);
+  });
+
   it("says nothing runs only when there is nothing to list", () => {
     expect(html([])).toContain(nothing);
   });

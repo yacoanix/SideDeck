@@ -30,7 +30,7 @@ No release is published yet: you build the installer from source (see
   NVIDIA GPU through NVML (the library shipped with the display driver), per-thread CPU load and
   clock, and RAM.
 - **Button pages** on the tablet, edited in the PC app: launch programs, send keyboard shortcuts,
-  media keys, microphone mute, typed text, lock/sleep/restart/shut down, macros, folders and page
+  media keys, microphone mute, a fixed volume, switching the sound output, typed text, lock/sleep/restart/shut down, macros, folders and page
   links, with an optional second tap to confirm.
 - **Backup and duplicate:** export your pages, images and panel appearance to a file, import it
   after checking everything its buttons would do (with undo), and duplicate buttons and pages.

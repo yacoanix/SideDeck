@@ -3,10 +3,13 @@
 
 #![allow(unsafe_code)]
 
+mod audio;
+mod policy;
 mod system;
 
 use super::keys::{KeyEvent, TextStroke};
 use super::launch::join_args;
+use super::sound::{AudioDevice, SoundCommand};
 use super::typing::{Keyboard, Sink, WindowKind, window_kind};
 use super::{ActionError, Executor, MicMode, SystemCommand};
 use crate::sensors::{process_name, process_path, windows_dir};
@@ -155,6 +158,10 @@ impl Executor for WinExecutor {
     fn mic_muted(&self) -> Option<bool> {
         self.mic_request(None)
     }
+
+    fn sound(&self, command: SoundCommand<'_>) -> Result<(), ActionError> {
+        audio::run(command).ok_or(ActionError::Failed)
+    }
 }
 
 /// The real keyboard and foreground window, for typing.
@@ -222,6 +229,11 @@ impl Sink for Desktop {
     fn pause(&self, duration: Duration) {
         std::thread::sleep(duration);
     }
+}
+
+/// The active output devices, for the editor; `None` when they cannot be listed. Blocks.
+pub fn list_audio_outputs() -> Option<Vec<AudioDevice>> {
+    audio::list_outputs()
 }
 
 impl WinExecutor {

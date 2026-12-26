@@ -12,6 +12,7 @@
     newStepDraft,
   } from "$lib/editor/model";
   import { type MessageKey, t } from "$lib/i18n";
+  import AudioDevices from "./AudioDevices.svelte";
   import ComboBuilder from "./ComboBuilder.svelte";
 
   let {
@@ -125,6 +126,14 @@
               {#each MIC_MODES as mode (mode)}<option value={mode}>{t(micKey(mode))}</option>{/each}
             </select>
           </label>
+        {:else if step.kind === "volume"}
+          <label>
+            {t("action.volume.level", { level: step.level })}
+            <input type="range" min="0" max={LIMITS.maxLevel} bind:value={step.level} />
+          </label>
+          <p class="muted small">{t("action.volume.hint")}</p>
+        {:else if step.kind === "audioOutput"}
+          <AudioDevices bind:devices={step.devices} />
         {:else if step.kind === "launch"}
           <label>
             {t("action.launch.target")}

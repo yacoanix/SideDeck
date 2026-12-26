@@ -19,6 +19,12 @@ export type MediaKey =
 export type MicMode = "toggle" | "mute" | "unmute";
 export type SystemCommand = "lock" | "sleep" | "displayOff" | "restart" | "shutdown";
 
+/** An output device as the config keeps it: its Windows endpoint id and name. */
+export interface AudioDevice {
+  id: string;
+  name: string;
+}
+
 /** One step of a macro. Mirrors `src-tauri/src/actions/macros.rs`. */
 export type MacroStep =
   | { kind: "launch"; target: string; args: string[]; cwd?: string | null }
@@ -26,6 +32,8 @@ export type MacroStep =
   | { kind: "text"; text: string }
   | { kind: "media"; key: MediaKey }
   | { kind: "micMute"; mode: MicMode }
+  | { kind: "volume"; level: number }
+  | { kind: "audioOutput"; devices: AudioDevice[] }
   | { kind: "delay"; ms: number };
 export type StepKind = MacroStep["kind"];
 
@@ -34,6 +42,8 @@ export type Action =
   | { kind: "keys"; combo: string[] }
   | { kind: "media"; key: MediaKey }
   | { kind: "micMute"; mode: MicMode }
+  | { kind: "volume"; level: number }
+  | { kind: "audioOutput"; devices: AudioDevice[] }
   | { kind: "folder"; pages: Page[] }
   | { kind: "openPage"; pageId: string }
   | { kind: "text"; text: string }
@@ -219,6 +229,11 @@ export function listDevices(): Promise<DeviceInfo[]> {
 /** Revokes a paired device; resolves to whether it existed. */
 export function revokeDevice(id: string): Promise<boolean> {
   return invoke<boolean>("revoke_device", { id });
+}
+
+/** The output devices connected to the PC now. */
+export function listAudioOutputs(): Promise<AudioDevice[]> {
+  return invoke<AudioDevice[]>("list_audio_outputs");
 }
 
 /** Key names the PC accepts in a combo. */

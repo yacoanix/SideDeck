@@ -267,6 +267,28 @@ fn text_system_media_and_microphone_buttons_are_listed() {
 }
 
 #[test]
+fn sound_buttons_are_listed_with_visible_names() {
+    let action =
+        |name: &str| json!({ "kind": "audioOutput", "devices": [{ "id": name, "name": name }] });
+    let steps = |name: &str| json!({ "kind": "macro", "steps": [{ "kind": "volume", "level": 100 }, action(name)] });
+    let buttons = [
+        json!({ "id": "v", "label": "v", "action": { "kind": "volume", "level": 0 } }),
+        json!({ "id": "o", "label": "o", "action": action("x\u{202e}") }),
+        json!({ "id": "m", "label": "m", "action": steps("x\u{202e}") }),
+    ];
+    let shown = preview_of(json!([{ "id": "p", "name": "P", "buttons": buttons }]));
+    let spelt = "x\\u{202e}";
+    assert_eq!(
+        listed(&shown),
+        json!([
+            { "label": "v", "action": { "kind": "volume", "level": 0 } },
+            { "label": "o", "action": action(spelt) },
+            { "label": "m", "action": steps(spelt) },
+        ])
+    );
+}
+
+#[test]
 fn a_file_that_only_navigates_reports_nothing_to_run() {
     let shown = preview_of(json!([{ "id": "p", "name": "P", "buttons": [
         { "id": "n", "label": "Nothing" },

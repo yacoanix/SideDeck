@@ -104,6 +104,7 @@ pub fn run() {
             commands::icon_pack,
             commands::get_image,
             commands::list_programs,
+            commands::list_audio_outputs,
             update::commands::update_status,
             update::commands::check_for_update,
             update::commands::dismiss_update,
