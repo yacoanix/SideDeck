@@ -84,7 +84,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
       - name: Build, unit tests and lint
         working-directory: android
         run: ./gradlew assembleDebug testDebugUnitTest lint
