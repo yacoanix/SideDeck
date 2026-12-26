@@ -1,34 +1,52 @@
-//! Keyboard sending: typing a text one character at a time and keeping other input out of it.
-//! Pure logic over a [`Sink`], so it is tested without sending real input.
+//! Keyboard sending: typing a text in step with the app that reads it, and keeping other input
+//! out of it. Pure logic over a [`Sink`], so it is tested without sending real input.
+//!
+//! Unicode input arrives as `VK_PACKET` key presses whose character is looked up when the app
+//! reads them, not when they are sent: every one still queued by then becomes the newest one. So
+//! the text goes one UTF-16 code unit at a time (the halves of a surrogate pair too), and the
+//! next one waits until the app has read the last.
+//!
+//! Another thread's input queue cannot be inspected, so the wait is a few `WM_NULL` round trips.
+//! `PeekMessage`/`GetMessage` serve sent messages first, then posted ones, then input. A stalled
+//! app therefore answers when it pumps again, possibly before reading the key, and a later round
+//! trip is answered after it has moved on. Strong evidence, not a guarantee: an app busy with many
+//! posted messages could answer them all with the key still queued.
 
 use super::keys::TextStroke;
 use super::{Action, ActionError};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-/// Pause between two typed characters. Unicode input arrives as `VK_PACKET` key presses whose
-/// character a slow reader looks up late: sent in one batch, Windows 11 Notepad got the newest
-/// character again and again instead of each one (the cause is inferred from that symptom).
+/// Pause after each unit, so that it reaches the app's input queue before the app is asked.
 pub const CHAR_PAUSE: Duration = Duration::from_millis(10);
 
-/// Time allowed per character on top of an action's usual limit: the pause, the timer slack and
-/// a slow `SendInput`, with room to spare.
-const CHAR_ALLOWANCE: Duration = Duration::from_millis(30);
+/// Round trips after each unit, the pause between them (time to read the key), and how long one
+/// may take before the text is given up.
+const ROUND_TRIPS: usize = 3;
+const SETTLE: Duration = Duration::from_millis(1);
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// How long the action may take: `base`, plus the typing time of a text.
+/// Longest a whole text may take: a floor plus, per code unit, several times the usual cost.
+const BUDGET_FLOOR: Duration = Duration::from_secs(3);
+const BUDGET_PER_UNIT: Duration = Duration::from_millis(60);
+
+fn typing_budget(units: usize) -> Duration {
+    let units = u32::try_from(units).unwrap_or(u32::MAX);
+    BUDGET_FLOOR.saturating_add(BUDGET_PER_UNIT.saturating_mul(units))
+}
+
+/// How long the action may take: `base`, plus the typing budget of a text. Typing stops itself
+/// at its budget, so `base` is left over for the last wait.
 pub fn time_limit(action: &Action, base: Duration) -> Duration {
     match action {
-        Action::Text { text } => {
-            let chars = u32::try_from(text.chars().count()).unwrap_or(u32::MAX);
-            base.saturating_add(CHAR_ALLOWANCE.saturating_mul(chars))
-        }
+        Action::Text { text } => base.saturating_add(typing_budget(text.encode_utf16().count())),
         _ => base,
     }
 }
 
 /// Longest the Start menu may take to hand over to search, and how often to look meanwhile.
 const HANDOVER_WAIT: Duration = Duration::from_millis(500);
-const HANDOVER_STEP: Duration = Duration::from_millis(10);
+const HANDOVER_STEP: Duration = Duration::from_millis(25);
 
 /// Executables of the two shell processes, below the Windows folder.
 const START_MENU: &str = r"SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe";
@@ -57,29 +75,90 @@ pub fn window_kind(image: &str, windows_dir: &str) -> WindowKind {
     }
 }
 
+/// How a window took a round trip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoundTrip {
+    Answered,
+    /// The window no longer exists.
+    Gone,
+    /// Not in time, or the message could not be sent.
+    NoAnswer,
+}
+
 /// What typing needs from the OS.
 pub trait Sink {
-    /// Sends the strokes of one character in a single batch. It must not leave a key held down,
-    /// also when it fails.
+    /// Sends the press and release of one code unit or key in a single batch. It must not leave
+    /// a key held down, also when it fails.
     fn send(&self, strokes: &[TextStroke]) -> Result<(), ActionError>;
     /// Handle of the foreground window; 0 when there is none.
     fn foreground(&self) -> usize;
+    /// Window with the keyboard focus, or else the foreground one; 0 when there is none.
+    fn focus(&self) -> usize;
     /// `Other` also when the window's process cannot be read.
     fn kind(&self, window: usize) -> WindowKind;
+    /// Sends `WM_NULL` to the window and waits at most `timeout` for its thread to take it.
+    fn round_trip(&self, window: usize, timeout: Duration) -> RoundTrip;
     fn pause(&self, duration: Duration);
+    fn now(&self) -> Instant;
 }
 
-/// Splits a [`super::keys::text_sequence`] into characters: the press and release of one code
-/// unit, or of both halves of a surrogate pair.
-pub fn characters(mut strokes: &[TextStroke]) -> impl Iterator<Item = &[TextStroke]> {
-    std::iter::from_fn(move || {
-        let first = strokes.first()?;
-        let pair = first.unicode && (0xD800..=0xDBFF).contains(&first.code);
-        let length = if pair { 4 } else { 2 };
-        let (character, rest) = strokes.split_at(length.min(strokes.len()));
-        strokes = rest;
-        Some(character)
-    })
+/// Waits until the app behind `window` has read what was sent to it; see the module docs. A
+/// window that disappears is replaced by the one with the focus now, and with none there is
+/// nothing to wait for: the foreground check decides what happens next.
+///
+/// No answer fails the text, also when Windows refuses the message (a program running as
+/// administrator): there is no telling what it has read, and it would drop the keys anyway.
+fn settle(sink: &impl Sink, mut window: usize) -> Result<(), ActionError> {
+    for round in 0..ROUND_TRIPS {
+        if window == 0 {
+            break;
+        }
+        if round > 0 {
+            sink.pause(SETTLE);
+        }
+        match sink.round_trip(window, ANSWER_TIMEOUT) {
+            RoundTrip::Answered => {}
+            RoundTrip::Gone => window = sink.focus(),
+            RoundTrip::NoAnswer => return Err(ActionError::Failed),
+        }
+    }
+    Ok(())
+}
+
+/// The window a text goes to.
+struct Target {
+    window: usize,
+    /// It is the Start menu, so the foreground may still move to search.
+    may_hand_over: bool,
+}
+
+impl Target {
+    /// Fails unless the target is still in front; `true` when it has just moved to search.
+    /// `mid_character` also allows a moment without a window, so that the halves of a surrogate
+    /// pair are only parted when another window has really taken over.
+    fn check(&mut self, sink: &impl Sink, mid_character: bool) -> Result<bool, ActionError> {
+        let mut waited = Duration::ZERO;
+        loop {
+            let front = sink.foreground();
+            if front == self.window {
+                return Ok(false);
+            }
+            if front != 0 {
+                if !self.may_hand_over || sink.kind(front) != WindowKind::Search {
+                    return Err(ActionError::Failed);
+                }
+                self.window = front;
+                self.may_hand_over = false;
+                return Ok(true);
+            }
+            // No window: wait, typing nothing.
+            if !(self.may_hand_over || mid_character) || waited >= HANDOVER_WAIT {
+                return Err(ActionError::Failed);
+            }
+            sink.pause(HANDOVER_STEP);
+            waited += HANDOVER_STEP;
+        }
+    }
 }
 
 /// Types into the window that was in front at the start. It stops with a failure as soon as
@@ -87,40 +166,41 @@ pub fn characters(mut strokes: &[TextStroke]) -> impl Iterator<Item = &[TextStro
 /// reach anything else. The one exception: typing into the Start menu makes Windows hand the
 /// foreground to search, so it may move there, once.
 fn type_text(sink: &impl Sink, strokes: &[TextStroke]) -> Result<(), ActionError> {
-    let mut target = sink.foreground();
-    if target == 0 {
+    // A press and a release per unit.
+    let units = strokes.len() / 2;
+    let deadline = sink.now() + typing_budget(units);
+    let window = sink.foreground();
+    if window == 0 {
         return Err(ActionError::Failed);
     }
-    let mut may_hand_over = sink.kind(target) == WindowKind::StartMenu;
-    for (index, character) in characters(strokes).enumerate() {
-        if index > 0 {
+    let mut target = Target {
+        window,
+        may_hand_over: sink.kind(window) == WindowKind::StartMenu,
+    };
+    // Nothing is typed into an app that does not answer.
+    settle(sink, sink.focus())?;
+    let mut mid_character = false;
+    for (index, unit) in strokes.chunks(2).enumerate() {
+        // Never between the halves of a pair.
+        if !mid_character && sink.now() >= deadline {
+            return Err(ActionError::Timeout);
+        }
+        while target.check(sink, mid_character)? {
+            settle(sink, sink.focus())?;
+        }
+        // Asked before sending: an Enter or Tab may move the focus.
+        let focus = sink.focus();
+        sink.send(unit)?;
+        let unicode = unit.first().is_some_and(|s| s.unicode);
+        mid_character = unit
+            .first()
+            .is_some_and(|s| s.unicode && (0xD800..=0xDBFF).contains(&s.code));
+        // Waited for after the last unit too, or a following text could overtake it. A plain
+        // key at the end cannot be misread.
+        if index + 1 < units || unicode {
             sink.pause(CHAR_PAUSE);
+            settle(sink, focus)?;
         }
-        let mut waited = Duration::ZERO;
-        loop {
-            let front = sink.foreground();
-            if front == target {
-                break;
-            }
-            if !may_hand_over {
-                return Err(ActionError::Failed);
-            }
-            if front != 0 {
-                if sink.kind(front) != WindowKind::Search {
-                    return Err(ActionError::Failed);
-                }
-                target = front;
-                may_hand_over = false;
-                break;
-            }
-            // No window in the middle of the handover: wait, typing nothing.
-            if waited >= HANDOVER_WAIT {
-                return Err(ActionError::Failed);
-            }
-            sink.pause(HANDOVER_STEP);
-            waited += HANDOVER_STEP;
-        }
-        sink.send(character)?;
     }
     Ok(())
 }
@@ -174,6 +254,7 @@ impl Keyboard {
 pub mod tests {
     use super::super::keys::{MAX_TEXT_CHARS, text_sequence};
     use super::*;
+    use std::sync::OnceLock;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     const WINDOW: usize = 7;
@@ -194,8 +275,59 @@ pub mod tests {
         pub later: Option<(usize, usize)>,
         /// Every send after this many fails.
         pub fail_after: Option<usize>,
-        /// How long each pause really takes.
+        /// How long each `CHAR_PAUSE` really takes.
         pub real_pause: Duration,
+        /// How long the app is busy after reading input.
+        pub stall: Duration,
+        /// Answers round trips at once, whatever the app is doing: as not waiting at all.
+        pub deaf: bool,
+        /// Round trips that find the window gone.
+        pub vanished: AtomicUsize,
+        /// Virtual time.
+        clock: Mutex<Duration>,
+        origin: OnceLock<Instant>,
+        app: Mutex<App>,
+    }
+
+    /// An app that looks a Unicode key's character up when it reads it, so every key still
+    /// queued becomes the newest one.
+    #[derive(Default)]
+    struct App {
+        queue: Vec<u16>,
+        read: Vec<u16>,
+        busy_until: Duration,
+        /// It answered since the last key, so it reads the queue before answering again.
+        answered: bool,
+    }
+
+    impl App {
+        fn pump(&mut self, now: Duration, stall: Duration) {
+            let Some(&newest) = self.queue.last() else {
+                return;
+            };
+            if now >= self.busy_until {
+                self.read.extend(self.queue.drain(..).map(|_| newest));
+                self.busy_until = now + stall;
+            }
+        }
+    }
+
+    impl Recorder {
+        /// Records as usual, taking `pause` of real time per typed unit.
+        pub fn slow(pause: Duration) -> Self {
+            Self {
+                real_pause: pause,
+                ..Self::default()
+            }
+        }
+
+        /// What the app ends up with once it has read everything.
+        fn received(&self) -> String {
+            let mut app = self.app.lock().unwrap();
+            let at = app.busy_until.max(*self.clock.lock().unwrap());
+            app.pump(at, self.stall);
+            String::from_utf16_lossy(&app.read)
+        }
     }
 
     impl Sink for Recorder {
@@ -205,6 +337,14 @@ pub mod tests {
                 return Err(ActionError::Failed);
             }
             batches.push(strokes.to_vec());
+            let mut app = self.app.lock().unwrap();
+            app.queue.extend(
+                strokes
+                    .iter()
+                    .filter(|s| s.unicode && !s.up)
+                    .map(|s| s.code),
+            );
+            app.answered = false;
             Ok(())
         }
         fn foreground(&self) -> usize {
@@ -233,9 +373,44 @@ pub mod tests {
                 _ => WindowKind::Other,
             }
         }
+        fn focus(&self) -> usize {
+            WINDOW
+        }
+        fn round_trip(&self, _window: usize, timeout: Duration) -> RoundTrip {
+            if self.vanished.load(Ordering::SeqCst) > 0 {
+                self.vanished.fetch_sub(1, Ordering::SeqCst);
+                return RoundTrip::Gone;
+            }
+            if self.deaf {
+                return RoundTrip::Answered;
+            }
+            let mut clock = self.clock.lock().unwrap();
+            let mut app = self.app.lock().unwrap();
+            if app.answered {
+                let at = app.busy_until.max(*clock);
+                app.pump(at, self.stall);
+            }
+            let wait = app.busy_until.saturating_sub(*clock);
+            if wait > timeout {
+                *clock += timeout;
+                return RoundTrip::NoAnswer;
+            }
+            *clock += wait;
+            app.answered = true;
+            RoundTrip::Answered
+        }
         fn pause(&self, duration: Duration) {
             self.pauses.lock().unwrap().push(duration);
-            std::thread::sleep(self.real_pause);
+            let mut clock = self.clock.lock().unwrap();
+            *clock += duration;
+            self.app.lock().unwrap().pump(*clock, self.stall);
+            drop(clock);
+            if duration == CHAR_PAUSE {
+                std::thread::sleep(self.real_pause);
+            }
+        }
+        fn now(&self) -> Instant {
+            *self.origin.get_or_init(Instant::now) + *self.clock.lock().unwrap()
         }
     }
 
@@ -244,30 +419,106 @@ pub mod tests {
     }
 
     #[test]
-    fn one_batch_per_character_with_surrogate_pairs_together() {
+    fn one_batch_per_code_unit_surrogate_halves_apart() {
         let strokes = text_sequence("a\u{20AC}\u{1F600}\n\tb");
         let sink = Recorder::default();
         Keyboard::default().text(&sink, &strokes).unwrap();
         let batches = sent(&sink);
-        let codes: Vec<Vec<(u16, bool, bool)>> = batches
-            .iter()
-            .map(|b| b.iter().map(|s| (s.code, s.unicode, s.up)).collect())
-            .collect();
-        let tap = |code, unicode| vec![(code, unicode, false), (code, unicode, true)];
+        let codes: Vec<(u16, bool)> = batches.iter().map(|b| (b[0].code, b[0].unicode)).collect();
         assert_eq!(
             codes,
             [
-                tap(0x61, true),
-                tap(0x20AC, true),
-                [tap(0xD83D, true), tap(0xDE00, true)].concat(),
-                tap(0x0D, false),
-                tap(0x09, false),
-                tap(0x62, true),
+                (0x61, true),
+                (0x20AC, true),
+                (0xD83D, true),
+                (0xDE00, true),
+                (0x0D, false),
+                (0x09, false),
+                (0x62, true),
             ]
         );
+        assert!(batches.iter().all(|b| b.len() == 2 && !b[0].up && b[1].up));
         assert_eq!(batches.concat(), strokes);
-        // A pause between characters, none after the last one.
-        assert_eq!(*sink.pauses.lock().unwrap(), [CHAR_PAUSE; 5]);
+        let pauses = sink.pauses.lock().unwrap();
+        assert_eq!(pauses.iter().filter(|&&p| p == CHAR_PAUSE).count(), 7);
+    }
+
+    const EMOJI: &str = "emojis: \u{1F600}\u{1F389} fin";
+
+    fn slow_app(stall: u64, deaf: bool) -> Recorder {
+        Recorder {
+            stall: Duration::from_millis(stall),
+            deaf,
+            ..Recorder::default()
+        }
+    }
+
+    #[test]
+    fn a_stalled_app_garbles_the_text_unless_waited_for() {
+        for stall in [30, 100] {
+            let strokes = text_sequence(EMOJI);
+
+            let sink = slow_app(stall, true);
+            Keyboard::default().text(&sink, &strokes).unwrap();
+            assert_ne!(sink.received(), EMOJI, "{stall}");
+
+            let sink = slow_app(stall, false);
+            Keyboard::default().text(&sink, &strokes).unwrap();
+            assert_eq!(sink.received(), EMOJI, "{stall}");
+        }
+    }
+
+    #[test]
+    fn an_app_that_does_not_answer_gets_nothing_more() {
+        let sink = slow_app(5000, false);
+        let keyboard = Keyboard::default();
+        let result = keyboard.text(&sink, &text_sequence("abc"));
+        assert_eq!(result, Err(ActionError::Failed));
+        assert_eq!(sent(&sink).len(), 1);
+        // Still stalled: the next text does not even start.
+        let result = keyboard.text(&sink, &text_sequence("abc"));
+        assert_eq!(result, Err(ActionError::Failed));
+        assert_eq!(sent(&sink).len(), 1);
+        assert_eq!(keyboard.keys(|| Ok(())), Ok(()));
+    }
+
+    #[test]
+    fn an_app_too_slow_for_the_budget_times_out_between_characters() {
+        let sink = slow_app(900, false);
+        let keyboard = Keyboard::default();
+        let result = keyboard.text(&sink, &text_sequence(&"\u{1F600}".repeat(10)));
+        assert_eq!(result, Err(ActionError::Timeout));
+        let units = sent(&sink).len();
+        assert!(
+            units > 0 && units < 20 && units.is_multiple_of(2),
+            "{units}"
+        );
+        assert_eq!(keyboard.keys(|| Ok(())), Ok(()));
+    }
+
+    #[test]
+    fn a_window_that_vanishes_while_waited_on_does_not_stop_the_text() {
+        let sink = Recorder {
+            vanished: AtomicUsize::new(2),
+            ..Recorder::default()
+        };
+        Keyboard::default()
+            .text(&sink, &text_sequence("abc"))
+            .unwrap();
+        assert_eq!(sink.received(), "abc");
+    }
+
+    #[test]
+    fn a_moment_without_a_window_does_not_part_a_surrogate_pair() {
+        let sink = Recorder {
+            change_after: Some(1),
+            then: WINDOW,
+            gap: AtomicUsize::new(3),
+            ..Recorder::default()
+        };
+        let result = Keyboard::default().text(&sink, &text_sequence("\u{1F600}"));
+        assert_eq!(result, Ok(()));
+        assert_eq!(sent(&sink).len(), 2);
     }
 
     #[test]
@@ -311,19 +562,27 @@ pub mod tests {
     }
 
     #[test]
+    fn the_handover_survives_the_start_window_vanishing() {
+        let sink = calc(START, SEARCH_BOX, 0, None);
+        sink.vanished.store(4, Ordering::SeqCst);
+        assert_eq!(type_calc(&sink), (Ok(()), 4));
+    }
+
+    #[test]
     fn the_handover_may_pass_through_no_window() {
         let sink = calc(START, SEARCH_BOX, 20, None);
         assert_eq!(type_calc(&sink), (Ok(()), 4));
-        let pauses = sink.pauses.lock().unwrap().len();
-        assert_eq!(pauses, 3 + 20);
+        let pauses = sink.pauses.lock().unwrap();
+        assert_eq!(pauses.iter().filter(|&&p| p == HANDOVER_STEP).count(), 20);
     }
 
     #[test]
     fn a_gap_that_lasts_too_long_stops() {
         let sink = calc(START, SEARCH_BOX, 1000, None);
         assert_eq!(type_calc(&sink), (Err(ActionError::Failed), 2));
-        let waited: Duration = sink.pauses.lock().unwrap()[2..].iter().sum();
-        assert_eq!(waited, HANDOVER_WAIT);
+        let pauses = sink.pauses.lock().unwrap();
+        let steps = pauses.iter().filter(|&&p| p == HANDOVER_STEP);
+        assert_eq!(steps.copied().sum::<Duration>(), HANDOVER_WAIT);
     }
 
     #[test]
@@ -425,8 +684,10 @@ pub mod tests {
         let text = Action::Text {
             text: "\u{1F600}".repeat(MAX_TEXT_CHARS),
         };
-        // Twice the nominal pause of the longest text still fits.
-        assert!(time_limit(&text, base) >= base + CHAR_PAUSE * 2 * MAX_TEXT_CHARS as u32);
+        // Longer than typing gives itself, and still finite.
+        let budget = typing_budget(2 * MAX_TEXT_CHARS);
+        assert_eq!(time_limit(&text, base), base + budget);
+        assert!(budget < Duration::from_secs(150));
         let keys = Action::Keys {
             combo: vec!["a".into()],
         };

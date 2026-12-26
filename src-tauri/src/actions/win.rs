@@ -10,13 +10,13 @@ mod system;
 use super::keys::{KeyEvent, TextStroke};
 use super::launch::join_args;
 use super::sound::{AudioDevice, SoundCommand};
-use super::typing::{Keyboard, Sink, WindowKind, window_kind};
+use super::typing::{Keyboard, RoundTrip, Sink, WindowKind, window_kind};
 use super::{ActionError, Executor, MicMode, SystemCommand};
 use crate::sensors::{process_name, process_path, windows_dir};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
-use windows::Win32::Foundation::HWND;
+use std::time::{Duration, Instant};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
     IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture, eCommunications, eConsole,
@@ -33,7 +33,8 @@ use windows::Win32::UI::Shell::{
     SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowThreadProcessId, SW_SHOWNORMAL,
+    GUITHREADINFO, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, IsWindow,
+    SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT, SW_SHOWNORMAL, SendMessageTimeoutW, WM_NULL,
 };
 use windows::core::{PCWSTR, w};
 
@@ -208,6 +209,44 @@ impl Sink for Desktop {
         unsafe { GetForegroundWindow() }.0 as usize
     }
 
+    fn focus(&self) -> usize {
+        let mut info = GUITHREADINFO {
+            cbSize: size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: `info` carries its size; thread 0 is the foreground one.
+        let read = unsafe { GetGUIThreadInfo(0, &mut info) };
+        match read {
+            Ok(()) if !info.hwndFocus.0.is_null() => info.hwndFocus.0 as usize,
+            _ => self.foreground(),
+        }
+    }
+
+    fn round_trip(&self, window: usize, timeout: Duration) -> RoundTrip {
+        let window = HWND(window as *mut _);
+        let millis = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX);
+        // SAFETY: `WM_NULL` carries no pointers, and a stale handle only makes the call fail.
+        let answered = unsafe {
+            SendMessageTimeoutW(
+                window,
+                WM_NULL,
+                WPARAM(0),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+                millis,
+                None,
+            )
+        };
+        if answered.0 != 0 {
+            RoundTrip::Answered
+        // SAFETY: a plain query.
+        } else if unsafe { IsWindow(Some(window)) }.as_bool() {
+            RoundTrip::NoAnswer
+        } else {
+            RoundTrip::Gone
+        }
+    }
+
     fn kind(&self, window: usize) -> WindowKind {
         let mut pid = 0u32;
         // SAFETY: a plain query with a valid out pointer; a window that is gone leaves it 0.
@@ -228,6 +267,10 @@ impl Sink for Desktop {
 
     fn pause(&self, duration: Duration) {
         std::thread::sleep(duration);
+    }
+
+    fn now(&self) -> Instant {
+        Instant::now()
     }
 }
 

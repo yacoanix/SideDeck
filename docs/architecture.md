@@ -301,7 +301,7 @@ still acks `ok`. Everything is defined on the PC; the device only sends the butt
 | `audioOutput` | `devices`: 1-8 `{id, name}`                                          | makes a device the default output, or cycles through several (see Sound)                                                                  |
 | `folder`      | `pages`: list of pages                                               | opens nested pages on the panel (first page), max depth 3                                                                                 |
 | `openPage`    | `pageId`                                                             | jumps to a top-level or folder page by id                                                                                                 |
-| `text`        | `text`                                                               | typed one character at a time (see below), 1-1000 characters; newline is Enter, tab is Tab, no other controls                             |
+| `text`        | `text`                                                               | typed in step with the app (see below), 1-1000 characters; newline is Enter, tab is Tab, no other controls                                |
 | `system`      | `command`: `lock\|sleep\|displayOff\|restart\|shutdown`              | Win32 calls, no shell, no admin; applications are never forced to close                                                                   |
 | `macro`       | `steps`: 1-20 steps                                                  | `keys`, `text`, `media`, `micMute`, `volume`, `audioOutput`, `launch` or `delay` (`ms` 10-10000, 30 s in total); no nesting or navigation |
 
@@ -333,18 +333,26 @@ across all devices). A started macro finishes even if the device disconnects, is
 quitting SideDeck drops it at its next pause. Each step releases the keys it presses in the same `SendInput`
 call, so no key stays held down between steps.
 
-**Typing.** A text is sent one character per `SendInput` call (press and release together, both halves of a
-surrogate pair in the same call) with 10 ms between characters: sent in one batch, a slow reader can repeat the
-newest character instead of each one. 1000 characters take 10 s or more. A `text` button therefore runs on its own
-task like a macro: its `ack` arrives when it ends, the 5 s limit grows with the length, and it goes on if the
-device disconnects. While a text is being typed, from a button or a macro step, every other keyboard action
-(`keys`, `media`, `text`) from any device is refused with `busy` and not queued; a macro that meets this stops at
-that step. Typing goes to the window in front when it starts: if another window, or none, is in front before any
-character, it stops with `failed`, also when an Enter or Tab of the text itself caused the change. The one
-exception is the Start menu, which hands the foreground to search when typing starts (so `win`, delay, text,
-`enter` works): if the text started in `StartMenuExperienceHost.exe`, the foreground may move once to
-`SearchHost.exe`, with up to 500 ms without a window (nothing is typed meanwhile). Both are told by their full
-path under the Windows folder's `SystemApps`; a process that cannot be read gets no exception.
+**Typing.** Unicode input is read late: an app looks a typed character up when it takes the key from its queue,
+so keys that pile up while it is stalled (Windows 11 Notepad drawing emoji) all turn into the newest one. A text is
+therefore sent one UTF-16 code unit per `SendInput` call (the halves of a surrogate pair too), and after each one
+SideDeck pauses 10 ms and makes three `SendMessageTimeoutW(WM_NULL)` round trips to the window with the keyboard
+focus: sent messages are served before input, so a stalled app answers only when it pumps again and the later round
+trips once it has taken the key. Windows offers no way to see another thread's queue, so this is strong but not
+a guarantee. A window that does not answer within 1 s, or refuses the message (a program running as
+administrator, which would drop the keys anyway), stops the text with `failed`; a whole text that exceeds its
+budget (3 s plus 60 ms per code unit) stops with `timeout`.
+
+A `text` button runs on its own task like a macro: its `ack` arrives when it ends, the 5 s limit grows with the
+length, and it goes on if the device disconnects. While a text is being typed, from a button or a macro step, every
+other keyboard action (`keys`, `media`, `text`) from any device is refused with `busy` and not queued; a macro
+that meets this stops at that step. Typing goes to the window in front when it starts: if another window, or none,
+is in front before any code unit, it stops with `failed`, also when an Enter or Tab of the text itself caused the
+change (between the halves of a surrogate pair, a moment without a window is waited out). The one exception is the
+Start menu, which hands the foreground to search when typing starts (so `win`, delay, text, `enter` works): if the
+text started in `StartMenuExperienceHost.exe`, the foreground may move once to `SearchHost.exe`, with up to 500 ms
+without a window (nothing is typed meanwhile). Both are told by their full path under the Windows folder's
+`SystemApps`; a process that cannot be read gets no exception.
 
 **System commands.** `lock` is `LockWorkStation`; `sleep` is `SetSuspendState` (sent 300 ms late so the `ack` gets
 out first); `displayOff` posts `SC_MONITORPOWER` without waiting for any window; `restart` and `shutdown` are
@@ -896,7 +904,7 @@ Source names seen: `GPU temperature`, `GPU usage`, `FB usage`, `VID usage`, `BUS
   `0x5B-0x5D`, `0x2C`, `0x6F`, `0x90`, `0xA3`, `0xA5`, `0xA6-0xB3`.
 - Media virtual keys: play/pause `0xB3`, next `0xB0`, previous `0xB1`, stop `0xB2`, volume up `0xAF`,
   volume down `0xAE`, mute `0xAD`.
-- Text is `KEYEVENTF_UNICODE` (`VK_PACKET`), one character per `SendInput` call with a pause in between.
+- Text is `KEYEVENTF_UNICODE` (`VK_PACKET`), one code unit per `SendInput` call, waiting for the target in between.
 - The `INPUT` struct is 40 bytes on x64; the union must include `MOUSEINPUT` to get that size.
 
 ## Updater
