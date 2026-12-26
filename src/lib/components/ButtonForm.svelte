@@ -3,6 +3,7 @@
   import {
     type Action,
     type ActionKind,
+    type AudioDevice,
     type Button,
     type KeyCheck,
     type MediaKey,
@@ -34,6 +35,7 @@
     validColor,
   } from "$lib/editor/model";
   import { type MessageKey, t } from "$lib/i18n";
+  import AudioDevices from "./AudioDevices.svelte";
   import ComboBuilder from "./ComboBuilder.svelte";
   import ImagePicker from "./ImagePicker.svelte";
   import MacroEditor from "./MacroEditor.svelte";
@@ -86,6 +88,8 @@
   let combo = $state<string[]>(start?.kind === "keys" ? [...start.combo] : []);
   let media = $state<MediaKey>(start?.kind === "media" ? start.key : "playPause");
   let mic = $state<MicMode>(start?.kind === "micMute" ? start.mode : "toggle");
+  let level = $state(start?.kind === "volume" ? start.level : 50);
+  let devices = $state<AudioDevice[]>(start?.kind === "audioOutput" ? start.devices : []);
   let folderPages = $state<Page[]>(start?.kind === "folder" ? start.pages : []);
   let pageId = $state(
     start?.kind === "openPage" ? start.pageId : untrack(() => linkTargets[0]?.id ?? ""),
@@ -127,6 +131,10 @@
         return { kind, key: media };
       case "micMute":
         return { kind, mode: mic };
+      case "volume":
+        return { kind, level };
+      case "audioOutput":
+        return { kind, devices: $state.snapshot(devices) };
       case "folder":
         return { kind, pages: $state.snapshot(insidePages) };
       case "openPage":
@@ -302,6 +310,18 @@
         {#each MIC_MODES as mode (mode)}<option value={mode}>{t(micKey(mode))}</option>{/each}
       </select>
     </label>
+  {:else if kind === "volume"}
+    <label>
+      {t("action.volume.level", { level })}
+      <input type="range" min="0" max={LIMITS.maxLevel} bind:value={level} />
+    </label>
+    <p class="muted small">{t("action.volume.hint")}</p>
+    {#each issueFor("level") as issue (issue.message)}<p class="error">{t(issue.message)}</p>{/each}
+  {:else if kind === "audioOutput"}
+    <AudioDevices bind:devices />
+    {#each issueFor("devices") as issue (issue.message)}<p class="error">
+        {t(issue.message)}
+      </p>{/each}
   {:else if kind === "text"}
     <label>
       {t("action.text.label")}

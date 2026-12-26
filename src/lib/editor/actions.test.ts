@@ -8,12 +8,16 @@ import {
   buttonIssues,
   canConfirm,
   defaultAction,
+  deviceIssues,
+  deviceRows,
   macroIssues,
   newStepDraft,
   textIssues,
   tidyButton,
   toStep,
   toStepDraft,
+  toggleDevice,
+  volumeIssues,
 } from "./model";
 
 const messages = (steps: MacroStep[]) => macroIssues(steps).map((i) => i.message);
@@ -63,6 +67,8 @@ describe("text, system and macro actions", () => {
       { kind: "text", text: " keep spaces \n" },
       { kind: "media", key: "next" },
       { kind: "micMute", mode: "mute" },
+      { kind: "volume", level: 0 },
+      { kind: "audioOutput", devices: [{ id: "a", name: "A" }] },
       { kind: "launch", target: "a.exe", args: ["x y"], cwd: null },
       delay(250),
     ];
@@ -100,5 +106,37 @@ describe("text, system and macro actions", () => {
     expect(alwaysConfirms({ kind: "system", command: "shutdown" })).toBe(true);
     expect(alwaysConfirms({ kind: "system", command: "sleep" })).toBe(false);
     expect(alwaysConfirms(null)).toBe(false);
+  });
+});
+
+describe("sound actions", () => {
+  const device = (id: string) => ({ id, name: `Device ${id}` });
+  const of = (ids: string[]) => deviceIssues(ids.map(device)).map((i) => i.message);
+
+  it("validates the level and the device list like the PC", () => {
+    expect([0, 100].flatMap(volumeIssues)).toEqual([]);
+    for (const level of [-1, 101, 1.5]) expect(volumeIssues(level)).toHaveLength(1);
+    expect(of(["a"])).toEqual([]);
+    expect(of([])).toEqual(["error.audio.empty"]);
+    expect(of(["a", "a"])).toEqual(["error.audio.invalid"]);
+    expect(of([""])).toEqual(["error.audio.invalid"]);
+    expect(of("123456789".split(""))).toEqual(["error.audio.size"]);
+    expect(macroIssues([{ kind: "audioOutput", devices: [] }])[0].step).toBe(0);
+  });
+
+  it("lists saved devices that are missing by name, only once the PC has answered", () => {
+    const chosen = [device("gone"), device("b")];
+    expect(deviceRows([device("a"), device("b")], chosen)).toEqual([
+      { device: device("a"), order: 0, offline: false },
+      { device: device("b"), order: 2, offline: false },
+      { device: device("gone"), order: 1, offline: true },
+    ]);
+    expect(deviceRows(null, chosen).map((r) => r.offline)).toEqual([false, false]);
+  });
+
+  it("keeps the order in which devices were ticked", () => {
+    const two = toggleDevice(toggleDevice([], device("b"), true), device("a"), true);
+    expect(two.map((d) => d.id)).toEqual(["b", "a"]);
+    expect(toggleDevice(two, device("b"), false)).toEqual([device("a")]);
   });
 });

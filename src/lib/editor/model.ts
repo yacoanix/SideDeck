@@ -3,6 +3,7 @@
 import type {
   Action,
   ActionKind,
+  AudioDevice,
   AutoShow,
   Button,
   Config,
@@ -33,6 +34,10 @@ export const LIMITS = {
   minDelay: 10,
   maxDelay: 10_000,
   totalDelay: 30_000,
+  maxLevel: 100,
+  audioDevices: 8,
+  deviceId: 256,
+  deviceName: 128,
 } as const;
 
 export const ACTION_KINDS: readonly ActionKind[] = [
@@ -40,6 +45,8 @@ export const ACTION_KINDS: readonly ActionKind[] = [
   "keys",
   "media",
   "micMute",
+  "volume",
+  "audioOutput",
   "folder",
   "openPage",
   "text",
@@ -60,6 +67,8 @@ export const STEP_KINDS: readonly StepKind[] = [
   "text",
   "media",
   "micMute",
+  "volume",
+  "audioOutput",
   "launch",
   "delay",
 ];
@@ -141,7 +150,9 @@ export type Field =
   | "pageId"
   | "folder"
   | "text"
-  | "steps";
+  | "steps"
+  | "level"
+  | "devices";
 
 export interface Issue {
   field: Field;
@@ -160,6 +171,61 @@ export function textIssues(text: string): Issue[] {
   return [];
 }
 
+export function volumeIssues(level: number): Issue[] {
+  return Number.isInteger(level) && level >= 0 && level <= LIMITS.maxLevel
+    ? []
+    : [{ field: "level", message: "error.volume.level" }];
+}
+
+/** One to eight distinct devices, as the PC accepts them. */
+export function deviceIssues(devices: readonly AudioDevice[]): Issue[] {
+  if (devices.length === 0) return [{ field: "devices", message: "error.audio.empty" }];
+  if (devices.length > LIMITS.audioDevices) {
+    return [{ field: "devices", message: "error.audio.size" }];
+  }
+  const fits = (text: string, max: number) =>
+    text !== "" && charCount(text) <= max && !/\p{Cc}/u.test(text);
+  const ok =
+    devices.every((d) => fits(d.id, LIMITS.deviceId) && fits(d.name, LIMITS.deviceName)) &&
+    new Set(devices.map((d) => d.id)).size === devices.length;
+  return ok ? [] : [{ field: "devices", message: "error.audio.invalid" }];
+}
+
+/** A line of the output device list. */
+export interface DeviceRow {
+  device: AudioDevice;
+  /** Place in the button's list, from 1; 0 when not chosen. */
+  order: number;
+  /** A saved device that the PC does not have right now. */
+  offline: boolean;
+}
+
+/** The connected devices followed by the chosen ones that are missing. `connected` is `null`
+ * while unknown: nothing is then reported as missing. */
+export function deviceRows(
+  connected: readonly AudioDevice[] | null,
+  chosen: readonly AudioDevice[],
+): DeviceRow[] {
+  const order = (id: string) => chosen.findIndex((d) => d.id === id) + 1;
+  const present = new Set(connected?.map((d) => d.id));
+  return [
+    ...(connected ?? []).map((device) => ({ device, order: order(device.id), offline: false })),
+    ...chosen
+      .filter((d) => !present.has(d.id))
+      .map((device) => ({ device, order: order(device.id), offline: connected !== null })),
+  ];
+}
+
+/** Adds the device at the end of the list, or takes it out. */
+export function toggleDevice(
+  chosen: readonly AudioDevice[],
+  device: AudioDevice,
+  on: boolean,
+): AudioDevice[] {
+  const rest = chosen.filter((d) => d.id !== device.id);
+  return on ? [...rest, { id: device.id, name: device.name }] : rest;
+}
+
 /** A macro step as the form holds it: every field of every kind, so switching kinds keeps them. */
 export interface StepDraft {
   /** Identifies the step in the list while it moves. */
@@ -169,6 +235,8 @@ export interface StepDraft {
   text: string;
   media: MediaKey;
   mic: MicMode;
+  level: number;
+  devices: AudioDevice[];
   target: string;
   /** One argument per line. */
   args: string;
@@ -185,6 +253,8 @@ export function newStepDraft(kind: StepKind): StepDraft {
     text: "",
     media: "playPause",
     mic: "toggle",
+    level: 50,
+    devices: [],
     target: "",
     args: "",
     cwd: "",
@@ -206,6 +276,12 @@ export function toStepDraft(step: MacroStep): StepDraft {
       break;
     case "micMute":
       draft.mic = step.mode;
+      break;
+    case "volume":
+      draft.level = step.level;
+      break;
+    case "audioOutput":
+      draft.devices = step.devices.map((d) => ({ ...d }));
       break;
     case "launch":
       draft.target = step.target;
@@ -229,6 +305,10 @@ export function toStep(draft: StepDraft): MacroStep {
       return { kind: "media", key: draft.media };
     case "micMute":
       return { kind: "micMute", mode: draft.mic };
+    case "volume":
+      return { kind: "volume", level: draft.level };
+    case "audioOutput":
+      return { kind: "audioOutput", devices: draft.devices.map((d) => ({ ...d })) };
     case "launch":
       return {
         kind: "launch",
@@ -260,6 +340,10 @@ function stepIssues(step: MacroStep): Issue[] {
         Number.isInteger(step.ms) && step.ms >= LIMITS.minDelay && step.ms <= LIMITS.maxDelay;
       return ok ? [] : [{ field: "steps", message: "error.macro.delay" }];
     }
+    case "volume":
+      return volumeIssues(step.level);
+    case "audioOutput":
+      return deviceIssues(step.devices);
     case "media":
     case "micMute":
       return [];
@@ -358,6 +442,12 @@ export function buttonIssues({ button, pageIds }: ButtonCheck): Issue[] {
         issues.push({ field: "pageId", message: "error.page.missing" });
       }
       break;
+    case "volume":
+      issues.push(...volumeIssues(action.level));
+      break;
+    case "audioOutput":
+      issues.push(...deviceIssues(action.devices));
+      break;
     case "folder":
       if (action.pages.length === 0) {
         issues.push({ field: "folder", message: "error.folder.empty" });
@@ -409,6 +499,10 @@ export function defaultAction(kind: ActionKind, pageIds: readonly string[]): Act
       return { kind, key: "playPause" };
     case "micMute":
       return { kind, mode: "toggle" };
+    case "volume":
+      return { kind, level: 50 };
+    case "audioOutput":
+      return { kind, devices: [] };
     case "folder":
       return { kind, pages: [newPage("1")] };
     case "openPage":
