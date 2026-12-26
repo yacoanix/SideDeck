@@ -279,7 +279,8 @@ WebView, and a re-pairing simply replaces the native one. When the PC revokes th
     "lhm": false,
     "afterburner": true,
     "cpuService": "ok",
-    "fpsService": "ok"
+    "fpsService": "ok",
+    "gpuExperimental": false
   }
 }
 ```
@@ -839,9 +840,38 @@ SideDeck reads what Windows and the display driver expose without drivers or adm
   hardware thermal slowdown, `limits.noLoad` = GPU idle. NVML exposes no voltage limit, so
   `limits.voltage` stays `null` unless another source provides it. NVML is initialized once; if it
   stops answering it is re-initialized after a 30 s pause.
-- **AMD GPU:** not read natively. ADLX is a C++ COM-style interface without a C ABI and ADL needs a
-  large unsafe surface that cannot be validated without AMD hardware, so AMD GPUs are covered by
-  LibreHardwareMonitor or Afterburner.
+- **Other GPUs (AMD, Intel; experimental)** through what Windows offers to any program, only while
+  NVML has no GPU to give. No vendor library is loaded and nothing is shipped:
+  - Adapter list from DXGI. Software, remote, indirect display and paravirtualized adapters are
+    ignored. A discrete GPU wins over an integrated one (the hybrid flags of laptops, else the most
+    dedicated memory), ties by LUID. The choice is kept until DXGI says the adapter list changed or
+    the adapter stops answering (then a 30 s pause), so a driver reset or removal is picked up.
+  - Load from `D3DKMTQueryStatistics`: the running time of every GPU node between two ticks, and
+    the busiest one is the load, which is what Task Manager shows (engines run in parallel, so
+    they are not added up). The first tick has no load. It gives the same figures as the
+    `GPU Engine` performance counters without their one-second setup, their dependence on the
+    counter registry or the parsing of one instance per process and engine, although a read of the
+    counters is somewhat quicker (about 1.5 ms against 4 ms with 14 nodes).
+  - Used VRAM from the same call: resident bytes of each memory segment; aperture segments are
+    system memory, the others the GPU's own. A discrete GPU shows dedicated used and total (DXGI's
+    total leaves out what the driver reserves, so it is slightly under the card's size). An
+    integrated one, meaning under 1 GiB of dedicated memory, shows dedicated plus shared for both,
+    since its small carve-out alone would look permanently full.
+  - Temperature, fan rpm and memory clock from `D3DKMTQueryAdapterInfo`
+    (`KMTQAITYPE_ADAPTERPERFDATA`, limits from `..._CAPS`), core clock from
+    `KMTQAITYPE_NODEPERFDATA` of the 3D node. They need a WDDM 2.4 driver that fills them in. 0, or
+    a value beyond the driver's limits (by over a quarter for clocks and fan), is shown as `--`.
+    The exception is a stopped fan (zero-rpm mode): when the driver states the fan's maximum speed,
+    0 rpm is a real reading and shows as 0.
+  - Not available: power in watts (Windows only has a percentage of the card's limit, which is
+    never shown as watts), fan percentage and limit reasons. Hot spot and memory temperatures are
+    not read either. Vendor libraries (ADLX for AMD, IGCL or Level Zero for Intel) could add them.
+  - While experimental, that is for a non-NVIDIA adapter, these GPU fields rank below
+    LibreHardwareMonitor and Afterburner and only fill what they leave out. `sources.gpuExperimental`
+    is true when a shown GPU value (the name aside) comes from them, and the editor then says so.
+    On an NVIDIA card read this way because NVML gives nothing, they rank as native ones.
+  - Known unknown: on hybrid laptops, polling every second may keep the discrete GPU awake. This
+    has not been measured.
 - **CPU load** (total and per hardware thread) from `NtQuerySystemInformation`
   (`SystemProcessorPerformanceInformation`): load is the busy share of the time elapsed between two
   ticks, `(kernel + user - idle) / (kernel + user)`, so the first tick has no load.
@@ -880,10 +910,12 @@ over instead of sending the missed snapshots in a burst.
 
 Each field is taken from the first source that has a value: native, then the sensor service, then
 LibreHardwareMonitor, then Afterburner (so CPU temperature/power come from the service, else LHM,
-else Afterburner). Per-thread entries are merged
-by index. The registry names are the last resort. FPS, average and 1% low come from the sensor
-service for the foreground process and from no other source. `sources` tells which
-sources currently answer; the optional ones can be disabled in `config.json`:
+else Afterburner). The exception is the GPU read through Windows from a non-NVIDIA adapter, which is
+experimental and ranks below Afterburner. Per-thread entries are merged by index. On a PC with several GPUs
+LibreHardwareMonitor or Afterburner may be looking at another one than SideDeck, and the fields
+they fill would then be that one's. The registry names are the last resort. FPS, average and 1% low
+come from the sensor service for the foreground process and from no other source. `sources` tells
+which sources currently answer; the optional ones can be disabled in `config.json`:
 
 ```json
 "sensors": { "lhmEnabled": true, "lhmPort": 8085, "afterburnerEnabled": true }

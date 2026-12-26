@@ -35,6 +35,8 @@ export interface Sources {
   afterburner: boolean;
   cpuService: CpuServiceState;
   fpsService: FpsServiceState;
+  /** Some GPU value comes from Windows' own reading of an AMD or Intel GPU: experimental. */
+  gpuExperimental: boolean;
 }
 
 export type PawnIoState = "missing" | "outdated" | "current";

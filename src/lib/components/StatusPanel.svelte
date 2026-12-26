@@ -89,6 +89,9 @@
         {available(status.sources.lhm)}, {t("status.afterburner")}
         {available(status.sources.afterburner)}
       </li>
+      {#if status.sources.gpuExperimental}
+        <li class="muted">{t("status.gpuExperimental")}</li>
+      {/if}
       <li>
         {t("status.cpuService")}: {t(`status.cpuService.${status.sources.cpuService}`)}
         {#if experimentalCpu(status.sources, status.intelCpu)}

@@ -200,7 +200,7 @@ export const es: Record<MessageKey, string> = {
   "status.lhm": "LibreHardwareMonitor",
   "settings.sensors": "Fuentes de sensores",
   "settings.sensors.native":
-    "Lo básico de GPU y CPU lo lee SideDeck por sí mismo; las fuentes de abajo solo rellenan huecos y son opcionales.",
+    "Lo básico de GPU y CPU lo lee SideDeck por sí mismo; las fuentes de abajo son opcionales y rellenan huecos. En GPU AMD e Intel se usan primero sus valores.",
   "settings.sensors.lhm": "LibreHardwareMonitor (temperatura y consumo de la CPU)",
   "settings.sensors.lhmPort": "Puerto del servidor web de LibreHardwareMonitor",
   "settings.sensors.afterburner": "MSI Afterburner",
@@ -232,6 +232,7 @@ export const es: Record<MessageKey, string> = {
   "status.cpuService.ok": "correcto",
   "status.cpuService.appOutdated": "más nuevo que esta app: actualiza SideDeck",
   "status.cpuExperimental": "experimental en Intel",
+  "status.gpuExperimental": "Las lecturas de GPU son experimentales en AMD e Intel",
   "status.fpsService": "FPS en juego",
   "status.fpsService.notInstalled": "servicio de sensores no instalado",
   "status.fpsService.stopped": "el servicio de sensores está parado",

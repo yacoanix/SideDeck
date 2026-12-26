@@ -1,18 +1,20 @@
 //! Sensor snapshot: hardware readings merged per field from SideDeck's own readers (NVML, Windows
-//! counters), the sensor service (CPU and frame rates), the optional LibreHardwareMonitor web
-//! server and MSI Afterburner, and the driverless system readings (disk, network, uptime),
-//! sampled once per second.
+//! GPU statistics and counters), the sensor service (CPU and frame rates), the optional
+//! LibreHardwareMonitor web server and MSI Afterburner, and the driverless system readings (disk,
+//! network, uptime), sampled once per second.
 
 pub mod afterburner;
 pub mod catalog;
 mod cpu;
 mod gate;
+mod gpu_generic;
 pub mod lhm;
 mod nvml;
 mod perf;
 pub mod service;
 pub mod setup;
 pub mod system;
+mod wddm;
 mod win;
 mod winsys;
 
@@ -139,6 +141,9 @@ pub struct Sources {
     pub cpu_service: ServiceState,
     /// The same service's frame measurements.
     pub fps_service: FpsService,
+    /// Some GPU value shown is Windows' own reading of a non-NVIDIA adapter, which is
+    /// experimental.
+    pub gpu_experimental: bool,
 }
 
 /// Device names that do not change while the app runs.
@@ -279,7 +284,8 @@ impl Cpu {
 }
 
 /// Merges the sources per field. `layers` is ordered by priority (native, sensor service,
-/// LibreHardwareMonitor, Afterburner): the first source that has a value for a field wins. Pure.
+/// LibreHardwareMonitor, Afterburner): the first source that has a value for a field wins.
+/// [`build_snapshot`] ranks the experimental GPU readings below all of them. Pure.
 pub fn merge(layers: &[&Partial]) -> Partial {
     let mut out = Partial::default();
     for layer in layers {
@@ -349,6 +355,9 @@ fn to_fps(own: Option<&OwnFps>) -> Fps {
 /// disabled.
 pub struct Readings<'a> {
     pub native: Option<&'a Partial>,
+    /// The native GPU readings are the vendor-neutral ones of a non-NVIDIA adapter, which only
+    /// fill what the other sources leave out.
+    pub gpu_experimental: bool,
     pub service: Option<&'a Partial>,
     pub service_state: ServiceState,
     pub fps_state: FpsService,
@@ -363,13 +372,28 @@ pub struct Readings<'a> {
 pub fn build_snapshot(r: &Readings, names: &Names, ram: Option<(u64, u64)>) -> Snapshot {
     let mahm = r.mahm.map(Partial::from_mahm);
     let empty = Partial::default();
+    let mut native = r.native.cloned().unwrap_or_default();
+    // While experimental, the GPU half of the native readings goes last.
+    let experimental = if r.gpu_experimental {
+        std::mem::take(&mut native.gpu)
+    } else {
+        Gpu::default()
+    };
     let layers = [
-        r.native.unwrap_or(&empty),
+        &native,
         r.service.unwrap_or(&empty),
         r.lhm.unwrap_or(&empty),
         mahm.as_ref().unwrap_or(&empty),
     ];
     let mut merged = merge(&layers);
+    let proven = merged.gpu.clone();
+    merged.gpu.fill_from(&experimental);
+    // A name is not a reading: it alone does not call for the notice.
+    let gpu_experimental = merged.gpu
+        != Gpu {
+            name: merged.gpu.name.clone(),
+            ..proven
+        };
     // The registry names are the last resort, so a GPU that no source names still has one.
     merged.gpu.name = merged.gpu.name.or_else(|| names.gpu.clone());
     merged.cpu.name = merged.cpu.name.or_else(|| names.cpu.clone());
@@ -389,6 +413,7 @@ pub fn build_snapshot(r: &Readings, names: &Names, ram: Option<(u64, u64)>) -> S
             afterburner: r.mahm.is_some(),
             cpu_service: r.service_state,
             fps_service: r.fps_state,
+            gpu_experimental,
         },
     }
 }
@@ -398,6 +423,8 @@ struct Sampler {
     config: SensorsConfig,
     names: Names,
     nvml: nvml::Nvml,
+    /// Read only while NVML has no GPU to give.
+    wddm: wddm::Wddm,
     cpu: cpu::CpuReader,
     service: service::Source,
     lhm: lhm::Source,
@@ -420,6 +447,7 @@ impl Sampler {
                 gpu: win::gpu_name(),
             },
             nvml: nvml::Nvml::default(),
+            wddm: wddm::Wddm::default(),
             cpu: cpu::CpuReader::default(),
             service: service::Source::default(),
             lhm: lhm::Source::default(),
@@ -457,9 +485,22 @@ impl Sampler {
         })
     }
 
+    /// The NVIDIA GPU through NVML, else whatever GPU Windows can report on. The second value
+    /// says that the reading is the experimental one.
+    fn gpu(&mut self) -> (Option<Gpu>, bool) {
+        if let Some(gpu) = self.nvml.read() {
+            self.wddm.release();
+            return (Some(gpu), false);
+        }
+        match self.wddm.read() {
+            Some((gpu, vendor)) => (Some(gpu), vendor != gpu_generic::VENDOR_NVIDIA),
+            None => (None, false),
+        }
+    }
+
     /// Reads every enabled source once and builds a snapshot.
     fn sample(&mut self) -> Snapshot {
-        let gpu = self.nvml.read();
+        let (gpu, gpu_experimental) = self.gpu();
         let cpu = self.cpu.read();
         let native = (gpu.is_some() || cpu.is_some()).then(|| Partial {
             gpu: gpu.unwrap_or_default(),
@@ -489,6 +530,7 @@ impl Sampler {
         build_snapshot(
             &Readings {
                 native: native.as_ref(),
+                gpu_experimental,
                 service: service.cpu.as_ref(),
                 service_state: service.cpu_state,
                 fps_state: service.fps_state,
@@ -595,6 +637,7 @@ mod tests {
     ) -> Readings<'a> {
         Readings {
             native,
+            gpu_experimental: false,
             service: None,
             service_state: ServiceState::NotInstalled,
             fps_state: FpsService::NotInstalled,
@@ -780,6 +823,82 @@ mod tests {
         assert_eq!(snap.cpu.cores[1].load, Some(12.0));
         assert_eq!(snap.cpu.name.as_deref(), Some("Test CPU"));
         assert!(snap.sources.native && snap.sources.lhm && snap.sources.afterburner);
+    }
+
+    /// What the reader of a non-NVIDIA GPU delivers, next to the native CPU readings.
+    fn generic() -> Partial {
+        Partial {
+            gpu: Gpu {
+                name: Some("Generic GPU".into()),
+                temp: Some(70.0),
+                load: Some(80.0),
+                vram_total: Some(4096.0),
+                fan_rpm: Some(0.0),
+                ..Gpu::default()
+            },
+            cpu: native().cpu,
+        }
+    }
+
+    fn experimental_snapshot(lhm: Option<&Partial>, mahm: Option<&MahmData>) -> Snapshot {
+        let generic = generic();
+        let r = Readings {
+            gpu_experimental: true,
+            ..readings(Some(&generic), lhm, mahm)
+        };
+        build_snapshot(&r, &names(), None)
+    }
+
+    #[test]
+    fn experimental_gpu_readings_give_way_to_afterburner() {
+        let data = sample_data();
+        let snap = experimental_snapshot(None, Some(&data));
+        assert_eq!(snap.gpu.name.as_deref(), Some("Afterburner GPU"));
+        assert_eq!(snap.gpu.temp, Some(45.0));
+        assert_eq!(snap.gpu.load, Some(12.0));
+        assert_eq!(snap.gpu.vram_total, Some(8192.0));
+        assert_eq!(snap.gpu.fan_rpm, Some(1001.0));
+        // Afterburner has everything the generic reading had, so nothing of it is shown.
+        assert!(!snap.sources.gpu_experimental);
+        // The native CPU readings keep their priority.
+        assert_eq!(snap.cpu.load, Some(11.0));
+        assert!(snap.sources.native);
+    }
+
+    #[test]
+    fn experimental_gpu_readings_fill_only_the_gaps() {
+        let lhm = lhm_partial();
+        let snap = experimental_snapshot(Some(&lhm), None);
+        assert_eq!(snap.gpu.name.as_deref(), Some("LHM GPU"));
+        assert_eq!(snap.gpu.temp, Some(51.0));
+        assert_eq!(snap.gpu.fan_rpm, Some(1200.0));
+        assert_eq!(snap.gpu.load, Some(80.0));
+        assert_eq!(snap.gpu.vram_total, Some(4096.0));
+        assert!(snap.sources.gpu_experimental);
+    }
+
+    #[test]
+    fn experimental_gpu_readings_stand_alone() {
+        let snap = experimental_snapshot(None, None);
+        assert_eq!(snap.gpu, generic().gpu);
+        assert!(snap.sources.gpu_experimental);
+        // A name by itself is not worth a notice.
+        let mut name_only = Partial::default();
+        name_only.gpu.name = Some("Generic GPU".into());
+        let r = Readings {
+            gpu_experimental: true,
+            ..readings(Some(&name_only), None, None)
+        };
+        assert!(!build_snapshot(&r, &names(), None).sources.gpu_experimental);
+    }
+
+    #[test]
+    fn nvidia_readings_stay_first() {
+        let (n, l, data) = (native(), lhm_partial(), sample_data());
+        let snap = build_snapshot(&readings(Some(&n), Some(&l), Some(&data)), &names(), None);
+        assert_eq!(snap.gpu.temp, Some(50.0));
+        assert_eq!(snap.gpu.load, Some(20.0));
+        assert!(!snap.sources.gpu_experimental);
     }
 
     #[test]
