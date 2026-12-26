@@ -160,6 +160,12 @@ export const en = {
   "settings.theme.racing": "Racing",
   "settings.theme.oled": "Higher burn-in risk on OLED screens.",
   "settings.theme.hint": "Applies to the tablet panel after you save.",
+  "settings.brightness": "Tablet brightness",
+  "settings.brightness.own": "Use the tablet's own brightness",
+  "settings.brightness.fixed": "Fixed brightness",
+  "settings.brightness.level": "Brightness level",
+  "settings.brightness.hint":
+    "Applies only while SideDeck is shown on the Android app. The screen still dims while the PC is locked.",
   "settings.animation": "Panel animation",
   "settings.animation.continuous": "Continuous (1 s, smooth needles and rolling numbers)",
   "settings.animation.smooth": "Smooth (short, lighter on the tablet)",

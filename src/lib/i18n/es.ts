@@ -164,6 +164,12 @@ export const es: Record<MessageKey, string> = {
   "settings.theme.racing": "Competición",
   "settings.theme.oled": "Más riesgo de quemado en pantallas OLED.",
   "settings.theme.hint": "Se aplica al panel de la tablet al guardar.",
+  "settings.brightness": "Brillo de la tablet",
+  "settings.brightness.own": "Usar el brillo de la propia tablet",
+  "settings.brightness.fixed": "Brillo fijo",
+  "settings.brightness.level": "Nivel de brillo",
+  "settings.brightness.hint":
+    "Solo se aplica mientras se muestra SideDeck en la app de Android. La pantalla se sigue oscureciendo con el PC bloqueado.",
   "settings.animation": "Animación del panel",
   "settings.animation.continuous": "Continua (1 s, agujas suaves y números rodando)",
   "settings.animation.smooth": "Suave (corta, más ligera para la tablet)",

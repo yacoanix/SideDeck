@@ -21,6 +21,9 @@
     onreplaced,
   }: { config: Config; dirty: boolean; onreplaced: () => Promise<void> } = $props();
 
+  const MIN_BRIGHTNESS = 10;
+  const DEFAULT_BRIGHTNESS = 60;
+
   // The page the theme pictures draw: the first one with gauges.
   const sample = $derived(config.pages.find((p) => p.indicators.length > 0) ?? config.pages[0]);
 
@@ -113,6 +116,42 @@
       </label>
     {/each}
     <p class="muted">{t("settings.animation.hint")}</p>
+  </fieldset>
+
+  <fieldset>
+    <legend>{t("settings.brightness")}</legend>
+    <label class="inline">
+      <input
+        type="radio"
+        name="brightness"
+        checked={config.panelBrightness == null}
+        onchange={() => (config.panelBrightness = undefined)}
+      />
+      {t("settings.brightness.own")}
+    </label>
+    <label class="inline">
+      <input
+        type="radio"
+        name="brightness"
+        checked={config.panelBrightness != null}
+        onchange={() => (config.panelBrightness = DEFAULT_BRIGHTNESS)}
+      />
+      {t("settings.brightness.fixed")}
+    </label>
+    {#if config.panelBrightness != null}
+      <label class="inline">
+        <input
+          type="range"
+          min={MIN_BRIGHTNESS}
+          max="100"
+          step="5"
+          aria-label={t("settings.brightness.level")}
+          bind:value={config.panelBrightness}
+        />
+        <output>{config.panelBrightness} %</output>
+      </label>
+    {/if}
+    <p class="muted">{t("settings.brightness.hint")}</p>
   </fieldset>
 
   <fieldset>
