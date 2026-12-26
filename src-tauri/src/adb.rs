@@ -378,7 +378,7 @@ mod tests {
     };
 
     fn listing(state: &str) -> Vec<(String, String)> {
-        vec![("R9PT510KW8R".to_owned(), state.to_owned())]
+        vec![("EXAMPLE0001".to_owned(), state.to_owned())]
     }
 
     /// Connections after one listing with the device online.
@@ -418,10 +418,10 @@ mod tests {
     fn opens_once_per_connection_even_if_a_step_fails() {
         let start = Instant::now();
         let mut connections = connected(start);
-        assert!(connections.take_open("R9PT510KW8R", READY, Instant::now()));
+        assert!(connections.take_open("EXAMPLE0001", READY, Instant::now()));
         // The result of the commands is never fed back, so later polls stay quiet.
         connections.observe(&listing("device"), start + POLL_INTERVAL);
-        assert!(!connections.take_open("R9PT510KW8R", READY, Instant::now()));
+        assert!(!connections.take_open("EXAMPLE0001", READY, Instant::now()));
     }
 
     #[test]
@@ -431,9 +431,9 @@ mod tests {
             locked: true,
             ..READY
         };
-        assert!(!connections.take_open("R9PT510KW8R", locked, Instant::now()));
-        assert!(!connections.take_open("R9PT510KW8R", locked, Instant::now()));
-        assert!(connections.take_open("R9PT510KW8R", READY, Instant::now()));
+        assert!(!connections.take_open("EXAMPLE0001", locked, Instant::now()));
+        assert!(!connections.take_open("EXAMPLE0001", locked, Instant::now()));
+        assert!(connections.take_open("EXAMPLE0001", READY, Instant::now()));
     }
 
     #[test]
@@ -443,8 +443,8 @@ mod tests {
             reversed: false,
             ..READY
         };
-        assert!(!connections.take_open("R9PT510KW8R", failed, Instant::now()));
-        assert!(connections.take_open("R9PT510KW8R", READY, Instant::now()));
+        assert!(!connections.take_open("EXAMPLE0001", failed, Instant::now()));
+        assert!(connections.take_open("EXAMPLE0001", READY, Instant::now()));
     }
 
     #[test]
@@ -460,8 +460,8 @@ mod tests {
             },
         ] {
             let mut connections = connected(Instant::now());
-            assert!(!connections.take_open("R9PT510KW8R", skipped, Instant::now()));
-            assert!(!connections.take_open("R9PT510KW8R", READY, Instant::now()));
+            assert!(!connections.take_open("EXAMPLE0001", skipped, Instant::now()));
+            assert!(!connections.take_open("EXAMPLE0001", READY, Instant::now()));
         }
     }
 
@@ -469,26 +469,26 @@ mod tests {
     fn flapping_states_and_short_absences_are_the_same_connection() {
         let start = Instant::now();
         let mut connections = connected(start);
-        assert!(connections.take_open("R9PT510KW8R", READY, Instant::now()));
+        assert!(connections.take_open("EXAMPLE0001", READY, Instant::now()));
         let second = Duration::from_secs(1);
         connections.observe(&listing("offline"), start + 3 * second);
         connections.observe(&listing("unauthorized"), start + 6 * second);
         connections.observe(&[], start + 9 * second);
         connections.observe(&[], start + 9 * second + RECONNECT_GRACE - second);
         connections.observe(&listing("device"), start + 60 * second);
-        assert!(!connections.take_open("R9PT510KW8R", READY, Instant::now()));
+        assert!(!connections.take_open("EXAMPLE0001", READY, Instant::now()));
     }
 
     #[test]
     fn a_real_reconnection_opens_again() {
         let start = Instant::now();
         let mut connections = connected(start);
-        assert!(connections.take_open("R9PT510KW8R", READY, Instant::now()));
+        assert!(connections.take_open("EXAMPLE0001", READY, Instant::now()));
         connections.observe(&[], start + POLL_INTERVAL);
         connections.observe(&[], start + POLL_INTERVAL + RECONNECT_GRACE);
-        assert!(!connections.take_open("R9PT510KW8R", READY, Instant::now()));
+        assert!(!connections.take_open("EXAMPLE0001", READY, Instant::now()));
         connections.observe(&listing("device"), start + 2 * RECONNECT_GRACE);
-        assert!(connections.take_open("R9PT510KW8R", READY, Instant::now()));
+        assert!(connections.take_open("EXAMPLE0001", READY, Instant::now()));
     }
 
     #[test]
@@ -497,7 +497,7 @@ mod tests {
         let mut connections = Connections::default();
         connections.observe(&listing("unauthorized"), start);
         connections.observe(&listing("device"), start + POLL_INTERVAL);
-        assert!(connections.take_open("R9PT510KW8R", READY, Instant::now()));
+        assert!(connections.take_open("EXAMPLE0001", READY, Instant::now()));
     }
 
     #[test]
@@ -536,7 +536,7 @@ mod tests {
 
     #[test]
     fn an_unanswered_check_is_retried_a_few_times_after_a_pause() {
-        let serial = "R9PT510KW8R";
+        let serial = "EXAMPLE0001";
         let mut now = Instant::now();
         let mut connections = connected(now);
         for _ in 1..MAX_APP_CHECKS {
@@ -556,24 +556,24 @@ mod tests {
     fn a_retry_still_waits_for_the_unlock() {
         let now = Instant::now();
         let mut connections = connected(now);
-        assert!(connections.take_open("R9PT510KW8R", READY, now));
-        connections.check_failed("R9PT510KW8R", now);
+        assert!(connections.take_open("EXAMPLE0001", READY, now));
+        connections.check_failed("EXAMPLE0001", now);
         let locked = OpenConditions {
             locked: true,
             ..READY
         };
         let later = now + APP_CHECK_RETRY;
-        assert!(!connections.take_open("R9PT510KW8R", locked, later));
-        assert!(connections.take_open("R9PT510KW8R", READY, later));
+        assert!(!connections.take_open("EXAMPLE0001", locked, later));
+        assert!(connections.take_open("EXAMPLE0001", READY, later));
     }
 
     #[test]
     fn parses_device_list() {
-        let out = "* daemon not running; starting now at tcp:5037\n* daemon started successfully\nList of devices attached\nR9PT510KW8R\tdevice\n192.168.1.5:5555\tunauthorized\nemulator-5554\toffline\n\n";
+        let out = "* daemon not running; starting now at tcp:5037\n* daemon started successfully\nList of devices attached\nEXAMPLE0001\tdevice\n192.168.1.5:5555\tunauthorized\nemulator-5554\toffline\n\n";
         assert_eq!(
             parse_devices(out),
             vec![
-                ("R9PT510KW8R".to_owned(), "device".to_owned()),
+                ("EXAMPLE0001".to_owned(), "device".to_owned()),
                 ("192.168.1.5:5555".to_owned(), "unauthorized".to_owned()),
                 ("emulator-5554".to_owned(), "offline".to_owned()),
             ]
@@ -591,7 +591,7 @@ mod tests {
         assert!(!is_valid_serial("a b"));
         assert!(!is_valid_serial("x;rm"));
         assert!(!is_valid_serial(""));
-        assert!(is_valid_serial("R9PT510KW8R"));
+        assert!(is_valid_serial("EXAMPLE0001"));
         assert_eq!(parse_devices("evil&calc\tdevice\n").len(), 0);
     }
 }
