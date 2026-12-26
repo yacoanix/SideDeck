@@ -14,6 +14,7 @@
 //! still need a valid token or pairing code.
 
 use crate::actions::macros::{self, MacroRuns, MacroStep};
+use crate::actions::typing;
 use crate::actions::{self, Action, Executor};
 use crate::assets;
 use crate::config::Config;
@@ -460,8 +461,9 @@ pub async fn press(config: &Config, executor: &Arc<dyn Executor>, id: &str) -> P
         };
     };
     let exec = executor.clone();
+    let limit = typing::time_limit(&action, ACTION_TIMEOUT);
     let run = tokio::task::spawn_blocking(move || actions::execute(exec.as_ref(), &action));
-    match tokio::time::timeout(ACTION_TIMEOUT, run).await {
+    match tokio::time::timeout(limit, run).await {
         Ok(Ok(Ok(outcome))) => PressReply {
             ack: ack(id, None),
             mic_muted: outcome.mic_muted,
@@ -765,6 +767,17 @@ async fn client(
                             });
                             continue;
                         }
+                        if let Some(Action::Text { .. }) = action {
+                            // Typing takes seconds, so it gets its own task too. The keyboard
+                            // answers `busy` to anything else until it ends.
+                            let (state, config, tx) =
+                                (state.clone(), config.clone(), macro_tx.clone());
+                            tokio::spawn(async move {
+                                let reply = press(&config, &state.executor, &id).await;
+                                let _ = tx.send(reply);
+                            });
+                            continue;
+                        }
                         press(&config, &state.executor, &id).await
                     };
                     if !send_reply(&mut socket, reply, &mut last_mic).await {
@@ -789,7 +802,11 @@ mod tests {
     use tokio::sync::watch;
     use tokio_rustls::client::TlsStream;
 
+    use crate::actions::keys::{KeyEvent, TextStroke};
     use crate::actions::tests::Fake;
+    use crate::actions::typing::Keyboard;
+    use crate::actions::typing::tests::Recorder;
+    use crate::actions::{ActionError, MicMode, SystemCommand};
 
     fn fake() -> (Arc<Fake>, Arc<dyn Executor>) {
         let fake = Arc::new(Fake::default());
@@ -1443,6 +1460,86 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(2000)).await;
         assert_eq!(calls(&fake).len(), 2, "the macro did not finish");
         assert!(state.macros.try_start("mac").is_some());
+    }
+
+    /// The fake executor behind a real [`Keyboard`] that types slowly into a recorder.
+    struct SlowTypist {
+        other: Fake,
+        keyboard: Keyboard,
+        typed: Recorder,
+    }
+
+    impl Executor for SlowTypist {
+        fn launch(
+            &self,
+            target: &str,
+            args: &[String],
+            cwd: Option<&str>,
+        ) -> Result<(), ActionError> {
+            self.other.launch(target, args, cwd)
+        }
+        fn send_keys(&self, events: &[KeyEvent]) -> Result<(), ActionError> {
+            self.keyboard.keys(|| self.other.send_keys(events))
+        }
+        fn send_text(&self, strokes: &[TextStroke]) -> Result<(), ActionError> {
+            self.keyboard.text(&self.typed, strokes)
+        }
+        fn system(&self, command: SystemCommand) -> Result<(), ActionError> {
+            self.other.system(command)
+        }
+        fn mic(&self, mode: MicMode) -> Result<bool, ActionError> {
+            self.other.mic(mode)
+        }
+        fn mic_muted(&self) -> Option<bool> {
+            self.other.mic_muted()
+        }
+    }
+
+    #[tokio::test]
+    async fn typing_blocks_nothing_and_refuses_other_keyboard_presses() {
+        let typist = Arc::new(SlowTypist {
+            other: Fake::default(),
+            keyboard: Keyboard::default(),
+            typed: Recorder {
+                real_pause: Duration::from_millis(100),
+                ..Recorder::default()
+            },
+        });
+        let (port, state, _fp) = start_with(typist.clone()).await;
+        let (_id, token) = lock(&state.devices).add("Tablet", 0).unwrap();
+        let mut config: Config = serde_json::from_str(
+            r#"{"pages":[{"id":"p","name":"P","columns":2,"rows":1,"buttons":[
+              {"id":"txt","label":"t","action":{"kind":"text","text":"abcdefghijklmnopqrstuvwxy"}},
+              {"id":"vol","label":"v","action":{"kind":"media","key":"volumeUp"}}]}]}"#,
+        )
+        .unwrap();
+        config.port = port;
+        state.config_tx.send_replace(Arc::new(config.clone()));
+        let mut ws = ws_connect(port, &token).await;
+        messages(&mut ws).await;
+        let busy =
+            |id: &str| serde_json::json!({ "type": "ack", "id": id, "ok": false, "code": "busy" });
+
+        // 25 characters with 100 ms pauses: about 2.4 s of typing.
+        send_text(&mut ws, r#"{"type":"press","id":"txt"}"#).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        send_text(&mut ws, r#"{"type":"press","id":"txt"}"#).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        send_text(&mut ws, r#"{"type":"press","id":"vol"}"#).await;
+        state.config_tx.send_replace(Arc::new(config));
+        let got = messages(&mut ws).await;
+        assert!(got.iter().any(|m| m["type"] == "layout"), "{got:?}");
+        let acks: Vec<_> = got.into_iter().filter(|m| m["type"] == "ack").collect();
+        assert_eq!(acks, [busy("txt"), busy("vol")]);
+
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        let got = messages(&mut ws).await;
+        assert!(
+            got.iter().any(|m| m["id"] == "txt" && m["ok"] == true),
+            "{got:?}"
+        );
+        assert_eq!(typist.typed.batches.lock().unwrap().len(), 25);
+        assert!(calls(&typist.other).is_empty(), "the refused press ran");
     }
 
     #[tokio::test]

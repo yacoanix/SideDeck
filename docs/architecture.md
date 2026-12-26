@@ -299,7 +299,7 @@ still acks `ok`. Everything is defined on the PC; the device only sends the butt
 | `micMute`  | `mode`: `toggle\|mute\|unmute`                                       | Core Audio `IAudioEndpointVolume` of the default capture devices (communications and console) on a dedicated COM thread |
 | `folder`   | `pages`: list of pages                                               | opens nested pages on the panel (first page), max depth 3                                                               |
 | `openPage` | `pageId`                                                             | jumps to a top-level or folder page by id                                                                               |
-| `text`     | `text`                                                               | typed with `SendInput` (`KEYEVENTF_UNICODE`), 1-1000 characters; newline is Enter, tab is Tab, no other controls        |
+| `text`     | `text`                                                               | typed one character at a time (see below), 1-1000 characters; newline is Enter, tab is Tab, no other controls           |
 | `system`   | `command`: `lock\|sleep\|displayOff\|restart\|shutdown`              | Win32 calls, no shell, no admin; applications are never forced to close                                                 |
 | `macro`    | `steps`: 1-20 steps                                                  | `keys`, `text`, `media`, `micMute`, `launch` or `delay` (`ms` 10-10000, 30 s in total); no nesting or navigation        |
 
@@ -313,10 +313,24 @@ only, never targets or arguments). Duplicate button or page ids are dropped as w
 
 **Macros** run in order on their own task and stop at the first failing step, whose code is the `ack`. The `ack`
 arrives when the macro ends; meanwhile the connection keeps getting sensors and serving presses. The 5 s limit
-applies to each step, not to the delays or the whole macro. One button's macro never runs twice at once (`busy`,
+applies to each step (a `text` step also gets its typing time), not to the delays or the whole
+macro. One button's macro never runs twice at once (`busy`,
 across all devices). A started macro finishes even if the device disconnects, is revoked or Wi-Fi mode stops;
-quitting SideDeck drops it at its next pause. Each step presses and releases its keys in a single `SendInput`
+quitting SideDeck drops it at its next pause. Each step releases the keys it presses in the same `SendInput`
 call, so no key stays held down between steps.
+
+**Typing.** A text is sent one character per `SendInput` call (press and release together, both halves of a
+surrogate pair in the same call) with 10 ms between characters: sent in one batch, a slow reader can repeat the
+newest character instead of each one. 1000 characters take 10 s or more. A `text` button therefore runs on its own
+task like a macro: its `ack` arrives when it ends, the 5 s limit grows with the length, and it goes on if the
+device disconnects. While a text is being typed, from a button or a macro step, every other keyboard action
+(`keys`, `media`, `text`) from any device is refused with `busy` and not queued; a macro that meets this stops at
+that step. Typing goes to the window in front when it starts: if another window, or none, is in front before any
+character, it stops with `failed`, also when an Enter or Tab of the text itself caused the change. The one
+exception is the Start menu, which hands the foreground to search when typing starts (so `win`, delay, text,
+`enter` works): if the text started in `StartMenuExperienceHost.exe`, the foreground may move once to
+`SearchHost.exe`, with up to 500 ms without a window (nothing is typed meanwhile). Both are told by their full
+path under the Windows folder's `SystemApps`; a process that cannot be read gets no exception.
 
 **System commands.** `lock` is `LockWorkStation`; `sleep` is `SetSuspendState` (sent 300 ms late so the `ack` gets
 out first); `displayOff` posts `SC_MONITORPOWER` without waiting for any window; `restart` and `shutdown` are
@@ -867,6 +881,7 @@ Source names seen: `GPU temperature`, `GPU usage`, `FB usage`, `VID usage`, `BUS
   `0x5B-0x5D`, `0x2C`, `0x6F`, `0x90`, `0xA3`, `0xA5`, `0xA6-0xB3`.
 - Media virtual keys: play/pause `0xB3`, next `0xB0`, previous `0xB1`, stop `0xB2`, volume up `0xAF`,
   volume down `0xAE`, mute `0xAD`.
+- Text is `KEYEVENTF_UNICODE` (`VK_PACKET`), one character per `SendInput` call with a pause in between.
 - The `INPUT` struct is 40 bytes on x64; the union must include `MOUSEINPUT` to get that size.
 
 ## Updater

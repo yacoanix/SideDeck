@@ -7,10 +7,13 @@ mod system;
 
 use super::keys::{KeyEvent, TextStroke};
 use super::launch::join_args;
+use super::typing::{Keyboard, Sink, WindowKind, window_kind};
 use super::{ActionError, Executor, MicMode, SystemCommand};
+use crate::sensors::{process_name, process_path, windows_dir};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
+use windows::Win32::Foundation::HWND;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
     IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture, eCommunications, eConsole,
@@ -26,7 +29,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::{
     SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
 };
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, GetWindowThreadProcessId, SW_SHOWNORMAL,
+};
 use windows::core::{PCWSTR, w};
 
 /// How long a mic request may wait for the audio thread.
@@ -69,6 +74,7 @@ fn send_inputs(inputs: &[INPUT]) -> Result<(), ActionError> {
 #[derive(Default)]
 pub struct WinExecutor {
     mic: OnceLock<Mutex<Sender<MicRequest>>>,
+    keyboard: Keyboard,
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -131,10 +137,31 @@ impl Executor for WinExecutor {
                 }
             })
             .collect();
-        send_inputs(&inputs)
+        self.keyboard.keys(|| send_inputs(&inputs))
     }
 
     fn send_text(&self, strokes: &[TextStroke]) -> Result<(), ActionError> {
+        self.keyboard.text(&Desktop, strokes)
+    }
+
+    fn system(&self, command: SystemCommand) -> Result<(), ActionError> {
+        system::run(command)
+    }
+
+    fn mic(&self, mode: MicMode) -> Result<bool, ActionError> {
+        self.mic_request(Some(mode)).ok_or(ActionError::Failed)
+    }
+
+    fn mic_muted(&self) -> Option<bool> {
+        self.mic_request(None)
+    }
+}
+
+/// The real keyboard and foreground window, for typing.
+struct Desktop;
+
+impl Sink for Desktop {
+    fn send(&self, strokes: &[TextStroke]) -> Result<(), ActionError> {
         let inputs: Vec<INPUT> = strokes
             .iter()
             .map(|s| {
@@ -169,16 +196,31 @@ impl Executor for WinExecutor {
         send_inputs(&inputs)
     }
 
-    fn system(&self, command: SystemCommand) -> Result<(), ActionError> {
-        system::run(command)
+    fn foreground(&self) -> usize {
+        // SAFETY: plain query; the handle is only compared, never dereferenced.
+        unsafe { GetForegroundWindow() }.0 as usize
     }
 
-    fn mic(&self, mode: MicMode) -> Result<bool, ActionError> {
-        self.mic_request(Some(mode)).ok_or(ActionError::Failed)
+    fn kind(&self, window: usize) -> WindowKind {
+        let mut pid = 0u32;
+        // SAFETY: a plain query with a valid out pointer; a window that is gone leaves it 0.
+        unsafe { GetWindowThreadProcessId(HWND(window as *mut _), Some(&mut pid)) };
+        // Only a process with one of the two names is opened, so that games never are.
+        let shell = pid != 0
+            && process_name(pid).is_some_and(|name| {
+                ["StartMenuExperienceHost.exe", "SearchHost.exe"]
+                    .iter()
+                    .any(|wanted| name.eq_ignore_ascii_case(wanted))
+            });
+        let image = shell.then(|| process_path(pid)).flatten();
+        match (image, windows_dir()) {
+            (Some(image), Some(windows)) => window_kind(&image, &windows),
+            _ => WindowKind::Other,
+        }
     }
 
-    fn mic_muted(&self) -> Option<bool> {
-        self.mic_request(None)
+    fn pause(&self, duration: Duration) {
+        std::thread::sleep(duration);
     }
 }
 
