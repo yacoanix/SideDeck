@@ -10,6 +10,7 @@
 pub mod keys;
 pub mod launch;
 pub mod macros;
+pub mod typing;
 pub mod win;
 
 use crate::config::Page;
@@ -141,6 +142,8 @@ pub enum ActionError {
     Failed,
     /// A macro step did not return in time.
     Timeout,
+    /// A text is being typed, so the keyboard takes nothing else.
+    Busy,
 }
 
 impl ActionError {
@@ -149,6 +152,7 @@ impl ActionError {
             Self::Invalid => "invalid",
             Self::Failed => "failed",
             Self::Timeout => "timeout",
+            Self::Busy => "busy",
         }
     }
 }

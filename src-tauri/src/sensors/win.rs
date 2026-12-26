@@ -21,7 +21,12 @@ use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_QWORD, RRF_RT_REG_SZ,
     RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
 };
-use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+use windows::Win32::System::SystemInformation::{
+    GetSystemWindowsDirectoryW, GlobalMemoryStatusEx, MEMORYSTATUSEX,
+};
+use windows::Win32::System::Threading::{
+    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongW,
     GetWindowRect, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible, IsZoomed,
@@ -183,6 +188,35 @@ pub fn process_names() -> Vec<(u32, String)> {
         true
     });
     all
+}
+
+/// Full image path of a process; `None` when it may not be queried.
+pub fn process_path(pid: u32) -> Option<String> {
+    let mut path = [0u16; 1024];
+    let mut len = path.len() as u32;
+    // SAFETY: the handle only allows limited queries and is closed; `len` is the buffer's size.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let queried = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(path.as_mut_ptr()),
+            &mut len,
+        );
+        let _ = CloseHandle(process);
+        queried.ok()?;
+    }
+    Some(String::from_utf16_lossy(path.get(..len as usize)?))
+}
+
+/// The Windows folder, e.g. `C:\Windows`.
+pub fn windows_dir() -> Option<String> {
+    let mut path = [0u16; 260];
+    // SAFETY: the buffer is passed with its length.
+    let len = unsafe { GetSystemWindowsDirectoryW(Some(&mut path)) } as usize;
+    // A longer result than the buffer is the size it would need.
+    let path = path.get(..len).filter(|p| !p.is_empty())?;
+    Some(String::from_utf16_lossy(path))
 }
 
 fn class_name(hwnd: HWND) -> Option<String> {

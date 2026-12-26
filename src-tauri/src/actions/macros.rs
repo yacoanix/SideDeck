@@ -2,12 +2,13 @@
 //!
 //! A macro runs on its own task, so a long one blocks neither the connection that started it nor
 //! the sensor stream. Once started it runs to the end (or to the first failing step) even if the
-//! device disconnects or the listener stops. Quitting the app drops it at the next await. Every
-//! step presses and releases its keys in one `SendInput` call, so no key is ever left held down
-//! between steps, delays included.
+//! device disconnects or the listener stops. Quitting the app drops it at the next await. A step
+//! releases every key it presses in the same `SendInput` call, so no key is ever left held down
+//! between steps or typed characters, delays included.
 
 use super::{
     Action, ActionError, Executor, MediaKey, MicMode, Outcome, execute, is_valid_leaf, launch,
+    typing,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -121,8 +122,8 @@ impl Drop for RunGuard {
 }
 
 /// Runs the steps in order and stops at the first failing one. `step_timeout` bounds each step on
-/// its own (delays do not count). A step that exceeds it cannot be interrupted, so `guard` stays
-/// taken until that step returns.
+/// its own (delays do not count; a text step also gets its typing time). A step that exceeds it
+/// cannot be interrupted, so `guard` stays taken until that step returns.
 pub async fn run(
     exec: Arc<dyn Executor>,
     steps: &[MacroStep],
@@ -140,8 +141,9 @@ pub async fn run(
         }
         let action = step.action().ok_or(ActionError::Invalid)?;
         let exec = exec.clone();
+        let limit = typing::time_limit(&action, step_timeout);
         let mut task = tokio::task::spawn_blocking(move || execute(exec.as_ref(), &action));
-        match tokio::time::timeout(step_timeout, &mut task).await {
+        match tokio::time::timeout(limit, &mut task).await {
             Ok(done) => {
                 let done = done.map_err(|_| ActionError::Failed)??;
                 outcome.mic_muted = done.mic_muted.or(outcome.mic_muted);
@@ -264,6 +266,18 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert!(runs.try_start("m").is_some());
         assert_eq!(calls(&fake).len(), 1, "the next step must not run");
+    }
+
+    #[tokio::test]
+    async fn a_long_text_step_gets_its_typing_time() {
+        let fake = Arc::new(Fake {
+            step_sleep: Duration::from_millis(300),
+            ..Fake::default()
+        });
+        let list = steps(r#"[{"kind":"text","text":"twenty characters!!!"}]"#);
+        let result = run(fake.clone(), &list, guard(), Duration::from_millis(30)).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(calls(&fake).len(), 1);
     }
 
     #[test]
