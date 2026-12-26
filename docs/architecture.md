@@ -335,6 +335,32 @@ confirmation is a panel feature against accidental taps, not a security check on
 
 The OS layer sits behind the `Executor` trait (`actions/mod.rs`), so press handling is tested with a fake.
 
+## Backup, import and duplicate
+
+A backup (`backup/`) is one JSON file holding the pages (with their buttons, indicators and page
+rules), the theme, the animation, the automatic page switch and the images the buttons use. Tokens,
+devices, keys, ports and machine settings are not part of the format. It is **not encrypted**: it
+contains the texts, commands and paths of the buttons. File paths come only from native dialogs on the
+PC, only the editor window may call these commands, and the device has no part in any of it.
+
+An imported file is untrusted. It is limited to 64 MiB and 512 images, every image is decoded and
+re-encoded, ids that look like paths are refused and the pages pass the same strict validation as a
+save. Nothing is applied until the user confirms a preview of exactly the content held in memory,
+which lists **everything a button would do on the PC**, folders included: program, arguments and
+working folder; the whole typed text; key combinations; system commands; media and microphone keys;
+and every macro step, delays included. Hidden and reordering characters are spelt out (`\u{202e}`),
+line breaks in typed text are marked, and nothing is shortened. It also warns that typed text and key
+presses can run programs on their own. The preview matches on every action and step kind, so a new
+one does not compile until it is described.
+
+Applying first writes the current state to `backups\auto-*.json` in the data folder (the last five
+are kept) and replaces only the content listed above. "Undo import" restores it while that content
+has not changed since.
+
+The editor can also **duplicate** a button or a page. The copy keeps every field (confirmation and
+macro steps included) with new ids, links between the copied pages follow the copy, and a page's
+automatic-show rule is not copied.
+
 ## Tray and editor window
 
 SideDeck lives in the system tray (`tray.rs`). The icon is `tray-dark.ico` on a light taskbar and
@@ -371,6 +397,9 @@ wrappers):
 | `set_lan(enabled, discovery)`        | Wi-Fi mode and discovery switches; applied at once, kept by `save_config`.           |
 | `get_autostart` / `set_autostart`    | Read or toggle the `HKCU\...\Run` entry (the tray checkbox follows).                 |
 | `pick_path(folder)`                  | Native file or folder dialog; returns only the chosen path text.                     |
+| `export_backup` / `choose_backup`    | Save a backup / read one and return its preview (see Backup, import and duplicate).  |
+| `apply_import(id)` / `cancel_import` | Apply or drop the previewed backup.                                                  |
+| `can_undo_import` / `undo_import`    | Whether the last import can be undone / undo it.                                     |
 | `get_status`, `new_pairing_code`     | Server/adb/sensor/Wi-Fi status and a fresh pairing code.                             |
 | `take_pairing_request`               | The tray asked for a code while the window was closed (read once).                   |
 

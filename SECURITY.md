@@ -64,6 +64,9 @@ network and other local programs may be hostile.
   runs. Limits: it runs from the user's temporary folder, where another program of the same user can
   add files (as with any downloaded installer), and a program that can already control SideDeck's own
   process is outside what the app can defend against.
+- **Imported backups are untrusted.** They are size capped, validated like a save, and applied only
+  after a preview that lists everything their buttons would do on the PC. A backup file is not
+  encrypted: it holds the texts, commands and file paths of your buttons.
 - **Minimal Tauri surface:** strict CSP, core-only capabilities, no shell plugin.
 
 ## Scope notes

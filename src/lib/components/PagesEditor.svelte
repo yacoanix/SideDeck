@@ -8,6 +8,7 @@
     resetDefaultPage,
   } from "$lib/api/config";
   import { errorMessage } from "$lib/api/status";
+  import { copyButton, copyPage } from "$lib/editor/duplicate";
   import { EDITOR_ENV, type EditorEnv } from "$lib/editor/env";
   import { INDICATOR_STYLES } from "$lib/editor/indicator";
   import {
@@ -16,6 +17,7 @@
     type Rect,
     addButton,
     addIndicator,
+    duplicateButton,
     duplicateIndicator,
     elements,
     firstFit,
@@ -95,6 +97,13 @@
     if (pages.length >= LIMITS.maxPages) return;
     pages.push(newPage(String(pages.length + 1)));
     selectPage(pages.length - 1);
+  }
+
+  function duplicatePage() {
+    if (!page || pages.length >= LIMITS.maxPages) return;
+    const label = (name: string) => t("page.copyName", { name });
+    pages.splice(index + 1, 0, copyPage($state.snapshot(page), label, newId));
+    selectPage(index + 1);
   }
 
   function removePage() {
@@ -237,6 +246,13 @@
     added(duplicateIndicator(page, selected, id), id);
   }
 
+  function duplicateSelectedButton() {
+    const source = page?.buttons[selectedButton];
+    if (!page || !source) return;
+    const copy = copyButton($state.snapshot(source), newId);
+    added(duplicateButton(page, source.id, copy), copy.id);
+  }
+
   async function reset() {
     confirmReset = false;
     try {
@@ -372,6 +388,9 @@
           <button type="button" onclick={() => movePage(1)} disabled={index === pages.length - 1}>
             ↓ {t("page.moveDown")}
           </button>
+          <button type="button" onclick={duplicatePage} disabled={pages.length >= LIMITS.maxPages}>
+            {t("page.duplicate")}
+          </button>
           <!-- A folder's pages apply at once and the PC needs at least one. -->
           <button
             type="button"
@@ -442,6 +461,7 @@
               linkTargets={targets}
               {keyNames}
               onapply={apply}
+              onduplicate={duplicateSelectedButton}
               onremove={() => selected && remove(selected)}
               oncancel={() => select(null)}
               onfolder={setFolderPages}

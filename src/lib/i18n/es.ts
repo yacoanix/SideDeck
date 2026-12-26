@@ -258,6 +258,41 @@ export const es: Record<MessageKey, string> = {
   "page.reset.yes": "Sustituir",
   "page.reset.done": "Página por defecto restablecida.",
   "page.reset.full": "No caben más páginas.",
+  "page.duplicate": "Duplicar página",
+  "page.copyName": "{name} (copia)",
+  "button.duplicate": "Duplicar",
+  "backup.title": "Copia de seguridad",
+  "backup.hint":
+    "Una copia guarda tus páginas, botones, imágenes, el tema del panel, la animación y el cambio automático de página. Nunca incluye los dispositivos emparejados, las claves ni los ajustes de conexión.",
+  "backup.warning":
+    "El archivo no está cifrado: incluye los textos, comandos y rutas de archivos de tus botones. Guárdalo con la misma privacidad que ellos.",
+  "backup.dirty": "Primero guarda o descarta los cambios.",
+  "backup.export": "Exportar…",
+  "backup.import": "Importar…",
+  "backup.undo": "Deshacer importación",
+  "backup.exported": "Copia guardada.",
+  "backup.imported": "Copia importada. Paneles actualizados.",
+  "backup.undone": "Se ha recuperado la configuración anterior.",
+  "backup.preview.title": "Revisa antes de importar",
+  "backup.preview.summary": "Páginas: {pages}. Botones: {buttons}. Imágenes: {images}.",
+  "backup.preview.actions":
+    "Estos botones hacen cosas en tu PC ({count}). Importa solo si te fías de todos:",
+  "backup.preview.noActions":
+    "Ningún botón de este archivo hace nada en tu PC: solo cambian de página o no hacen nada.",
+  "backup.preview.typing":
+    "El texto escrito y las pulsaciones de teclas también pueden ejecutar programas, aunque ningún botón abra uno.",
+  "backup.preview.noLabel": "(sin nombre)",
+  "backup.preview.arg": "Argumento:",
+  "backup.preview.cwd": "Carpeta de trabajo:",
+  "backup.preview.replace":
+    "Al importar se sustituyen todas tus páginas y la apariencia del panel. Los demás ajustes no cambian.",
+  "backup.confirm": "Sustituir e importar",
+  "backup.refused.tooLarge": "El archivo es demasiado grande para ser una copia de SideDeck.",
+  "backup.refused.notBackup": "Esto no es una copia de seguridad de SideDeck.",
+  "backup.refused.newer": "Esta copia la hizo un SideDeck más nuevo. Actualiza SideDeck primero.",
+  "backup.refused.invalid": "La copia tiene contenido no válido. No se ha cambiado nada.",
+  "backup.refused.badImage":
+    "La copia tiene una imagen dañada o no admitida. No se ha cambiado nada.",
   "auto.title": "Mostrar esta página automáticamente",
   "auto.games": "Cuando haya cualquier juego en primer plano",
   "auto.programs": "Cuando uno de estos programas esté en primer plano",

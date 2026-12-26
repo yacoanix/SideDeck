@@ -8,13 +8,18 @@
     setLan,
     THEMES,
   } from "$lib/api/config";
+  import BackupSettings from "$lib/components/BackupSettings.svelte";
   import PagePreview from "$lib/components/PagePreview.svelte";
   import UpdateSettings from "$lib/components/UpdateSettings.svelte";
   import { errorMessage, getStatus, type LanStatus } from "$lib/api/status";
   import { validPort } from "$lib/editor/model";
   import { t } from "$lib/i18n";
 
-  let { config = $bindable() }: { config: Config } = $props();
+  let {
+    config = $bindable(),
+    dirty,
+    onreplaced,
+  }: { config: Config; dirty: boolean; onreplaced: () => Promise<void> } = $props();
 
   // The page the theme pictures draw: the first one with gauges.
   const sample = $derived(config.pages.find((p) => p.indicators.length > 0) ?? config.pages[0]);
@@ -208,6 +213,8 @@
     </label>
     <p class="muted">{t("settings.autostart.hint")}</p>
   </fieldset>
+
+  <BackupSettings {dirty} {onreplaced} />
 
   <UpdateSettings bind:checkUpdates={config.checkUpdates} />
 </section>

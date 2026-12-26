@@ -141,7 +141,7 @@
       <DevicesPanel />
       <StatusPanel />
     {:else}
-      <SettingsPanel bind:config />
+      <SettingsPanel bind:config {dirty} onreplaced={load} />
     {/if}
   {:else if problems.length === 0}
     <p class="muted">{t("editor.loading")}</p>

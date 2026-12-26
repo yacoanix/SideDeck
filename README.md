@@ -32,6 +32,8 @@ No release is published yet: you build the installer from source (see
 - **Button pages** on the tablet, edited in the PC app: launch programs, send keyboard shortcuts,
   media keys, microphone mute, typed text, lock/sleep/restart/shut down, macros, folders and page
   links, with an optional second tap to confirm.
+- **Backup and duplicate:** export your pages, images and panel appearance to a file, import it
+  after checking everything its buttons would do (with undo), and duplicate buttons and pages.
 - **Automatic pages:** the tablet shows a page of your choice while a given program, or any game,
   is in front on the PC, and goes back afterwards.
 - **Tray app plus editor window** on the PC (pages, buttons, devices, pairing, settings; English

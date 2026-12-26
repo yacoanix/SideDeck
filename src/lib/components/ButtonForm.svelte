@@ -47,6 +47,7 @@
     keyNames,
     onapply,
     onremove,
+    onduplicate,
     oncancel,
     onfolder,
   }: {
@@ -57,6 +58,8 @@
     keyNames: string[];
     onapply: (button: Button) => void;
     onremove: () => void;
+    /** Copies the button as it is applied; only offered for buttons of the page. */
+    onduplicate?: () => void;
     oncancel: () => void;
     /** Replaces the pages of a folder button that is already in the config. */
     onfolder?: (pages: Page[]) => void;
@@ -364,6 +367,7 @@
     <button type="submit" class="primary" disabled={!canApply}>{t("button.apply")}</button>
     <button type="button" onclick={oncancel}>{t("button.cancel")}</button>
     {#if !isNew}
+      <button type="button" onclick={onduplicate}>{t("button.duplicate")}</button>
       <button type="button" class="danger" onclick={onremove}>{t("button.delete")}</button>
     {/if}
   </div>
