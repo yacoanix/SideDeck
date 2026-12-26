@@ -49,6 +49,10 @@ trim = true
 conventional_commits = true
 filter_unconventional = true
 split_commits = false
+# Commit subjects are lowercase; the release notes are read by users.
+commit_preprocessors = [
+  { pattern = "read amd and intel gpus through windows", replace = "read AMD and Intel GPUs through Windows (experimental: load and video memory, plus temperature, fan and clocks where the driver reports them)" },
+]
 protect_breaking_commits = true
 filter_commits = false
 tag_pattern = "v[0-9].*"
