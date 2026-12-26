@@ -190,6 +190,8 @@ export interface Config {
   animation: Animation;
   /** Let the panel change page with the program in front (needs page rules). */
   autoPages: boolean;
+  /** Fixed brightness of the device in percent; absent means its own. */
+  panelBrightness?: number | null;
   sensors: SensorsConfig;
   pages: Page[];
   schemaVersion: number;

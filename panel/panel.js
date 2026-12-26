@@ -53,11 +53,13 @@
   var backoff = BACKOFF_MIN;
   var retryTimer = 0;
   var wakeLock = null;
-  var mode = "off";
-  var want = "off"; // requested mode; the screen stays black while asleep (PC locked)
-  var asleep = false;
+  var mode = "off"; // what is shown: "pair", "live", "offline" or "off" (black, PC locked)
+  var want = ""; // the same, without the PC lock
+  var asleep = false; // the PC reported that it is locked
   var noteKey = "connecting";
-  var noteTimer = 0;
+  var awake = false; // whether the screen is being kept on
+  var idle = false; // disconnected for so long that the screen is no longer kept on
+  var idleTimer = 0;
 
   /* ---- sensor values: resolved, smoothed and drawn on the page that is on screen ------------- */
 
@@ -103,13 +105,17 @@
     }, 200);
   });
 
-  /* ---- screen wake lock (released when disconnected so the device can sleep) ------------ */
+  /* ---- screen wake lock (released so the device can sleep) ------------------------------- */
 
   function requestWakeLock() {
-    if (!navigator.wakeLock || wakeLock || mode !== "live") return;
+    if (!navigator.wakeLock || wakeLock || !awake) return;
     navigator.wakeLock
       .request("screen")
       .then(function (lock) {
+        if (!awake) {
+          lock.release().catch(function () {});
+          return;
+        }
         wakeLock = lock;
         lock.addEventListener("release", function () {
           wakeLock = null;
@@ -146,27 +152,84 @@
   }
   shiftStep();
 
-  /* ---- modes: not-paired notice, black screen (disconnected), live ---------------------------- */
+  /* ---- modes: not-paired notice, no connection, black screen (PC locked), live ---------------- */
 
-  function flashNote() {
-    if (asleep) return;
-    $("note").textContent = S[noteKey];
-    clearTimeout(noteTimer);
-    noteTimer = setTimeout(function () {
-      $("note").textContent = "";
-    }, 4000);
-  }
+  // Without a PC the screen is kept on this long, then the device's own timeout decides: the
+  // message must be readable, but a PC that is off all night must not burn it into the panel.
+  var IDLE_MS = 600000;
 
-  // The Android app exposes SideDeck.setScreenOn(bool); in a plain browser it does not exist.
-  function setScreenOn(on) {
-    if (window.SideDeck && typeof window.SideDeck.setScreenOn === "function") {
-      try {
-        window.SideDeck.setScreenOn(on);
-      } catch (err) {
-        /* ignore */
-      }
+  function bridge(name, value) {
+    if (!window.SideDeck || typeof window.SideDeck[name] !== "function") return false;
+    try {
+      window.SideDeck[name](value);
+    } catch (err) {
+      /* ignore */
     }
+    return true;
   }
+
+  // The Android app's flags; in a plain browser they do not exist. setScreenOn(false) also dims
+  // the backlight, so it is kept for the PC lock; setKeepAwake(false) only lets the device sleep
+  // (older apps lack it and dim then too).
+  function applyScreen() {
+    if (mode === "off") bridge("setScreenOn", false);
+    else if (awake) bridge("setScreenOn", true);
+    else if (!bridge("setKeepAwake", false)) bridge("setScreenOn", false);
+  }
+
+  // The level set on the PC, for the Android app; -1 leaves the device's own brightness.
+  function setBrightness(percent) {
+    bridge(
+      "setBrightness",
+      typeof percent === "number" && isFinite(percent) ? clamp(Math.round(percent), 10, 100) : -1,
+    );
+  }
+
+  function stopIdleTimer() {
+    clearTimeout(idleTimer);
+    idle = false;
+  }
+  function startIdleTimer() {
+    stopIdleTimer();
+    idleTimer = setTimeout(function () {
+      idle = true;
+      refresh();
+    }, IDLE_MS);
+  }
+
+  // Shows what `want` and the PC lock ask for.
+  function refresh() {
+    mode = asleep && want !== "pair" ? "off" : want;
+    if (mode !== "live") disarm();
+    pairForm.hidden = mode !== "pair";
+    app.hidden = mode !== "live";
+    off.hidden = mode !== "off" && mode !== "offline";
+    off.className = mode === "off" ? "black" : "";
+    $("note").textContent = mode === "offline" ? S[noteKey] : "";
+    awake = mode === "live" || mode === "pair" || (mode === "offline" && !idle);
+    applyScreen();
+    if (mode === "live" || (mode === "offline" && awake)) {
+      requestWakeLock();
+      if (mode === "live" && needFit) fitAll();
+    } else releaseWakeLock();
+  }
+
+  function setMode(next) {
+    // Reconnection attempts must not restart the countdown; only losing the connection does.
+    if (next !== "offline") stopIdleTimer();
+    else if (want !== "offline") startIdleTimer();
+    want = next;
+    refresh();
+  }
+
+  // A tap while there is no connection shows the message, also over the black screen left by a
+  // PC that was locked (and then slept or shut down), and keeps the screen on for a while again.
+  off.addEventListener("click", function () {
+    if (want !== "offline") return;
+    asleep = false; // unknown by now; the PC says it again on reconnection
+    startIdleTimer();
+    refresh();
+  });
 
   // The Android app keeps the token it got while pairing natively and hands it over here; the
   // bridge only answers while the page is the pinned https origin. In a plain browser there is no
@@ -190,24 +253,6 @@
       }
     }
   }
-
-  function setMode(next) {
-    want = next;
-    mode = next === "live" && asleep ? "off" : next;
-    next = mode;
-    if (next !== "live") disarm();
-    pairForm.hidden = next !== "pair";
-    app.hidden = next !== "live";
-    off.hidden = next !== "off";
-    setScreenOn(next !== "off"); // let the device sleep while black (PC locked or disconnected)
-    if (next === "live") {
-      requestWakeLock();
-      if (needFit) fitAll();
-    } else releaseWakeLock();
-  }
-
-  // The screen stays black while there is no connection; a tap shows the reason briefly.
-  off.addEventListener("click", flashNote);
 
   /* ---- navigation: swipe, bottom bar and arrow keys -------------------------------------- */
 
@@ -708,7 +753,6 @@
   }
 
   function scheduleReconnect() {
-    noteKey = "reconnecting";
     clearTimeout(retryTimer);
     var delay = backoff + Math.floor(Math.random() * 500);
     backoff = Math.min(backoff * 2, BACKOFF_MAX);
@@ -721,7 +765,7 @@
       showPairing();
       return;
     }
-    setMode("off");
+    setMode("offline");
     var scheme = location.protocol === "https:" ? "wss://" : "ws://";
     var ws = new WebSocket(scheme + location.host + "/ws");
     socket = ws;
@@ -732,6 +776,7 @@
       var msg = parseJson(event.data);
       if (!msg) return;
       if (msg.type === "layout") {
+        setBrightness(msg.brightness);
         applyLayout(msg, JSON.stringify(msg.pages));
         if (want !== "live") {
           setMode("live");
@@ -748,8 +793,7 @@
         ack(msg);
       } else if (msg.type === "power") {
         asleep = msg.screen === "off";
-        $("note").textContent = "";
-        setMode(want);
+        refresh();
       } else if (msg.type === "state") {
         setMic(msg.micMuted === true);
       }
@@ -763,12 +807,12 @@
         showPairing();
         return;
       }
-      setMode("off");
+      noteKey = "reconnecting";
+      setMode("offline");
       scheduleReconnect();
     };
   }
 
   go(0, false);
   connect();
-  flashNote();
 })();

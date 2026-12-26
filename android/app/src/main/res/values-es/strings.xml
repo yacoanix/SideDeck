@@ -18,7 +18,7 @@
     <string name="oled_no">No</string>
     <string name="oled_unsure">No lo sé</string>
     <string name="oled_warning_title">Aviso de quemado</string>
-    <string name="oled_warning">Las pantallas OLED y AMOLED pueden quemarse con imágenes estáticas. SideDeck desplaza lentamente los píxeles de forma continua y mantiene la pantalla en negro cuando el PC está apagado, bloqueado o desconectado. Para mayor protección mantén el brillo bajo y usa un tiempo de apagado de pantalla corto.</string>
+    <string name="oled_warning">Las pantallas OLED y AMOLED pueden quemarse con imágenes estáticas. SideDeck desplaza lentamente los píxeles de forma continua, mantiene la pantalla en negro mientras el PC está bloqueado y, sin conexión, deja de mantenerla encendida a los 10 minutos. Para mayor protección mantén el brillo bajo y usa un tiempo de apagado de pantalla corto.</string>
     <string name="ok">Aceptar</string>
 
     <string name="home_title">Aplicación de inicio</string>

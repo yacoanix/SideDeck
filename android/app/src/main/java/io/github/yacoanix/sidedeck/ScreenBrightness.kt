@@ -11,10 +11,20 @@ object ScreenBrightness {
      */
     const val MINIMUM = 0.01f
 
+    /** Lowest fixed level the PC can ask for, in percent: the screen must stay readable. */
+    const val MIN_PERCENT = 10
+
+    /** The level asked for through the bridge: negative means the device's own (null), else clamped. */
+    fun percent(requested: Int): Int? = if (requested < 0) null else requested.coerceIn(MIN_PERCENT, 100)
+
     /**
-     * Dim only while the panel itself asked to sleep (PC locked or disconnected) and the activity is in the
-     * foreground showing that black panel. Native screens (waiting, pairing) are never dimmed.
+     * Dim only while the panel itself asked to sleep (PC locked) and the activity is in the foreground showing
+     * that black panel; native screens (waiting, pairing) are never dimmed. Otherwise the level chosen on the PC
+     * ([fixed], in percent) applies, or the system brightness when there is none.
      */
-    fun target(panelAsleep: Boolean, panelVisible: Boolean, resumed: Boolean): Float =
-        if (panelAsleep && panelVisible && resumed) MINIMUM else NONE
+    fun target(panelAsleep: Boolean, panelVisible: Boolean, resumed: Boolean, fixed: Int? = null): Float = when {
+        !resumed -> NONE
+        panelAsleep && panelVisible -> MINIMUM
+        else -> fixed?.let(::percent)?.let { it / 100f } ?: NONE
+    }
 }

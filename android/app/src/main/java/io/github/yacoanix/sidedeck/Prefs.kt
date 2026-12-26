@@ -94,6 +94,15 @@ class Prefs(context: Context) {
         return true
     }
 
+    /** Fixed brightness in percent last asked for by the PC; null means the device's own. */
+    var panelBrightness: Int?
+        get() = ScreenBrightness.percent(prefs.getInt(KEY_BRIGHTNESS, -1))
+        set(value) {
+            val editor = prefs.edit()
+            if (value == null) editor.remove(KEY_BRIGHTNESS) else editor.putInt(KEY_BRIGHTNESS, value)
+            editor.apply()
+        }
+
     /** True once the WebView storage of older versions (which kept the USB token) has been wiped. */
     var legacyWebDataCleared: Boolean
         get() = prefs.getBoolean(KEY_LEGACY_CLEARED, false)
@@ -138,6 +147,7 @@ class Prefs(context: Context) {
         private const val KEY_USB_FP = "usb_fp"
         private const val KEY_USB_TOKEN = "usb_token"
         private const val KEY_LEGACY_CLEARED = "legacy_web_data_cleared"
+        private const val KEY_BRIGHTNESS = "panel_brightness"
         private const val SLOT_WIFI = "wifi"
         private const val SLOT_USB = "usb"
 

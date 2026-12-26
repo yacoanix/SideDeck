@@ -95,6 +95,7 @@ fn an_export_holds_only_layout_appearance_and_images() {
         check_updates: false,
         adb_auto_reverse: false,
         adb_auto_open: true,
+        panel_brightness: Some(37),
         sensors: SensorsConfig {
             lhm_enabled: false,
             lhm_port: 53333,
@@ -140,6 +141,7 @@ fn an_export_holds_only_layout_appearance_and_images() {
         "lanEnabled",
         "discovery",
         "checkUpdates",
+        "panelBrightness",
     ] {
         assert!(!text.contains(secret), "{secret}");
     }
@@ -162,6 +164,7 @@ fn a_round_trip_restores_pages_appearance_and_images() {
         port: 50000,
         lan_enabled: true,
         adb_auto_open: true,
+        panel_brightness: Some(70),
         ..Config::default()
     };
     let (state, dir) = state_with("round-target", mine.clone());
@@ -181,6 +184,7 @@ fn a_round_trip_restores_pages_appearance_and_images() {
     assert!(!applied.auto_pages);
     assert_eq!((applied.port, applied.lan_enabled), (50000, true));
     assert!(applied.adb_auto_open);
+    assert_eq!(applied.panel_brightness, Some(70), "this PC keeps its own");
     assert_eq!(*state.config(), applied);
     assert_eq!(published.borrow_and_update().pages, original.pages);
     assert_eq!(&*images::load(&dir.0, &id).unwrap(), png(2).as_slice());

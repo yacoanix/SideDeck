@@ -43,8 +43,10 @@ No release is published yet: you build the installer from source (see
 - **Wi-Fi mode** with TLS, certificate pinning, a pairing code and automatic discovery. It only
   runs on networks Windows classifies as Private.
 - **Burn-in protection:** pixel shift is always on, the panel goes black (and the backlight dims)
-  while the PC is disconnected or locked, and the app asks whether the screen is OLED/AMOLED so
+  while the PC is locked; without a connection it shows a message and stops keeping the screen on
+  after 10 minutes; and the app asks whether the screen is OLED/AMOLED so
   the warning is shown only for those.
+- **Tablet brightness:** the device's own, or a fixed level chosen on the PC while SideDeck is shown.
 - A lightweight panel (plain HTML/CSS/JS) meant for old hardware.
 - **Car-style analog gauges** and other indicators (ring, LEDs, number, chart), with themes.
 - An **editable panel**: pages are grids that mix buttons and indicators, with a live preview.

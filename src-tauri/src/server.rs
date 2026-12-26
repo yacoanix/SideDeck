@@ -529,6 +529,7 @@ pub fn layout_message(config: &Config) -> serde_json::Value {
         "type": "layout",
         "theme": config.theme,
         "animation": config.animation,
+        "brightness": config.panel_brightness,
         "build": assets::build_id(),
         "pages": config.panel_pages(),
     })
@@ -1103,6 +1104,14 @@ mod tests {
         assert_eq!(m["animation"], "smooth");
         assert_eq!(m["build"], assets::build_id());
         assert!(m["pages"].is_array());
+    }
+
+    #[test]
+    fn layout_message_carries_the_panel_brightness() {
+        let mut config = Config::default();
+        assert!(layout_message(&config)["brightness"].is_null());
+        config.panel_brightness = Some(40);
+        assert_eq!(layout_message(&config)["brightness"], 40);
     }
 
     #[tokio::test]

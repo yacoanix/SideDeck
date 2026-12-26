@@ -47,12 +47,31 @@ pub struct Config {
     pub animation: Animation,
     /// Let the panel change page with the program in front (does nothing without page rules).
     pub auto_pages: bool,
+    /// Backlight level of the device while it shows SideDeck, in percent
+    /// ([`MIN_BRIGHTNESS`] to 100). Absent: the device's own brightness.
+    #[serde(
+        deserialize_with = "lenient_brightness",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub panel_brightness: Option<u8>,
     /// Pages shown on the panel, in order.
     pub pages: Vec<Page>,
     /// Version of the config layout. Files written before the editable panel have none (0) and
     /// get the default sensors page once, on load; a page the user deletes later stays deleted.
     #[serde(default)]
     pub schema_version: u32,
+}
+
+/// Lowest fixed brightness: the panel must never become unreadable.
+pub const MIN_BRIGHTNESS: u8 = 10;
+
+/// Anything that is not a small whole number reads as 0, which validation refuses (on save) or
+/// drops (on load), so a damaged field never costs the rest of the file.
+fn lenient_brightness<'de, D: Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<u8>, D::Error> {
+    let value = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(value.map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok()).unwrap_or(0)))
 }
 
 /// Current [`Config::schema_version`].
@@ -316,6 +335,7 @@ impl Default for Config {
             theme: Theme::default(),
             animation: Animation::default(),
             auto_pages: true,
+            panel_brightness: None,
             pages: vec![sensors_page(), example_page()],
             schema_version: SCHEMA_VERSION,
         }
@@ -818,6 +838,14 @@ impl Config {
         if self.sensors.lhm_port == 0 {
             issues.push("the LibreHardwareMonitor port must be between 1 and 65535".to_owned());
             self.sensors.lhm_port = DEFAULT_LHM_PORT;
+        }
+        if let Some(level) = self.panel_brightness
+            && !(MIN_BRIGHTNESS..=100).contains(&level)
+        {
+            issues.push(format!(
+                "the panel brightness must be between {MIN_BRIGHTNESS} and 100"
+            ));
+            self.panel_brightness = None;
         }
         let mut sanitizer = Sanitizer::default();
         sanitizer.pages(&mut self.pages, 0);
@@ -1974,6 +2002,44 @@ mod tests {
             assert_eq!(c.theme, Theme::Dark, "{word}");
             // Nothing else in the file is lost.
             assert_eq!((c.port, c.animation), (50000, Animation::Off), "{word}");
+        }
+    }
+
+    #[test]
+    fn panel_brightness_is_optional_and_checked() {
+        assert_eq!(Config::default().panel_brightness, None);
+        let json = serde_json::to_value(Config::default()).unwrap();
+        assert!(json.get("panelBrightness").is_none());
+        let old: Config = serde_json::from_str(r#"{"pages":[]}"#).unwrap();
+        assert_eq!(old.panel_brightness, None);
+        let none: Config = serde_json::from_str(r#"{"panelBrightness":null}"#).unwrap();
+        assert_eq!(none.panel_brightness, None);
+
+        for level in [10, 55, 100] {
+            let c = Config {
+                panel_brightness: Some(level),
+                ..Config::default()
+            };
+            let c = c.validated().unwrap();
+            let back: Config = serde_json::from_value(serde_json::to_value(&c).unwrap()).unwrap();
+            assert_eq!(back.panel_brightness, Some(level));
+        }
+    }
+
+    #[test]
+    fn a_bad_panel_brightness_is_refused_on_save_and_dropped_on_load() {
+        for bad in [
+            "0", "9", "101", "300", "-5", "50.5", r#""50""#, "true", "{}",
+        ] {
+            let json = format!(r#"{{"port":50000,"panelBrightness":{bad},"pages":[]}}"#);
+            let c: Config = serde_json::from_str(&json).unwrap();
+            assert!(c.clone().validated().is_err(), "{bad}");
+            let loaded = c.sanitized();
+            assert_eq!(
+                (loaded.panel_brightness, loaded.port),
+                (None, 50000),
+                "{bad}"
+            );
         }
     }
 

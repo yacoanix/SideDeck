@@ -59,7 +59,7 @@ class MainActivity : Activity() {
     /** USB mode only: the last attempt used the Wi-Fi pairing as a fallback. */
     private var fallbackWifi = false
 
-    /** The panel asked the device to sleep (PC locked or disconnected): the backlight is dimmed meanwhile. */
+    /** The panel asked the device to sleep (PC locked): the backlight is dimmed meanwhile. */
     private var panelAsleep = false
     private var resumed = false
 
@@ -249,7 +249,6 @@ class MainActivity : Activity() {
 
     private fun loadPanel() {
         failed = false
-        panelAsleep = false // a fresh page decides again
         loadedKey = desiredKey()
         val t = pickTarget()
         page = PageState(t, null)
@@ -269,6 +268,7 @@ class MainActivity : Activity() {
     }
 
     private fun showWaiting(title: Int = R.string.waiting_title, hint: Int = R.string.waiting_hint) {
+        forgetPageScreenState()
         waitingTitle.setText(title)
         waitingHint.setText(hint)
         waiting.visibility = View.VISIBLE
@@ -277,9 +277,17 @@ class MainActivity : Activity() {
         applyBrightness()
     }
 
+    /** What a page asked of the screen ends with it: the next one decides again. Runs on the UI thread. */
+    private fun forgetPageScreenState() {
+        panelAsleep = false
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        applyBrightness()
+    }
+
     /** Must run on the UI thread. */
     private fun applyBrightness() {
-        val level = ScreenBrightness.target(panelAsleep, web.visibility == View.VISIBLE, resumed)
+        val level =
+            ScreenBrightness.target(panelAsleep, web.visibility == View.VISIBLE, resumed, prefs.panelBrightness)
         val attrs = window.attributes
         if (attrs.screenBrightness != level) {
             attrs.screenBrightness = level
@@ -362,6 +370,7 @@ class MainActivity : Activity() {
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             failed = false
             page = PageState(page.target, url)
+            forgetPageScreenState() // also covers a reload started by the page itself
         }
 
         /**
@@ -406,7 +415,7 @@ class MainActivity : Activity() {
         }
     }
 
-    /** `window.SideDeck`: the token, the rejected-token notice and the keep-screen-on flag. */
+    /** `window.SideDeck`: the token, the rejected-token notice, the screen flags and the brightness. */
     private inner class Bridge {
         /** The target when the main frame is the pinned origin (checked on every call), else null. */
         private fun pinnedTarget(): PanelTarget? {
@@ -436,18 +445,38 @@ class MainActivity : Activity() {
             runOnUiThread { loadPanel() }
         }
 
+        /** True keeps the screen on; false lets it sleep and dims it (the PC is locked). */
         @JavascriptInterface
-        fun setScreenOn(on: Boolean) {
+        fun setScreenOn(on: Boolean) = onPanel { setScreen(keepOn = on, asleep = !on) }
+
+        /** Keeps the screen on or lets the device's timeout decide, without dimming (no PC for a long time). */
+        @JavascriptInterface
+        fun setKeepAwake(on: Boolean) = onPanel { setScreen(keepOn = on, asleep = false) }
+
+        /** Brightness chosen on the PC in percent, negative for the device's own; kept for the native screens. */
+        @JavascriptInterface
+        fun setBrightness(percent: Int) {
+            if (pinnedTarget() == null) return
             runOnUiThread {
-                if (!isPanelUrl(android.net.Uri.parse(web.url ?: return@runOnUiThread))) return@runOnUiThread
-                if (on) {
-                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                } else {
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                }
-                panelAsleep = !on
+                prefs.panelBrightness = ScreenBrightness.percent(percent)
                 applyBrightness()
             }
+        }
+
+        private fun onPanel(run: () -> Unit) {
+            runOnUiThread {
+                if (isPanelUrl(android.net.Uri.parse(web.url ?: return@runOnUiThread))) run()
+            }
+        }
+
+        private fun setScreen(keepOn: Boolean, asleep: Boolean) {
+            if (keepOn) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            panelAsleep = asleep
+            applyBrightness()
         }
     }
 

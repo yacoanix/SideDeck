@@ -1,8 +1,9 @@
 //! Export, import and undo of the user's layout and appearance.
 //!
 //! A backup holds the pages, theme, animation, auto-page switch and the images the pages use,
-//! and nothing else: tokens, devices, keys, ports and every machine-specific setting are left
-//! out by construction (see [`BackupFile`]). An imported file is untrusted: it is size capped,
+//! and nothing else: tokens, devices, keys, ports and every machine-specific setting (the panel
+//! brightness too: it depends on the device and its room) are left out by construction (see
+//! [`BackupFile`]). An imported file is untrusted: it is size capped,
 //! its images are decoded and re-encoded, and its pages go through the strict validation used on
 //! save. The parsed content is held here until the user confirms it, so what is applied is what
 //! was previewed.
