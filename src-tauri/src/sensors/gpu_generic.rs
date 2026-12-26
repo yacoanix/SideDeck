@@ -77,7 +77,7 @@ pub fn vram(adapter: &AdapterInfo, used: Option<MemoryUse>) -> (Option<f32>, Opt
         .saturating_add(shared(adapter.shared_memory));
     (
         used.map(|u| mb(u.dedicated.saturating_add(shared(u.shared)))),
-        (total > 0).then(|| mb(total)),
+        (total > 0).then_some(mb(total)),
     )
 }
 
@@ -90,7 +90,7 @@ pub fn temperature(deci_celsius: u32, max: u32) -> Option<f32> {
     } else {
         max.min(IMPLAUSIBLE)
     };
-    (deci_celsius > 0 && deci_celsius <= limit).then(|| deci_celsius as f32 / 10.0)
+    (deci_celsius > 0 && deci_celsius <= limit).then_some(deci_celsius as f32 / 10.0)
 }
 
 /// A reading may pass the driver's stated maximum by a quarter (boost clocks, fan overshoot);
@@ -101,7 +101,7 @@ fn within(value: u64, max: u64) -> bool {
 
 /// MHz from hertz. `max` is the driver's highest clock (overclocked), 0 when unknown.
 pub fn megahertz(hertz: u64, max: u64) -> Option<f32> {
-    (hertz > 0 && within(hertz, max)).then(|| (hertz as f64 / 1e6) as f32)
+    (hertz > 0 && within(hertz, max)).then_some((hertz as f64 / 1e6) as f32)
 }
 
 /// Fan speed; `rpm` is `None` when the query failed. `max` is the fan's top speed, 0 when unknown.
