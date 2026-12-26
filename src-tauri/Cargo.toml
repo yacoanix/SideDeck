@@ -55,7 +55,7 @@ resvg = { version = "0.51", default-features = false }
 qrcodegen = "1.8"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
   "Wdk_Graphics_Direct3D",
   "Wdk_System_SystemInformation",
   "Win32_Foundation",
