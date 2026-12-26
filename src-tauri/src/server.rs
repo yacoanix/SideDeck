@@ -1504,10 +1504,7 @@ mod tests {
         let typist = Arc::new(SlowTypist {
             other: Fake::default(),
             keyboard: Keyboard::default(),
-            typed: Recorder {
-                real_pause: Duration::from_millis(100),
-                ..Recorder::default()
-            },
+            typed: Recorder::slow(Duration::from_millis(100)),
         });
         let (port, state, _fp) = start_with(typist.clone()).await;
         let (_id, token) = lock(&state.devices).add("Tablet", 0).unwrap();
@@ -1524,7 +1521,7 @@ mod tests {
         let busy =
             |id: &str| serde_json::json!({ "type": "ack", "id": id, "ok": false, "code": "busy" });
 
-        // 25 characters with 100 ms pauses: about 2.4 s of typing.
+        // 25 characters with 100 ms pauses: about 2.5 s of typing.
         send_text(&mut ws, r#"{"type":"press","id":"txt"}"#).await;
         tokio::time::sleep(Duration::from_millis(200)).await;
         send_text(&mut ws, r#"{"type":"press","id":"txt"}"#).await;

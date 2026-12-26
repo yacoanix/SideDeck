@@ -146,7 +146,7 @@ pub enum ActionError {
     Invalid,
     /// The OS call failed.
     Failed,
-    /// A macro step did not return in time.
+    /// A macro step or a text took too long.
     Timeout,
     /// A text is being typed, so the keyboard takes nothing else.
     Busy,
