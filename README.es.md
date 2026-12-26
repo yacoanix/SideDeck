@@ -30,7 +30,12 @@ Todavía no hay ninguna versión publicada: el instalador se compila desde el c�
   externos: GPU NVIDIA mediante NVML (la biblioteca que trae el driver de la gráfica), carga por
   hilo y reloj de la CPU, y RAM.
 - **Páginas de botones** en la tablet, editadas en la app del PC: abrir programas, atajos de
-  teclado, teclas multimedia, silenciar el micrófono, carpetas y enlaces a otras páginas.
+  teclado, teclas multimedia, silenciar el micrófono, escribir textos, bloquear, suspender, reiniciar
+  o apagar el PC, macros, carpetas y enlaces a otras páginas, con un segundo toque opcional para
+  confirmar.
+- **Copia de seguridad y duplicado:** exporta tus páginas, imágenes y la apariencia del panel a un
+  archivo, impórtalo tras revisar todo lo que harían sus botones (se puede deshacer) y duplica
+  botones y páginas.
 - **Páginas automáticas:** la tablet muestra la página que elijas mientras un programa concreto, o
   cualquier juego, está en primer plano en el PC, y después vuelve.
 - **App de bandeja y ventana de edición** en el PC (páginas, botones, dispositivos, emparejamiento,
