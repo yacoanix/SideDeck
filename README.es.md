@@ -57,7 +57,8 @@ app del PC se actualiza cuando se lo pides; para actualizar la de Android, insta
 ### Qué funciona hoy
 
 - **Pantalla de sensores** con GPU, CPU y RAM, leídos de forma nativa por SideDeck sin programas
-  externos: GPU NVIDIA mediante NVML (la biblioteca que trae el driver de la gráfica), carga por
+  externos: GPU NVIDIA mediante NVML (la biblioteca que trae el driver de la gráfica), GPU AMD e
+  Intel mediante las estadísticas de GPU del propio Windows (experimental), carga por
   hilo y reloj de la CPU, y RAM.
 - **Páginas de botones** en la tablet, editadas en la app del PC: abrir programas, atajos de
   teclado, teclas multimedia, silenciar el micrófono, fijar el volumen, cambiar la salida de sonido, escribir textos, bloquear, suspender, reiniciar
@@ -97,8 +98,14 @@ app del PC se actualiza cuando se lo pides; para actualizar la de Android, insta
 - **La temperatura y el consumo de CPU Intel son experimentales:** nunca se han probado en hardware
   Intel. Si tienes un PC con Intel, abre una incidencia con el modelo de tu CPU y cómo se comparan
   los valores con [HWiNFO](https://www.hwinfo.com) en reposo y bajo carga, también si aparece `--`.
-- **Las lecturas de GPU AMD e Intel** no se hacen de forma nativa. MSI Afterburner y
-  LibreHardwareMonitor siguen como alternativas opcionales por ahora.
+- **Las lecturas de GPU AMD e Intel son experimentales:** nunca se han probado en ese hardware.
+  SideDeck muestra carga, VRAM y, si el driver los da, temperatura, velocidad del ventilador (rpm)
+  y relojes. El consumo en vatios, el porcentaje del ventilador y los límites aparecen como `--`.
+  MSI Afterburner y LibreHardwareMonitor siguen siendo opcionales: si usas alguno, se muestran sus
+  valores de GPU y los de SideDeck solo rellenan los huecos. Si tienes una de estas gráficas, abre
+  una incidencia con el modelo y cómo se comparan los valores con el Administrador de tareas. En
+  portátiles con dos gráficas, leer cada segundo puede mantener despierta la dedicada; no se ha
+  medido.
 - La app de Android se ha probado en una Samsung Galaxy Tab A7 Lite; otros dispositivos pueden
   comportarse de otra forma.
 - Ni el instalador ni los programas propios de SideDeck llevan firma Authenticode (ver

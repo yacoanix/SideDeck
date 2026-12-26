@@ -195,7 +195,7 @@ export const en = {
   "status.lhm": "LibreHardwareMonitor",
   "settings.sensors": "Sensor sources",
   "settings.sensors.native":
-    "GPU and CPU basics are read by SideDeck itself; the sources below only fill gaps and are optional.",
+    "GPU and CPU basics are read by SideDeck itself; the sources below are optional and fill gaps. On AMD and Intel GPUs their values are used first.",
   "settings.sensors.lhm": "LibreHardwareMonitor (CPU temperature and power)",
   "settings.sensors.lhmPort": "LibreHardwareMonitor web server port",
   "settings.sensors.afterburner": "MSI Afterburner",
@@ -226,6 +226,7 @@ export const en = {
   "status.cpuService.ok": "OK",
   "status.cpuService.appOutdated": "newer than this app: update SideDeck",
   "status.cpuExperimental": "experimental on Intel",
+  "status.gpuExperimental": "GPU readings are experimental on AMD and Intel",
   "status.fpsService": "In-game FPS",
   "status.fpsService.notInstalled": "sensor service not installed",
   "status.fpsService.stopped": "sensor service not running",

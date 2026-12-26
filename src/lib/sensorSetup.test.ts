@@ -7,6 +7,7 @@ const sources = (changes: Partial<Sources> = {}): Sources => ({
   native: true,
   lhm: false,
   afterburner: false,
+  gpuExperimental: false,
   cpuService: "ok",
   fpsService: "ok",
   ...changes,

@@ -57,7 +57,8 @@ updates itself when you ask it to; to update the Android app, install the newer 
 ### What works today
 
 - **Sensor screen** with GPU, CPU and RAM, read natively by SideDeck with no external program:
-  NVIDIA GPU through NVML (the library shipped with the display driver), per-thread CPU load and
+  NVIDIA GPU through NVML (the library shipped with the display driver), AMD and Intel GPUs through
+  Windows' own GPU statistics (experimental), per-thread CPU load and
   clock, and RAM.
 - **Button pages** on the tablet, edited in the PC app: launch programs, send keyboard shortcuts,
   media keys, microphone mute, a fixed volume, switching the sound output, typed text, lock/sleep/restart/shut down, macros, folders and page
@@ -91,8 +92,13 @@ updates itself when you ask it to; to update the Android app, install the newer 
 - **Intel CPU temperature and power are experimental:** they have never been tried on Intel
   hardware. If you have an Intel PC, please open an issue with your CPU model and how the values
   compare with [HWiNFO](https://www.hwinfo.com) at idle and under load, also if they show `--`.
-- **AMD and Intel GPU readings** are not read natively. MSI Afterburner and LibreHardwareMonitor
-  remain as optional fallbacks for now.
+- **AMD and Intel GPU readings are experimental:** they have never been tried on that hardware.
+  SideDeck shows load, VRAM and, where the driver reports them, temperature, fan speed (rpm) and
+  clocks. Power in watts, fan percentage and limit reasons show `--`. MSI Afterburner and
+  LibreHardwareMonitor remain optional: if you run one, its GPU values are used and SideDeck's own
+  only fill the gaps. If you have one of these GPUs, please open an issue with its model and how
+  the values compare with Task Manager. On laptops with two GPUs, reading every second may keep the
+  discrete one awake; this has not been measured.
 - The Android app has been tested on a Samsung Galaxy Tab A7 Lite; other devices may behave
   differently.
 - Neither the installer nor SideDeck's own programs are Authenticode-signed (see
