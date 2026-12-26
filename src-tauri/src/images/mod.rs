@@ -33,7 +33,7 @@ const MAX_PIXELS: u64 = 24_000_000;
 /// Memory a decoder may allocate.
 const MAX_ALLOC: u64 = 128 * 1024 * 1024;
 /// Largest stored file that is read back; a 192x192 RGBA PNG stays well below it.
-const MAX_STORED_BYTES: u64 = 256 * 1024;
+pub(crate) const MAX_STORED_BYTES: u64 = 256 * 1024;
 /// Unreferenced files younger than this are kept: they may belong to an unsaved editor draft.
 pub const GC_MIN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -47,7 +47,7 @@ pub fn images_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("images")
 }
 
-fn id_of(bytes: &[u8]) -> String {
+pub(crate) fn id_of(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))

@@ -47,6 +47,12 @@ pub fn save_config(state: &AppState, mut incoming: Config) -> Result<Config> {
     incoming.lan_enabled = current.lan_enabled;
     incoming.lan_port = current.lan_port;
     incoming.discovery = current.discovery;
+    commit(state, incoming)
+}
+
+/// The second half of [`save_config`]: validates, writes and publishes. The caller holds the
+/// save lock and has set the settings that must not change.
+pub(crate) fn commit(state: &AppState, mut incoming: Config) -> Result<Config> {
     incoming.schema_version = config::SCHEMA_VERSION;
     let config = incoming.validated()?;
     config::save(&state.data_dir, &config)?;

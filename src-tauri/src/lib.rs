@@ -4,6 +4,7 @@ pub mod actions;
 pub mod adb;
 pub mod assets;
 pub mod autopage;
+pub mod backup;
 pub mod commands;
 pub mod config;
 #[cfg(debug_assertions)]
@@ -71,6 +72,7 @@ pub fn run() {
             #[cfg(debug_assertions)]
             devpair::run_from_env(&state);
             app.manage(state);
+            app.manage(Arc::new(backup::Session::default()));
             tray::setup(app.handle())?;
             update::setup(app.handle());
             if !tray::started_minimized() {
@@ -106,6 +108,12 @@ pub fn run() {
             update::commands::check_for_update,
             update::commands::dismiss_update,
             update::commands::install_update,
+            backup::commands::export_backup,
+            backup::commands::choose_backup,
+            backup::commands::cancel_import,
+            backup::commands::apply_import,
+            backup::commands::can_undo_import,
+            backup::commands::undo_import,
         ])
         .build(tauri::generate_context!())
         .expect("error while building SideDeck");
