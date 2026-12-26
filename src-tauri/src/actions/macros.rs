@@ -6,6 +6,7 @@
 //! releases every key it presses in the same `SendInput` call, so no key is ever left held down
 //! between steps or typed characters, delays included.
 
+use super::sound::AudioDevice;
 use super::{
     Action, ActionError, Executor, MediaKey, MicMode, Outcome, execute, is_valid_leaf, launch,
     typing,
@@ -51,6 +52,12 @@ pub enum MacroStep {
     MicMute {
         mode: MicMode,
     },
+    Volume {
+        level: u8,
+    },
+    AudioOutput {
+        devices: Vec<AudioDevice>,
+    },
     /// Waits before the next step.
     Delay {
         ms: u32,
@@ -66,6 +73,8 @@ impl MacroStep {
             Self::Text { text } => Action::Text { text },
             Self::Media { key } => Action::Media { key },
             Self::MicMute { mode } => Action::MicMute { mode },
+            Self::Volume { level } => Action::Volume { level },
+            Self::AudioOutput { devices } => Action::AudioOutput { devices },
             Self::Delay { .. } => return None,
         })
     }
@@ -216,6 +225,23 @@ mod tests {
         ]));
         assert!(!valid_steps(&steps(r#"[{"kind":"keys","combo":["no"]}]"#)));
         assert!(!valid_steps(&steps(r#"[{"kind":"text","text":""}]"#)));
+    }
+
+    #[tokio::test]
+    async fn sound_steps_are_validated_and_run() {
+        let list = steps(
+            r#"[{"kind":"audioOutput","devices":[{"id":"a","name":"A"}]},
+                {"kind":"volume","level":30}]"#,
+        );
+        let fake = Arc::new(Fake::default());
+        run(fake.clone(), &list, guard(), TIMEOUT).await.unwrap();
+        let calls = calls(&fake);
+        assert!(calls[0].starts_with("sound Output"), "{calls:?}");
+        assert_eq!(calls[1], "sound Volume(30)");
+        assert!(!valid_steps(&steps(r#"[{"kind":"volume","level":101}]"#)));
+        assert!(!valid_steps(&steps(
+            r#"[{"kind":"audioOutput","devices":[]}]"#
+        )));
     }
 
     #[tokio::test]

@@ -11,6 +11,7 @@ pub mod commands;
 
 use crate::actions::Action;
 use crate::actions::macros::MacroStep;
+use crate::actions::sound::AudioDevice;
 use crate::config::{self, Animation, Button, Config, Page, Theme};
 use crate::editor;
 use crate::error::{AppError, Result};
@@ -402,6 +403,16 @@ fn visible_all(texts: &[String]) -> Vec<String> {
     texts.iter().map(|t| visible(t)).collect()
 }
 
+fn visible_devices(devices: &[AudioDevice]) -> Vec<AudioDevice> {
+    devices
+        .iter()
+        .map(|d| AudioDevice {
+            id: visible(&d.id),
+            name: visible(&d.name),
+        })
+        .collect()
+}
+
 /// The action as it is listed, or `None` when it does nothing on the PC. The matches name every
 /// kind and field, so that a new one cannot be left out of the preview by accident.
 fn shown(action: &Action) -> Option<Action> {
@@ -422,6 +433,10 @@ fn shown(action: &Action) -> Option<Action> {
         },
         Action::Media { key } => Action::Media { key: *key },
         Action::MicMute { mode } => Action::MicMute { mode: *mode },
+        Action::Volume { level } => Action::Volume { level: *level },
+        Action::AudioOutput { devices } => Action::AudioOutput {
+            devices: visible_devices(devices),
+        },
         Action::System { command } => Action::System { command: *command },
         // Navigation stays on the panel; `Invalid` never passes validation.
         Action::Folder { .. } | Action::OpenPage { .. } | Action::Invalid => return None,
@@ -443,6 +458,10 @@ fn shown_step(step: &MacroStep) -> MacroStep {
         },
         MacroStep::Media { key } => MacroStep::Media { key: *key },
         MacroStep::MicMute { mode } => MacroStep::MicMute { mode: *mode },
+        MacroStep::Volume { level } => MacroStep::Volume { level: *level },
+        MacroStep::AudioOutput { devices } => MacroStep::AudioOutput {
+            devices: visible_devices(devices),
+        },
         MacroStep::Delay { ms } => MacroStep::Delay { ms: *ms },
     }
 }

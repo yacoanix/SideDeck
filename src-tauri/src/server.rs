@@ -803,6 +803,7 @@ mod tests {
     use tokio_rustls::client::TlsStream;
 
     use crate::actions::keys::{KeyEvent, TextStroke};
+    use crate::actions::sound::SoundCommand;
     use crate::actions::tests::Fake;
     use crate::actions::typing::Keyboard;
     use crate::actions::typing::tests::Recorder;
@@ -1492,6 +1493,9 @@ mod tests {
         }
         fn mic_muted(&self) -> Option<bool> {
             self.other.mic_muted()
+        }
+        fn sound(&self, command: SoundCommand<'_>) -> Result<(), ActionError> {
+            self.other.sound(command)
         }
     }
 

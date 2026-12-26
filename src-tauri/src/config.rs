@@ -1272,6 +1272,13 @@ mod tests {
               {"id":"badmedia","label":"x","action":{"kind":"media","key":"explode"}},
               {"id":"badkind","label":"x","action":{"kind":"format","drive":"C"}},
               {"id":"badmode","label":"x","action":{"kind":"micMute","mode":"maybe"}},
+              {"id":"loud","label":"x","action":{"kind":"volume","level":101}},
+              {"id":"huge","label":"x","action":{"kind":"volume","level":3000}},
+              {"id":"negative","label":"x","action":{"kind":"volume","level":-1}},
+              {"id":"nodevice","label":"x","action":{"kind":"audioOutput","devices":[]}},
+              {"id":"twice","label":"x","action":{"kind":"audioOutput","devices":[
+                {"id":"a","name":"A"},{"id":"a","name":"A"}]}},
+              {"id":"noname","label":"x","action":{"kind":"audioOutput","devices":[{"id":"a"}]}},
               {"id":"dangling","label":"x","action":{"kind":"openPage","pageId":"ghost"}},
               {"id":"emptyfolder","label":"x","action":{"kind":"folder","pages":[]}},
               {"id":"after","label":"after"}]}]}"#,
@@ -1419,12 +1426,30 @@ mod tests {
               {"id":"l","label":"L","action":{"kind":"launch","target":"secret.exe","args":["--token"]}},
               {"id":"k","label":"K","action":{"kind":"keys","combo":["ctrl","c"]}},
               {"id":"c","label":"C","action":{"kind":"micMute","mode":"toggle"}},
+              {"id":"v","label":"V","action":{"kind":"volume","level":73}},
+              {"id":"o","label":"O","action":{"kind":"audioOutput","devices":[
+                {"id":"{0.0.0.00000000}.{endpoint-secret}","name":"Device secret"}]}},
+              {"id":"s","label":"S","action":{"kind":"macro","steps":[{"kind":"audioOutput",
+                "devices":[{"id":"step-endpoint","name":"Step speakers"}]}]}},
               {"id":"f","label":"F","action":{"kind":"folder","pages":[
                 {"id":"fp","name":"FP","columns":1,"rows":1,"buttons":[
                   {"id":"m","label":"M","action":{"kind":"media","key":"mute"}}]}]}}]}]}"#,
         );
         let text = config.panel_pages().to_string();
-        for secret in ["secret.exe", "--token", "ctrl", "toggle", "mute\""] {
+        for secret in [
+            "secret.exe",
+            "--token",
+            "ctrl",
+            "toggle",
+            "mute\"",
+            "volume",
+            "level",
+            "73",
+            "audioOutput",
+            "endpoint",
+            "Device secret",
+            "Step speakers",
+        ] {
             assert!(!text.contains(secret), "{secret} leaked: {text}");
         }
         assert!(text.contains(r#""kind":"micMute""#));

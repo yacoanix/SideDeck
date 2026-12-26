@@ -291,17 +291,19 @@ whose unit is watts. `vramTotal` is the `maxLimit` of the `Memory usage` source.
 A button in `config.json` may have an `action`, a tagged object (`"kind"`); no action is a no-op that
 still acks `ok`. Everything is defined on the PC; the device only sends the button id.
 
-| kind       | fields                                                               | notes                                                                                                                   |
-| ---------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `launch`   | `target`, `args?` (list), `cwd?`                                     | `ShellExecuteExW` "open", no shell. `http`/`https` URLs, paths, programs; other schemes are refused; URLs take no args  |
-| `keys`     | `combo`: `["ctrl","shift","esc"]`                                    | `SendInput`, 1-6 keys, pressed in order, released in reverse                                                            |
-| `media`    | `key`: `playPause\|next\|previous\|stop\|volumeUp\|volumeDown\|mute` | media virtual keys via `SendInput`                                                                                      |
-| `micMute`  | `mode`: `toggle\|mute\|unmute`                                       | Core Audio `IAudioEndpointVolume` of the default capture devices (communications and console) on a dedicated COM thread |
-| `folder`   | `pages`: list of pages                                               | opens nested pages on the panel (first page), max depth 3                                                               |
-| `openPage` | `pageId`                                                             | jumps to a top-level or folder page by id                                                                               |
-| `text`     | `text`                                                               | typed one character at a time (see below), 1-1000 characters; newline is Enter, tab is Tab, no other controls           |
-| `system`   | `command`: `lock\|sleep\|displayOff\|restart\|shutdown`              | Win32 calls, no shell, no admin; applications are never forced to close                                                 |
-| `macro`    | `steps`: 1-20 steps                                                  | `keys`, `text`, `media`, `micMute`, `launch` or `delay` (`ms` 10-10000, 30 s in total); no nesting or navigation        |
+| kind          | fields                                                               | notes                                                                                                                                     |
+| ------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `launch`      | `target`, `args?` (list), `cwd?`                                     | `ShellExecuteExW` "open", no shell. `http`/`https` URLs, paths, programs; other schemes are refused; URLs take no args                    |
+| `keys`        | `combo`: `["ctrl","shift","esc"]`                                    | `SendInput`, 1-6 keys, pressed in order, released in reverse                                                                              |
+| `media`       | `key`: `playPause\|next\|previous\|stop\|volumeUp\|volumeDown\|mute` | media virtual keys via `SendInput`                                                                                                        |
+| `micMute`     | `mode`: `toggle\|mute\|unmute`                                       | Core Audio `IAudioEndpointVolume` of the default capture devices (communications and console) on a dedicated COM thread                   |
+| `volume`      | `level`: 0-100                                                       | volume of the default output device; a level above 0 also unmutes it, 0 leaves mute as it was                                             |
+| `audioOutput` | `devices`: 1-8 `{id, name}`                                          | makes a device the default output, or cycles through several (see Sound)                                                                  |
+| `folder`      | `pages`: list of pages                                               | opens nested pages on the panel (first page), max depth 3                                                                                 |
+| `openPage`    | `pageId`                                                             | jumps to a top-level or folder page by id                                                                                                 |
+| `text`        | `text`                                                               | typed one character at a time (see below), 1-1000 characters; newline is Enter, tab is Tab, no other controls                             |
+| `system`      | `command`: `lock\|sleep\|displayOff\|restart\|shutdown`              | Win32 calls, no shell, no admin; applications are never forced to close                                                                   |
+| `macro`       | `steps`: 1-20 steps                                                  | `keys`, `text`, `media`, `micMute`, `volume`, `audioOutput`, `launch` or `delay` (`ms` 10-10000, 30 s in total); no nesting or navigation |
 
 Key names (case-insensitive): letters, digits, `f1`-`f24`, `ctrl|shift|alt|win` (plus `l`/`r` variants),
 `esc tab enter space backspace capslock numlock scrolllock printscreen pause insert delete home end pageup pagedown
@@ -310,6 +312,18 @@ slash backslash semicolon quote backtick lbracket rbracket` or the character) an
 medianext mediaprevious mediastop mediaplaypause`. An unknown name, a non-http(s) URL, a bad enum value, a missing
 `openPage` target or an empty folder makes that button invalid: it is dropped at load and logged once (button id
 only, never targets or arguments). Duplicate button or page ids are dropped as well.
+
+**Sound.** Both kinds run Core Audio on a dedicated COM thread with a 3 s limit (`actions/win/audio.rs`). The
+volume is that of the default output of the console role. `audioOutput` makes a device the default for the
+console, multimedia and communications roles. With one device it switches to it; with more it takes the next one
+in the list after the current console default, skipping those not active (or the first active one when the
+current default is not listed). It answers `failed` when none of them is active. A device is stored as its
+Windows endpoint id, which only means something on that PC, plus its name to show it in the editor while it is
+not connected: after importing a backup on another PC the button fails until its devices are chosen again.
+
+Windows has **no documented API** to change the default device. SideDeck uses the undocumented COM interface
+`IPolicyConfig`, as SoundSwitch and EarTrumpet do, declared by hand in `actions/win/policy.rs`. A Windows update
+may change or break it; if it is not available the button answers `failed`. No admin rights are needed.
 
 **Macros** run in order on their own task and stop at the first failing step, whose code is the `ack`. The `ack`
 arrives when the macro ends; meanwhile the connection keeps getting sensors and serving presses. The 5 s limit
@@ -361,7 +375,7 @@ An imported file is untrusted. It is limited to 64 MiB and 512 images, every ima
 re-encoded, ids that look like paths are refused and the pages pass the same strict validation as a
 save. Nothing is applied until the user confirms a preview of exactly the content held in memory,
 which lists **everything a button would do on the PC**, folders included: program, arguments and
-working folder; the whole typed text; key combinations; system commands; media and microphone keys;
+working folder; the whole typed text; key combinations; system commands; media and microphone keys; volume levels and output device names;
 and every macro step, delays included. Hidden and reordering characters are spelt out (`\u{202e}`),
 line breaks in typed text are marked, and nothing is shortened. It also warns that typed text and key
 presses can run programs on their own. The preview matches on every action and step kind, so a new
@@ -411,6 +425,7 @@ wrappers):
 | `set_lan(enabled, discovery)`        | Wi-Fi mode and discovery switches; applied at once, kept by `save_config`.           |
 | `get_autostart` / `set_autostart`    | Read or toggle the `HKCU\...\Run` entry (the tray checkbox follows).                 |
 | `pick_path(folder)`                  | Native file or folder dialog; returns only the chosen path text.                     |
+| `list_audio_outputs`                 | Active output devices (id and name); editor window only.                             |
 | `export_backup` / `choose_backup`    | Save a backup / read one and return its preview (see Backup, import and duplicate).  |
 | `apply_import(id)` / `cancel_import` | Apply or drop the previewed backup.                                                  |
 | `can_undo_import` / `undo_import`    | Whether the last import can be undone / undo it.                                     |

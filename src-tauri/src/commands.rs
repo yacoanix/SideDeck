@@ -1,5 +1,6 @@
 //! Tauri commands exposed to the editor window.
 
+use crate::actions::sound::AudioDevice;
 use crate::config::{Config, Page};
 use crate::editor::{self, DeviceInfo, KeyCheck};
 use crate::error::{AppError, Result};
@@ -233,6 +234,22 @@ pub async fn list_programs(window: tauri::WebviewWindow) -> Result<Vec<String>> 
     tauri::async_runtime::spawn_blocking(crate::autopage::open_programs)
         .await
         .map_err(|e| AppError::Input(format!("listing programs failed: {e}")))
+}
+
+/// The output devices connected now (id and name), to set up a sound button. Only the editor
+/// window may ask.
+#[tauri::command]
+pub async fn list_audio_outputs(window: tauri::WebviewWindow) -> Result<Vec<AudioDevice>> {
+    if window.label() != tray::EDITOR_LABEL {
+        return Err(AppError::Input(
+            "only the editor may list audio devices".into(),
+        ));
+    }
+    tauri::async_runtime::spawn_blocking(crate::actions::win::list_audio_outputs)
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(|| AppError::Input("the audio devices cannot be listed".into()))
 }
 
 /// Runs blocking image work away from the async runtime.

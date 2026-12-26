@@ -30,7 +30,7 @@ Todavía no hay ninguna versión publicada: el instalador se compila desde el c�
   externos: GPU NVIDIA mediante NVML (la biblioteca que trae el driver de la gráfica), carga por
   hilo y reloj de la CPU, y RAM.
 - **Páginas de botones** en la tablet, editadas en la app del PC: abrir programas, atajos de
-  teclado, teclas multimedia, silenciar el micrófono, escribir textos, bloquear, suspender, reiniciar
+  teclado, teclas multimedia, silenciar el micrófono, fijar el volumen, cambiar la salida de sonido, escribir textos, bloquear, suspender, reiniciar
   o apagar el PC, macros, carpetas y enlaces a otras páginas, con un segundo toque opcional para
   confirmar.
 - **Copia de seguridad y duplicado:** exporta tus páginas, imágenes y la apariencia del panel a un
