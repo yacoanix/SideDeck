@@ -54,7 +54,7 @@
   var STRINGS = {
     en: {
       connecting: "Connecting...",
-      reconnecting: "Disconnected. Retrying...",
+      reconnecting: "No connection to the PC. Reconnecting...",
       pairTitle: "This device is not paired. Open the SideDeck app and pair it with the PC.",
       load: "Load",
       dialTemp: "Temperature",
@@ -72,7 +72,7 @@
     },
     es: {
       connecting: "Conectando...",
-      reconnecting: "Desconectado. Reintentando...",
+      reconnecting: "Sin conexi\u00f3n con el PC. Reconectando...",
       pairTitle:
         "Este dispositivo no est\u00e1 emparejado. Abre la app SideDeck y empar\u00e9jalo con el PC.",
       load: "Carga",
