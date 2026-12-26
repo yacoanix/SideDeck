@@ -80,6 +80,10 @@ Todavía no hay ninguna versión publicada: el instalador se compila desde el c�
 3. En el editor, genera un código de emparejamiento y escanea el QR que aparece con él ("Escanear QR" en la
    app) o escribe el código en la tablet.
 
+Para que la tablet se encienda y abra SideDeck sola al conectarla, activa **Encender el dispositivo y abrir
+SideDeck al conectarlo** en los ajustes del editor, y también **Iniciar con Windows** para que pase al arrancar el
+PC. Quita el bloqueo de deslizar, pero nunca se salta un PIN, un patrón ni una contraseña.
+
 Nota de seguridad: autorizar la depuración USB da a ese PC un acceso amplio al dispositivo.
 Autoriza solo tu propio PC. Además, Android revoca estas autorizaciones tras unos 7 días salvo
 que actives **Desactivar el tiempo límite de autorización de adb** en Opciones de desarrollador

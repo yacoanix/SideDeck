@@ -37,7 +37,7 @@ pub struct Config {
     pub check_updates: bool,
     /// Run `adb reverse` automatically for new devices.
     pub adb_auto_reverse: bool,
-    /// Open the panel on the device automatically after `adb reverse`.
+    /// Wake a newly connected device and open the app on it after `adb reverse` (see `adb.rs`).
     pub adb_auto_open: bool,
     /// Which optional sensor sources are read (the native ones are always on).
     pub sensors: SensorsConfig,

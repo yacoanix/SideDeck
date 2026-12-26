@@ -174,6 +174,7 @@
       <input type="checkbox" bind:checked={config.adbAutoOpen} disabled={!config.adbAutoReverse} />
       {t("settings.adbAutoOpen")}
     </label>
+    <p class="muted">{t("settings.adbAutoOpen.hint")}</p>
   </fieldset>
 
   <fieldset>
