@@ -398,6 +398,24 @@ The editor can also **duplicate** a button or a page. The copy keeps every field
 macro steps included) with new ids, links between the copied pages follow the copy, and a page's
 automatic-show rule is not copied.
 
+## Opening the panel on a USB device
+
+The adb monitor (`adb.rs`) lists devices every 3 s and applies `adb reverse`. With `adbAutoOpen` on, it then asks
+the device whether it has the app (`pm path io.github.yacoanix.sidedeck`, read only as yes or no) and, if it does,
+runs three fixed commands on it: `input keyevent KEYCODE_WAKEUP` (wakes, never toggles), `wm dismiss-keyguard` and
+`am start` of the app. A swipe lock goes away; with a PIN, pattern or password Android only shows its prompt,
+nothing is typed or bypassed, and SideDeck is there after the user unlocks.
+
+- A device without the app is left alone. If the check gets no answer (timeout, adb error, still booting) it is
+  tried again every 10 s, five times at most.
+- It needs at least one paired device. The PC cannot tell which paired device an adb serial belongs to, so any
+  USB device with the app and debugging authorized is woken.
+- While the Windows session is locked it waits, and runs after the unlock if the device is still connected.
+- Once per connection, whether the three commands work or not. A serial listed as `offline` or `unauthorized`, or
+  missing for less than 15 s (adb server restart, USB re-enumeration), is still the same connection. Locking and
+  unlocking the PC does not repeat it.
+- The monitor also runs when SideDeck starts in the tray, and keeps polling until adb and the device are ready.
+
 ## Tray and editor window
 
 SideDeck lives in the system tray (`tray.rs`). The icon is `tray-dark.ico` on a light taskbar and

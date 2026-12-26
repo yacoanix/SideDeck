@@ -179,7 +179,9 @@ export const es: Record<MessageKey, string> = {
   "settings.connection": "Conexión",
   "settings.port": "Puerto del servidor local: {port} (cámbialo en config.json y reinicia)",
   "settings.adbAutoReverse": "Conectar dispositivos USB automáticamente (adb reverse)",
-  "settings.adbAutoOpen": "Abrir el panel en el dispositivo al conectar",
+  "settings.adbAutoOpen": "Encender el dispositivo y abrir SideDeck al conectarlo",
+  "settings.adbAutoOpen.hint":
+    "Al conectarlo por USB se enciende la pantalla y se abre SideDeck, también de noche si vuelves a enchufar el cable. Necesita la depuración USB y no se salta ningún PIN. Para que pase al arrancar el PC, activa también «Iniciar con Windows».",
   "settings.system": "Sistema",
   "settings.autostart": "Iniciar con Windows",
   "settings.autostart.hint": "SideDeck arranca en la bandeja, sin abrir esta ventana.",

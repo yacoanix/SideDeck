@@ -174,7 +174,9 @@ export const en = {
   "settings.connection": "Connection",
   "settings.port": "Local server port: {port} (change it in config.json and restart)",
   "settings.adbAutoReverse": "Connect USB devices automatically (adb reverse)",
-  "settings.adbAutoOpen": "Open the panel on the device after connecting",
+  "settings.adbAutoOpen": "Turn on the device and open SideDeck when it is connected",
+  "settings.adbAutoOpen.hint":
+    "When connected by USB, the screen turns on and SideDeck opens, also at night if you plug the cable back in. It needs USB debugging and never skips a PIN. For this to happen when the PC starts, turn on “Start with Windows” too.",
   "settings.system": "System",
   "settings.autostart": "Start with Windows",
   "settings.autostart.hint": "SideDeck starts in the tray, without opening this window.",

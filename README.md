@@ -73,6 +73,10 @@ No release is published yet: you build the installer from source (see
 3. In the editor, generate a pairing code, then scan the QR shown with it ("Scan QR" in the app) or type the
    code on the tablet.
 
+To have the tablet turn on and open SideDeck by itself when it is connected, turn on **Turn on the device and
+open SideDeck when it is connected** in the editor settings, plus **Start with Windows** to get it when the PC
+starts. It removes a swipe lock but never skips a PIN, pattern or password.
+
 Security note: authorizing USB debugging gives that PC broad access to the device. Only authorize
 your own PC. Android also revokes these authorizations after about 7 days unless you turn on
 **Disable adb authorization timeout** in Developer options (the name varies by vendor).
