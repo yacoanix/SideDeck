@@ -18,7 +18,7 @@ Files:
 - `core.js`: pure logic (sensor id to snapshot value table, EMA smoothing, rolling counters, grid
   placement, number sizing, strings). No DOM; unit-tested from `src/lib/panel/core.test.ts`.
 - `faces.js`: the dial face of each instrument theme, drawn from the indicator data (range, zones,
-  unit).
+  unit), and the stroke digits of the two tube themes.
 - `themes.css`: the instrument themes. Gradients and patterns only on parts that never move.
 - `indicators.js`: builds the display-only widgets (needle, ring, leds, number, text, bar, graph,
   cores, limits). The static face is built once; a tick only moves transforms and dash offsets,
@@ -36,6 +36,12 @@ Frames are what costs CPU on the tablet (see "Render cost" in `docs/device-testi
 - Cards clip with `clip-path`, not with `overflow: hidden`: a rounded clip around the animating
   bar tracks costs an extra GPU pass per card and frame. Check the GPU cost on the tablet before
   nesting rounded clips around anything that animates.
+
+The tube themes, `scope` (oscilloscope) and `crt` (tube monitor), draw their big figures as SVG
+strokes (no font file, and no blur: the bloom is a wide faint path under a thin one). Only digits
+and `. : - /` are strokes; units, names and text sensors stay ordinary text. Indicators take a
+channel colour from their sensor (`g-cpu`, `g-fps`, `g-ram`, `g-vram`), which a custom colour
+overrides. Scanlines and glass are painted with the parts they cover, never as a screen overlay.
 
 Display settings live in `SDCore.SETTINGS` (animation 1 s linear, rolling numbers capped at 30 fps
 (the Android app renders at 20 fps, which limits them further), EMA alpha 0.5); they are constants for now and the knobs a settings screen would turn.

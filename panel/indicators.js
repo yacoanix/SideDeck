@@ -85,6 +85,49 @@
     return counters.create(tn, dec(sensor), pre, suf);
   }
 
+  /* Fills a bar track to `share` (0..1). The oscilloscope slides the fill in, so that the bright
+   * edge of its beam keeps its thickness; every other theme stretches it. */
+  function fillTo(fill, look, vertical, share) {
+    if (look !== "scope") {
+      fill.style.transform = (vertical ? "scaleY(" : "scaleX(") + share.toFixed(3) + ")";
+      return;
+    }
+    var rest = ((1 - share) * 100).toFixed(1);
+    fill.style.transform = vertical ? "translateY(" + rest + "%)" : "translateX(-" + rest + "%)";
+  }
+
+  /* A minute of history of one sensor on a strip `w` x `h`, scaled to its own recent values (at
+   * least a tenth of the indicator's range, so noise does not read as a mountain). `push` keeps it
+   * growing off screen; `draw` rewrites the path only when it changed. */
+  function history(e, line, w, h) {
+    var buf = [];
+    var last = "";
+    return {
+      push: function (ctx) {
+        buf.push(ctx.v[e.sensor]);
+        if (buf.length > GRAPH_POINTS) buf.shift();
+      },
+      draw: function () {
+        var lo = Infinity;
+        var hi = -Infinity;
+        for (var i = 0; i < buf.length; i++) {
+          if (typeof buf[i] !== "number") continue;
+          if (buf[i] < lo) lo = buf[i];
+          if (buf[i] > hi) hi = buf[i];
+        }
+        var d = "";
+        if (lo <= hi) {
+          var room = Math.max(hi - lo, (e.max - e.min) / 10);
+          var mid = (lo + hi) / 2;
+          d = C.sparkPath(buf, mid - room / 2, mid + room / 2, w, h);
+        }
+        if (d === last) return;
+        last = d;
+        line.setAttribute("d", d);
+      },
+    };
+  }
+
   /* ---- needle: analog dial, optional load beside it ----------------------------------------- */
 
   function buildNeedle(e, node) {
@@ -295,9 +338,21 @@
       outside = html("div", "dout", column);
       value = html("span", "dvh", outside);
     }
-    var valueCounter = counters.create(textNode(value, ""), dec(e.sensor), "", "");
-    var valueBase = outside ? "dvh" : "dv";
+    // A tube theme's face hands back a stroke figure instead of a node to write text into.
+    var stroke = value.node ? value : null;
+    var valueNode = stroke ? stroke.node : value;
+    var valueCounter = counters.create(stroke || textNode(value, ""), dec(e.sensor), "", "");
+    var valueBase = stroke ? "vf dv" : outside ? "dvh" : "dv";
     if (outside) textNode(html("small", "", outside), e.unit);
+
+    var segments = parts.lit ? lighter(parts.lit) : null;
+    var trace = null;
+    if (face.trace) {
+      var at = face.trace;
+      var line = svg("path", { class: "ln", transform: "translate(" + at.x + " " + at.y + ")" });
+      parts.top.appendChild(line);
+      trace = history(e, line, at.w, at.h);
+    }
 
     var lightLoad = null;
     var lightCount = 0;
@@ -339,6 +394,7 @@
     return {
       node: node,
       group: "",
+      push: trace ? trace.push : undefined,
       /* Sizes the dial to its box: the needle turns about a point of its own layer. */
       measure: function () {
         return 0;
@@ -374,8 +430,10 @@
           turn.style.transform = "rotate(" + angle.toFixed(1) + "deg)";
         }
         counters.set(valueCounter, v, undefined, ctx.snap);
-        setZone(value, valueBase, C.zoneOf(v, e.warnFrom, e.redFrom));
+        setZone(valueNode, valueBase, C.zoneOf(v, e.warnFrom, e.redFrom));
         if (head.sub) setText(head.sub, textOf(ctx, e.subtitle));
+        if (segments) segments(C.ledsLit(C.frac(v, e.min, e.max), parts.lit.length));
+        if (trace) trace.draw();
         if (!loadId) return;
         var load = ctx.v[loadId];
         var lf = C.frac(load, 0, 100);
@@ -383,7 +441,7 @@
         var scale = sideFill ? C.follow(lastScale, lf, loadStep) : lastScale;
         if (scale !== lastScale) {
           lastScale = scale;
-          sideFill.style.transform = "scaleY(" + scale.toFixed(3) + ")";
+          fillTo(sideFill, theme, true, scale);
         }
         if (sideCounter) counters.set(sideCounter, load, undefined, ctx.snap);
         if (stripCounter) counters.set(stripCounter, load, undefined, ctx.snap);
@@ -411,9 +469,19 @@
       svg("circle", { class: "plate", cx: 60, cy: 60, r: 39 }, face);
       segs = F.segments(face, "sg", 60, 60, 48, 135, 405, RING_SEGMENTS, 10);
     }
-    var vt = svg("text", { class: "vt", x: "60", y: "68" }, face);
-    var counter = counters.create(textNode(svg("tspan", {}, vt), ""), dec(e.sensor), "", "");
-    textNode(svg("tspan", { class: "u", dx: "3" }, vt), e.unit);
+    var font = F.fontOf(theme);
+    var target;
+    if (font) {
+      var chars = C.widestChars(e.min, e.max, dec(e.sensor));
+      target = F.figure(face, font, 60, 58, 26, 58, chars);
+      textNode(svg("text", { class: "vu", x: "60", y: "86" }, face), e.unit);
+    } else {
+      var vt = svg("text", { class: "vt", x: "60", y: "68" }, face);
+      target = textNode(svg("tspan", {}, vt), "");
+      textNode(svg("tspan", { class: "u", dx: "3" }, vt), e.unit);
+    }
+    var counter = counters.create(target, dec(e.sensor), "", "");
+    var lastFigure = "";
     var lastShare = null;
     var shareStep = 0;
     return {
@@ -427,6 +495,10 @@
         var f = C.frac(v, e.min, maxOf(e, ctx));
         counters.set(counter, v, undefined, ctx.snap);
         var zone = C.zoneOf(v, e.warnFrom, e.redFrom);
+        if (font && zone !== lastFigure) {
+          lastFigure = zone;
+          target.node.setAttribute("class", ("vf dv " + zone).replace(/ $/, ""));
+        }
         if (segs) {
           if (zone !== lastZone) {
             lastZone = zone;
@@ -486,13 +558,26 @@
     var sub = e.subtitle ? textNode(html("span", "nsub", node), "") : null;
     var box = html("div", "nr", node);
     var nv = html("span", "nv", box);
-    var counter = counters.create(textNode(nv, ""), dec(e.sensor), "", "");
     var chars = C.widestChars(e.min, e.max, dec(e.sensor));
-    nv.style.minWidth = chars + "ch";
+    var font = F.fontOf(theme);
+    var stroke = font ? F.boxFigure(font, chars, theme === "crt") : null;
+    if (stroke) nv.appendChild(stroke.node);
+    else nv.style.minWidth = chars + "ch";
+    var counter = counters.create(stroke || textNode(nv, ""), dec(e.sensor), "", "");
     // The instrument themes do not print a unit that only repeats the label ("FPS" / "FPS").
     var shown = theme === "dark" || e.unit !== e.label;
     var nu = e.unit && shown ? html("span", "nu", box) : null;
     if (nu) textNode(nu, e.unit);
+    // A tube theme draws the recent history under a big number that has the room for it.
+    var trace = null;
+    if (font && !compact && e.h >= 2) {
+      var strip = svg("svg", { class: "trace", viewBox: "0 0 120 40" }, node);
+      strip.setAttribute("preserveAspectRatio", "none");
+      var floor = "M0 22H120M0 31H120M0 39H120";
+      for (var i = -6; i <= 6; i++) floor += "M" + (60 + i * 6) + " 22L" + (60 + i * 13) + " 40";
+      svg("path", { class: "gd", d: floor }, strip);
+      trace = history(e, svg("path", { class: "ln" }, strip), 120, 40);
+    }
     var second = null;
     if (e.secondary) {
       var line = html("span", "ns", node);
@@ -512,7 +597,15 @@
       /* The sizing pair (see fitAll): the largest font that fits, then the font to use. Numbers
        * that sit in the same row of the grid share the smallest size so they look alike. */
       group: compact ? "r" + e.y + ":" + e.h : "",
+      push: trace ? trace.push : undefined,
       measure: function () {
+        if (stroke) {
+          // A stroke figure is sized by its height; an inline unit takes its share of the width.
+          var beside = compact && nu ? (e.unit || "").length * 0.19 + 0.2 : 0;
+          var under = !compact && nu ? 0.72 : 1;
+          var high = Math.min(box.clientHeight * under, box.clientWidth / (stroke.ratio + beside));
+          return C.clamp(Math.floor(high), 10, 220);
+        }
         return C.fitFont(
           box.clientWidth,
           box.clientHeight,
@@ -522,12 +615,14 @@
         );
       },
       setFont: function (f) {
-        nv.style.fontSize = f + "px";
-        if (nu) nu.style.fontSize = Math.max(11, Math.round(f * 0.4)) + "px";
+        if (stroke) stroke.setHeight(f);
+        else nv.style.fontSize = f + "px";
+        if (nu) nu.style.fontSize = Math.max(11, Math.round(f * (stroke ? 0.3 : 0.4))) + "px";
       },
       update: function (ctx) {
         var v = ctx.v[e.sensor];
         counters.set(counter, v, undefined, ctx.snap);
+        if (trace) trace.draw();
         setZone(nv, "nv", C.zoneOf(v, e.warnFrom, e.redFrom));
         if (sub) setText(sub, textOf(ctx, e.subtitle));
         if (second) counters.set(second, ctx.v[e.secondary], undefined, ctx.snap);
@@ -560,7 +655,7 @@
 
   /* ---- bar ------------------------------------------------------------------------------------------ */
 
-  function buildBar(e, node) {
+  function buildBar(e, node, theme) {
     var vertical = e.orientation === "vertical";
     node.className += vertical ? " v" : " h";
     var big;
@@ -576,7 +671,15 @@
     }
     var fill = html("i", "", track);
     var dp = dec(e.sensor);
-    var counter = counters.create(textNode(big, ""), dp, "", "");
+    var font = F.fontOf(theme);
+    var stroke = null;
+    if (font) {
+      // "value / total" in strokes, the unit (which may be any text) beside it.
+      stroke = F.boxFigure(font, C.widestChars(e.min, e.max, dp) * 2 + 2, false);
+      big.appendChild(stroke.node);
+      if (e.unit) textNode(html("small", "", big), e.unit);
+    }
+    var counter = counters.create(stroke || textNode(big, ""), dp, "", "");
     var lastScale = null;
     var scaleStep = 0;
     var lastMax = null;
@@ -593,12 +696,12 @@
         var scale = C.follow(lastScale, C.frac(v, e.min, mx), scaleStep);
         if (scale !== lastScale) {
           lastScale = scale;
-          fill.style.transform = (vertical ? "scaleY(" : "scaleX(") + scale.toFixed(3) + ")";
+          fillTo(fill, theme, vertical, scale);
         }
         setZone(fill, "", C.zoneOf(v, e.warnFrom, e.redFrom));
         if (mx !== lastMax) {
           lastMax = mx;
-          tail = " / " + C.fmt(mx, dp) + suffix(e.unit);
+          tail = " / " + C.fmt(mx, dp) + (stroke ? "" : suffix(e.unit));
         }
         counters.set(counter, v, tail, ctx.snap);
       },
@@ -640,7 +743,7 @@
 
   /* ---- cores: one bar per CPU thread (or per drive) ----------------------------------------------------- */
 
-  function buildCores(e, node) {
+  function buildCores(e, node, theme) {
     var head = header(node, e, false);
     var counter = counters.create(
       textNode(html("span", "val", head.hd), ""),
@@ -691,7 +794,8 @@
           );
           if (pct !== lastPct[i]) {
             lastPct[i] = pct;
-            bars[i].style.transform = "scaleY(" + pct / 100 + ")";
+            if (theme === "scope") fillTo(bars[i], theme, true, pct / 100);
+            else bars[i].style.transform = "scaleY(" + pct / 100 + ")";
           }
           var zone = C.zoneOf(v, e.warnFrom, e.redFrom);
           if (zone !== lastZone[i]) {
@@ -754,6 +858,8 @@
       node.style.setProperty("--c", e.color);
     var row = C.SENSORS[e.sensor];
     var fixed = BUILDERS[e.style];
+    // The tube themes colour by what is measured: each channel has its own phosphor.
+    if (F.fontOf(look)) node.className += " " + channel(e.sensor);
     if (e.style === "number" || e.style === "text") {
       return row && row.kind === "text"
         ? buildTextValue(e, node)
@@ -764,7 +870,15 @@
     }
     if (e.style === "ring") return buildRing(e, node, look);
     if (!fixed) return { node: node, update: function () {} };
-    return fixed(e, node);
+    return fixed(e, node, look);
+  }
+
+  function channel(sensor) {
+    var s = String(sensor);
+    if (s === "ram") return "g-ram";
+    if (s === "gpu.vram") return "g-vram";
+    var group = s.split(".")[0];
+    return group === "cpu" || group === "fps" || group === "gpu" ? "g-" + group : "g-sys";
   }
 
   /* Sizes the big numbers of a list of built indicators from the boxes they sit in, and measures
