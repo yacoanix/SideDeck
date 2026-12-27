@@ -79,6 +79,8 @@ pub struct TrayState {
     menu: Menu<Wry>,
     /// Added to the menu when the first newer version is found.
     update_item: Mutex<Option<MenuItem<Wry>>>,
+    /// The app is exiting and waits for the editor to store what is pending.
+    quitting: AtomicBool,
     /// The editor was asked for a pairing code before its window existed.
     pending_pairing: AtomicBool,
 }
@@ -235,8 +237,41 @@ fn store_before_closing(window: WebviewWindow) {
     });
 }
 
+/// Exits once an editor, shown or being closed, has stored what is pending, or after
+/// [`CLOSE_TIMEOUT`]. Without an editor there is nothing to wait for.
+pub fn quit(app: &AppHandle) {
+    let (Some(window), Some(tray)) = (
+        app.get_webview_window(EDITOR_LABEL),
+        app.try_state::<TrayState>(),
+    ) else {
+        app.exit(0);
+        return;
+    };
+    tray.quitting.store(true, Ordering::SeqCst);
+    let _ = window.hide();
+    let _ = window.emit(EVENT_CLOSING, ());
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(CLOSE_TIMEOUT).await;
+        app.exit(0);
+    });
+}
+
+/// The editor has stored everything it had pending.
+pub fn editor_stored(window: &WebviewWindow) {
+    let app = window.app_handle();
+    if app
+        .try_state::<TrayState>()
+        .is_some_and(|tray| tray.quitting.load(Ordering::SeqCst))
+    {
+        app.exit(0);
+    } else {
+        destroy_if_hidden(window);
+    }
+}
+
 /// Destroys the closed editor; one shown again in the meantime stays.
-pub fn destroy_if_hidden(window: &WebviewWindow) {
+fn destroy_if_hidden(window: &WebviewWindow) {
     if !window.is_visible().unwrap_or(false) {
         let _ = window.destroy();
     }
@@ -266,7 +301,7 @@ fn on_menu(app: &AppHandle, event: MenuEvent) {
                 tray.set_autostart_checked(autostart_enabled(app));
             }
         }
-        ID_QUIT => app.exit(0),
+        ID_QUIT => quit(app),
         _ => {}
     }
 }
@@ -316,6 +351,7 @@ pub fn setup(app: &AppHandle) -> Result<()> {
         menu,
         update_item: Mutex::new(None),
         pending_pairing: AtomicBool::new(false),
+        quitting: AtomicBool::new(false),
     });
     Ok(())
 }

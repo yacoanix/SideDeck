@@ -11,7 +11,7 @@
   const PORT_DELAY = 800;
 
   let sources = $state<Sources | null>(null);
-  // Open on arrival when there is something in use or wrong inside; afterwards the user decides.
+  // Open on arrival only when something inside is wrong; afterwards the user decides.
   let open = $state(initiallyOpen());
   /** What is typed in the port field while it differs from the stored port. */
   let typed = $state<number | null | undefined>(undefined);
@@ -19,8 +19,8 @@
   const portBad = $derived(typed !== undefined && !validPort(typed ?? 0));
 
   function initiallyOpen() {
-    const sensors = store.view!.sensors;
-    return sensors.lhmEnabled || sensors.afterburnerEnabled || !!store.notes.lhmPort?.error;
+    const failed = ["lhmEnabled", "lhmPort", "afterburner"].some((key) => store.notes[key]?.error);
+    return failed || !validPort(store.view!.sensors.lhmPort);
   }
 
   function typePort(input: HTMLInputElement) {

@@ -191,7 +191,7 @@ pub fn reset_default_page() -> Page {
 #[tauri::command]
 pub fn close_editor(window: tauri::WebviewWindow) {
     if window.label() == tray::EDITOR_LABEL {
-        tray::destroy_if_hidden(&window);
+        tray::editor_stored(&window);
     }
 }
 

@@ -499,7 +499,8 @@ and each is built when its turn comes. A settings change sends the stored config
 replaced. Page edits are saved after each gesture, or after a pause or on leaving a field while typing; what a
 button does is applied with "Done", Enter or on leaving its form, and an incomplete button stays in the editor
 only. Undo and redo keep snapshots of the pages for the session. On close, the window is hidden, told with the
-`editor-closing` event to store what is pending, and destroyed by `close_editor` (or after 3 s).
+`editor-closing` event to store what is pending, and destroyed by `close_editor` (or after 3 s). The tray's
+Quit and the exit after launching an update do the same before the app exits.
 
 In the editor a page is a grid; a button's position is its index in the page's `buttons` (row by row), so the
 editor appends to the first free cell and reorders with the arrows. Folders nest up to three levels.
