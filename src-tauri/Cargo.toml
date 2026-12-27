@@ -1,6 +1,6 @@
 [package]
 name = "sidedeck"
-version = "0.1.0-beta.4"
+version = "0.1.0-beta.5"
 description = "Turn an old Android device into a PC companion: sensor screen and programmable buttons"
 authors = ["SideDeck contributors"]
 license = "GPL-3.0-only"
@@ -80,6 +80,7 @@ windows = { version = "0.62", features = [
   "Win32_System_Performance",
   "Win32_System_Power",
   "Win32_System_Registry",
+  "Win32_System_RemoteDesktop",
   "Win32_System_Shutdown",
   "Win32_System_StationsAndDesktops",
   "Win32_System_SystemInformation",
