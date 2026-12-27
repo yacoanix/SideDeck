@@ -187,6 +187,14 @@ pub fn reset_default_page() -> Page {
     crate::config::sensors_page()
 }
 
+/// Closes the editor window once its page has stored what was pending (see `tray`).
+#[tauri::command]
+pub fn close_editor(window: tauri::WebviewWindow) {
+    if window.label() == tray::EDITOR_LABEL {
+        tray::editor_stored(&window);
+    }
+}
+
 /// Whether SideDeck starts with Windows.
 #[tauri::command]
 pub fn get_autostart(app: AppHandle) -> bool {

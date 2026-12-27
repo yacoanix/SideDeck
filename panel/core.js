@@ -606,7 +606,39 @@
     };
   }
 
+  /* The page with this id, folder pages included, or null. */
+  function findPage(list, id) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === id) return list[i];
+      var buttons = Array.isArray(list[i].buttons) ? list[i].buttons : [];
+      for (var k = 0; k < buttons.length; k++) {
+        var a = buttons[k].action;
+        if (a && a.kind === "folder" && Array.isArray(a.pages)) {
+          var hit = findPage(a.pages, id);
+          if (hit) return hit;
+        }
+      }
+    }
+    return null;
+  }
+
+  /* Where the user was, in a new list of pages: the index of the page `pageId` (`fallback` if it
+   * is gone) and the pages of the open folders that still exist. */
+  function samePlace(list, pageId, folderIds, fallback) {
+    var index = fallback;
+    for (var i = 0; i < list.length; i++) if (list[i].id === pageId) index = i;
+    var folders = [];
+    for (var f = 0; f < folderIds.length; f++) {
+      var page = findPage(list, folderIds[f]);
+      if (!page) break;
+      folders.push(page);
+    }
+    return { index: index, folders: folders };
+  }
+
   root.SDCore = {
+    findPage: findPage,
+    samePlace: samePlace,
     makeAutoPage: makeAutoPage,
     shiftPath: shiftPath,
     shiftRadius: shiftRadius,

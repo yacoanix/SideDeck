@@ -1,5 +1,43 @@
 /** Pure parts of the live preview: sample values and the panel stylesheet adaptation. */
 
+import type { Indicator, Page } from "../api/config";
+
+const gauge = (
+  id: string,
+  style: Indicator["style"],
+  sensor: Indicator["sensor"],
+  [x, y, w, h]: [number, number, number, number],
+  label: string,
+  extra: Partial<Indicator> = {},
+): Indicator => ({ id, style, sensor, x, y, w, h, label, unit: "%", min: 0, max: 100, ...extra });
+
+const dial = (id: string, x: number, part: "gpu" | "cpu") =>
+  gauge(id, "needle", `${part}.temp`, [x, 0, 4, 4], part.toUpperCase(), {
+    unit: "\u00b0C",
+    redFrom: 85,
+    load: { mode: "bar", sensor: `${part}.load` },
+  });
+
+const memory = (id: string, sensor: "ram" | "gpu.vram", x: number, label: string, max: number) =>
+  gauge(id, "bar", sensor, [x, 4, 6, 2], label, { unit: "GB", max, orientation: "horizontal" });
+
+/** The page the theme pictures draw, whatever the user's own pages hold: a few big gauges that
+ * stay recognisable when small. */
+export const THEME_SAMPLE: Page = {
+  id: "theme-sample",
+  name: "SideDeck",
+  columns: 12,
+  rows: 6,
+  buttons: [],
+  indicators: [
+    dial("gpu", 0, "gpu"),
+    gauge("fps", "number", "fps", [4, 0, 4, 4], "FPS", { unit: "FPS", max: 240 }),
+    dial("cpu", 8, "cpu"),
+    memory("ram", "ram", 0, "RAM", 32),
+    memory("vram", "gpu.vram", 6, "VRAM", 12),
+  ],
+};
+
 /** Size of the reference tablet screen (landscape), in CSS pixels. */
 export const SCREEN = { width: 1340, height: 800 } as const;
 /** Page padding and grid gap of the panel (0.8rem at 16px). */

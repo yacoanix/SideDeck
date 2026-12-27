@@ -62,6 +62,7 @@ pub fn run() {
                 Arc::new(actions::win::WinExecutor::default()),
                 session::spawn_lock_monitor(),
             );
+            editor::collect_images(&state);
             // Create the certificate once, before both listeners need it; a failure is reported
             // by the server task (it retries) and shown in the status.
             let _ = state.tls_identity();
@@ -94,6 +95,7 @@ pub fn run() {
             commands::validate_keys,
             commands::sensor_catalog,
             commands::reset_default_page,
+            commands::close_editor,
             commands::get_autostart,
             commands::set_autostart,
             commands::take_pairing_request,

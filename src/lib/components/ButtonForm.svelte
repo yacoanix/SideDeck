@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { getContext, onDestroy, onMount, untrack } from "svelte";
   import {
     type Action,
     type ActionKind,
@@ -13,11 +13,13 @@
     pickPath,
     validateKeys,
   } from "#lib/api/config.ts";
+  import { EDITOR_ENV, type EditorEnv } from "#lib/editor/env.ts";
   import {
     ACTION_KINDS,
     LIMITS,
     MEDIA_KEYS,
     MIC_MODES,
+    type Field,
     type PageRef,
     type StepDraft,
     SYSTEM_COMMANDS,
@@ -47,10 +49,12 @@
     depth,
     linkTargets,
     keyNames,
+    place,
+    local = false,
     onapply,
     onremove,
     onduplicate,
-    oncancel,
+    onclose,
     onfolder,
   }: {
     button: Button;
@@ -58,54 +62,101 @@
     depth: number;
     linkTargets: PageRef[];
     keyNames: string[];
-    onapply: (button: Button) => void;
+    /** The page of the button, and the cell a new one goes to. */
+    place: { pageId: string; x?: number; y?: number };
+    /** The pages being edited are not in the config yet (inside a folder being created). */
+    local?: boolean;
+    /** Stores the button: replaces it, or adds it when new. `done`: the user asked for it here,
+     * as opposed to having moved elsewhere. */
+    onapply: (button: Button, done: boolean, at: { pageId: string; x: number; y: number }) => void;
     onremove: () => void;
     /** Copies the button as it is applied; only offered for buttons of the page. */
     onduplicate?: () => void;
-    oncancel: () => void;
+    onclose: () => void;
     /** Replaces the pages of a folder button that is already in the config. */
-    onfolder?: (pages: Page[]) => void;
+    onfolder?: (id: string, pages: Page[]) => void;
   } = $props();
+
+  const env = getContext<EditorEnv>(EDITOR_ENV);
 
   const kindKey = (kind: ActionKind): MessageKey => `action.kind.${kind}`;
   const mediaKey = (key: MediaKey): MessageKey => `action.media.${key}`;
   const micKey = (mode: MicMode): MessageKey => `action.mic.${mode}`;
   const commandKey = (command: SystemCommand): MessageKey => `action.system.${command}`;
 
-  // The form edits a copy; nothing reaches the config until "Apply".
+  // The form edits a copy. Name, icon, color, picture and confirmation of an existing button are
+  // stored as they change; what it does only with "Done", Enter or when the form is left, so that
+  // a half typed command never goes live. An incomplete form waits as an unfinished draft.
   const initial = untrack(() => button);
+  const at = untrack(() => ({ pageId: place.pageId, x: place.x ?? 0, y: place.y ?? 0 }));
+  // Also called after the form is gone, when its props can no longer be read.
+  const emit = untrack(() => onapply);
+  const emitKey = (button: Button, done: boolean) => emit(button, done, at);
+  const revision = untrack(() => env.store.revision);
+  /** Everything the form holds, as kept for an unfinished button. */
+  interface Fields {
+    label: string;
+    icon: string;
+    color: string;
+    image: string;
+    kind: ActionKind | "none";
+    target: string;
+    args: string;
+    cwd: string;
+    combo: string[];
+    media: MediaKey;
+    mic: MicMode;
+    level: number;
+    devices: AudioDevice[];
+    folderPages: Page[];
+    pageId: string;
+    text: string;
+    command: SystemCommand;
+    steps: StepDraft[];
+    confirm: boolean;
+  }
+  /** What an earlier visit left unfinished. */
+  const kept = untrack(() => env.store.unfinished[initial.id]?.fields as Fields | undefined);
   const start: Action | null = initial.action ? $state.snapshot(initial.action) : null;
 
-  let label = $state(initial.label);
-  let icon = $state(initial.icon ?? "");
-  let color = $state(initial.color ?? "");
-  let image = $state(initial.image ?? "");
+  let label = $state(kept?.label ?? initial.label);
+  let icon = $state(kept?.icon ?? initial.icon ?? "");
+  let color = $state(kept?.color ?? initial.color ?? "");
+  let image = $state(kept?.image ?? initial.image ?? "");
   let picker = $state<ImagePicker>();
-  let kind = $state<ActionKind | "none">(start?.kind ?? "none");
-  let target = $state(start?.kind === "launch" ? start.target : "");
-  let args = $state(start?.kind === "launch" ? joinArgs(start.args) : "");
-  let cwd = $state(start?.kind === "launch" ? (start.cwd ?? "") : "");
-  let combo = $state<string[]>(start?.kind === "keys" ? [...start.combo] : []);
-  let media = $state<MediaKey>(start?.kind === "media" ? start.key : "playPause");
-  let mic = $state<MicMode>(start?.kind === "micMute" ? start.mode : "toggle");
-  let level = $state(start?.kind === "volume" ? start.level : 50);
-  let devices = $state<AudioDevice[]>(start?.kind === "audioOutput" ? start.devices : []);
-  let folderPages = $state<Page[]>(start?.kind === "folder" ? start.pages : []);
+  let kind = $state<ActionKind | "none">(kept?.kind ?? start?.kind ?? "none");
+  let target = $state(kept?.target ?? (start?.kind === "launch" ? start.target : ""));
+  let args = $state(kept?.args ?? (start?.kind === "launch" ? joinArgs(start.args) : ""));
+  let cwd = $state(kept?.cwd ?? (start?.kind === "launch" ? (start.cwd ?? "") : ""));
+  let combo = $state<string[]>(kept?.combo ?? (start?.kind === "keys" ? [...start.combo] : []));
+  let media = $state<MediaKey>(kept?.media ?? (start?.kind === "media" ? start.key : "playPause"));
+  let mic = $state<MicMode>(kept?.mic ?? (start?.kind === "micMute" ? start.mode : "toggle"));
+  let level = $state(kept?.level ?? (start?.kind === "volume" ? start.level : 50));
+  let devices = $state<AudioDevice[]>(
+    kept?.devices ?? (start?.kind === "audioOutput" ? start.devices : []),
+  );
+  let folderPages = $state<Page[]>(
+    kept?.folderPages ?? (start?.kind === "folder" ? start.pages : []),
+  );
   let pageId = $state(
-    start?.kind === "openPage" ? start.pageId : untrack(() => linkTargets[0]?.id ?? ""),
+    kept?.pageId ??
+      (start?.kind === "openPage" ? start.pageId : untrack(() => linkTargets[0]?.id ?? "")),
   );
 
-  let text = $state(start?.kind === "text" ? start.text : "");
-  let command = $state<SystemCommand>(start?.kind === "system" ? start.command : "lock");
-  let steps = $state<StepDraft[]>(start?.kind === "macro" ? start.steps.map(toStepDraft) : []);
-  let confirm = $state(initial.confirm ?? false);
+  let text = $state(kept?.text ?? (start?.kind === "text" ? start.text : ""));
+  let command = $state<SystemCommand>(
+    kept?.command ?? (start?.kind === "system" ? start.command : "lock"),
+  );
+  let steps = $state<StepDraft[]>(
+    kept?.steps ?? (start?.kind === "macro" ? start.steps.map(toStepDraft) : []),
+  );
+  let confirm = $state(kept?.confirm ?? initial.confirm ?? false);
 
-  // Changes inside a folder of the config apply at once, like those of any other page; the rest
-  // of the form still waits for "Apply".
-  const live = $derived(liveFolderPages(button, isNew));
+  // Changes inside a folder of the config apply at once, like those of any other page.
+  const live = $derived(button?.id === initial.id ? liveFolderPages(button, isNew) : null);
   const insidePages = $derived(live ?? folderPages);
   function setInsidePages(pages: Page[]) {
-    if (live) onfolder?.(pages);
+    if (live) onfolder?.(initial.id, pages);
     else folderPages = pages;
   }
 
@@ -164,6 +215,8 @@
 
   // The PC owns the key table: ask it whether the combo is usable.
   let keyCheck = $state<KeyCheck>({ valid: true, invalid: [] });
+  /** The combo `keyCheck` answers for. */
+  let checked = $state("");
   let keyRun = 0;
   $effect(() => {
     if (kind !== "keys") return;
@@ -171,14 +224,115 @@
     const run = ++keyRun;
     validateKeys(names)
       .then((result) => {
-        if (run === keyRun) keyCheck = result;
+        if (run !== keyRun) return;
+        keyCheck = result;
+        checked = names.join("+");
       })
       .catch(() => {
         if (run === keyRun) keyCheck = { valid: false, invalid: [] };
       });
   });
 
-  const canApply = $derived(issues.length === 0 && (kind !== "keys" || keyCheck.valid));
+  const comboOk = $derived(kind !== "keys" || (keyCheck.valid && checked === combo.join("+")));
+  const canApply = $derived(issues.length === 0 && comboOk);
+  /** Name, icon and color can be stored on their own. */
+  const LOOK: readonly Field[] = ["label", "icon", "color"];
+  const missing = $derived([
+    ...new Set<Field>([
+      ...issues.map((i) => i.field),
+      ...(kind === "keys" && !keyCheck.valid ? (["combo"] as const) : []),
+    ]),
+  ]);
+
+  function fields(): Fields {
+    return $state.snapshot({
+      label,
+      icon,
+      color,
+      image,
+      kind,
+      target,
+      args,
+      cwd,
+      combo,
+      media,
+      mic,
+      level,
+      devices,
+      folderPages,
+      pageId,
+      text,
+      command,
+      steps,
+      confirm,
+    });
+  }
+
+  const actionText = () => JSON.stringify(buildAction());
+  const blank = untrack(() => JSON.stringify(fields()));
+  /** The action as stored; a resumed draft differs from whatever is stored. */
+  let stored = $state(untrack(() => (kept ? "" : actionText())));
+  /** What the button does has changes that are not stored yet. */
+  const pending = $derived(!(live && kind === "folder") && actionText() !== stored);
+
+  /** Set once nothing of this form must be stored any more (cancelled, deleted, added). */
+  let discarded = false;
+
+  /** The name, icon, color, picture and confirmation of an existing button follow the form. */
+  $effect(() => {
+    const look = { label, icon, color, image, confirm };
+    untrack(() => {
+      if (isNew || discarded || button?.id !== initial.id) return;
+      if (issues.some((i) => LOOK.includes(i.field))) return;
+      const next = tidyButton({ ...$state.snapshot(button), ...look });
+      if (JSON.stringify(next) !== JSON.stringify(tidyButton($state.snapshot(button)))) {
+        emitKey(next, false);
+      }
+    });
+  });
+
+  /** What to do with the form as it is now: store it, keep it as unfinished, or nothing. Read
+   * now, run now or once the component is gone. */
+  function leave(): () => void {
+    if (discarded) return () => {};
+    // The props cannot be read any more once the component is gone.
+    const adding = isNew;
+    const unsaved = local;
+    const values = fields();
+    const untouched = adding ? JSON.stringify(values) === blank : !pending && missing.length === 0;
+    if (untouched) return () => env.store.forget(initial.id);
+    if (canApply) {
+      const next = tidyButton($state.snapshot(built));
+      const action = actionText();
+      return () => {
+        if (discarded) return;
+        if (adding) discarded = true;
+        stored = action;
+        env.store.forget(initial.id);
+        emitKey(next, false);
+      };
+    }
+    const record = {
+      pageId: at.pageId,
+      cell: adding ? { x: at.x, y: at.y } : undefined,
+      label: values.label,
+      fields: values,
+      missing: [...missing],
+    };
+    return () => {
+      if (!unsaved) env.store.keep(initial.id, record);
+    };
+  }
+
+  onMount(() => env.store.onCommit(() => leave()()));
+  onDestroy(() => {
+    const adding = isNew;
+    const finish = leave();
+    queueMicrotask(() => {
+      // After an undo or an import the form is stale.
+      if (adding || env.store.revision === revision) finish();
+    });
+  });
 
   async function browse(folder: boolean, set: (path: string) => void) {
     try {
@@ -189,21 +343,45 @@
     }
   }
 
-  function apply() {
+  function done() {
     if (!canApply) return;
     // Applying another action drops the folder; choosing it again should offer what it held.
     if (live) folderPages = $state.snapshot(live);
-    onapply(tidyButton(built));
+    const next = tidyButton($state.snapshot(built));
+    stored = actionText();
+    if (isNew) discarded = true;
+    env.store.forget(initial.id);
+    emitKey(next, true);
+    if (!isNew) onclose();
+  }
+
+  function discard(then: () => void) {
+    discarded = true;
+    env.store.forget(initial.id);
+    then();
+  }
+
+  let form = $state<HTMLFormElement>();
+
+  /** Moving on to something else applies what is complete. */
+  function focusLeft(event: FocusEvent) {
+    const to = event.relatedTarget;
+    // Removing the form also fires this, with nowhere to go to: its state is not to be read then.
+    if (!(to instanceof Node) || form?.contains(to)) return;
+    if (isNew || !pending || !canApply) return;
+    leave()();
   }
 </script>
 
 <form
   class="form"
+  bind:this={form}
+  onfocusout={focusLeft}
   onsubmit={(e) => {
     // The forms of a folder's buttons are inside this one: their submit is not ours.
     if (e.target !== e.currentTarget) return;
     e.preventDefault();
-    apply();
+    done();
   }}
 >
   <h3>{isNew ? t("button.new") : t("button.edit")}</h3>
@@ -359,6 +537,7 @@
       <p class="muted">{t("action.folder.hint")}</p>
       <PagesEditor
         bind:pages={() => insidePages, setInsidePages}
+        local={local || !live}
         depth={depth + 1}
         {linkTargets}
         {keyNames}
@@ -383,12 +562,28 @@
     {#if forced}<p class="muted small">{t("button.confirmForced")}</p>{/if}
   {/if}
 
+  <div aria-live="polite">
+    {#if missing.length > 0 && (isNew || kind !== "none" || pending)}
+      <p class="unfinished">
+        {t("button.unfinished", {
+          what: missing.map((field) => t(`unfinished.${field}`)).join(", "),
+        })}
+      </p>
+    {:else if pending && !isNew}
+      <p class="muted small">{t("button.pending")}</p>
+    {/if}
+  </div>
+
   <div class="row actions">
     <button type="submit" class="primary" disabled={!canApply}>{t("button.apply")}</button>
-    <button type="button" onclick={oncancel}>{t("button.cancel")}</button>
+    {#if isNew || pending}
+      <button type="button" onclick={() => discard(onclose)}>{t("button.cancel")}</button>
+    {/if}
     {#if !isNew}
       <button type="button" onclick={onduplicate}>{t("button.duplicate")}</button>
-      <button type="button" class="danger" onclick={onremove}>{t("button.delete")}</button>
+      <button type="button" class="danger" onclick={() => discard(onremove)}>
+        {t("button.delete")}
+      </button>
     {/if}
   </div>
 </form>
@@ -447,6 +642,11 @@
   .nested {
     border-left: 2px solid var(--color-border);
     padding-left: 0.8rem;
+  }
+  .unfinished {
+    margin: 0;
+    color: var(--color-warn);
+    font-size: 0.85rem;
   }
   .actions {
     flex-wrap: wrap;
