@@ -469,6 +469,7 @@ export const en = {
   "update.needsAdmin": "Windows will ask for permission.",
   "update.install": "Update and restart",
   "update.later": "Later",
+  "update.show": "Show update",
   "update.downloading": "Downloading the update: {percent}%",
   "update.downloadingUnknown": "Downloading the update…",
   "update.installing": "Installing. SideDeck will close and start again.",
