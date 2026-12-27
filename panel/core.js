@@ -283,6 +283,26 @@
     };
   }
 
+  /* ---- perceptible movement ------------------------------------------------------------------ */
+
+  /* Every animation frame costs the tablet the same CPU however little it moves, so a needle or
+   * bar that would move less than about one device pixel stays where it is. A `step` is that pixel
+   * in the unit of the value; 0 means "not measured yet", and then every change counts. */
+
+  /* What goes on screen next. The comparison is with `shown`, what is on screen now, never with
+   * the last sample: a slow drift adds up until it is visible, and the error stays under a step. */
+  function follow(shown, next, step) {
+    return shown === null || Math.abs(next - shown) >= step ? next : shown;
+  }
+  /* Degrees a needle turns to move its tip, `radius` px from the pivot, by one px. */
+  function turnStep(radius) {
+    return radius > 0 ? 180 / (Math.PI * radius) : 0;
+  }
+  /* The share of a bar `length` px long that is one px. */
+  function lengthStep(length) {
+    return length > 0 ? 1 / length : 0;
+  }
+
   /* ---- number formatting and rolling counters -------------------------------------------- */
 
   function fmt(v, dec) {
@@ -327,7 +347,8 @@
         for (var i = active.length - 1; i >= 0; i--) {
           var c = active[i];
           c.cur = counterAt(c.from, c.to, c.t0, settings.animMs, t, settings.ease);
-          if (t - c.t0 >= settings.animMs) {
+          // Once it reads like its target, the rest of the roll would write nothing.
+          if (t - c.t0 >= settings.animMs || fmt(c.cur, c.dec) === fmt(c.to, c.dec)) {
             c.cur = c.to;
             active.splice(i, 1);
           }
@@ -365,6 +386,11 @@
           stop(c);
           c.cur = c.to = v;
           show(c);
+          return;
+        }
+        if (fmt(v, c.dec) + c.suf === c.shown) {
+          stop(c); // it already reads like this: nothing to roll
+          c.cur = c.to = v;
           return;
         }
         if (v === c.to) {
@@ -602,6 +628,9 @@
     fmt: fmt,
     widestChars: widestChars,
     counterAt: counterAt,
+    follow: follow,
+    turnStep: turnStep,
+    lengthStep: lengthStep,
     makeCounters: makeCounters,
     frac: frac,
     zoneOf: zoneOf,

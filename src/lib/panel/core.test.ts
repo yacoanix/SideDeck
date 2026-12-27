@@ -47,6 +47,9 @@ interface Core {
   widestChars(min: number, max: number, dec: number): number;
   counterAt(from: number, to: number, t0: number, dur: number, now: number, ease?: string): number;
   applyAnimation(settings: Core["SETTINGS"], name: string): string;
+  follow(shown: number | null, next: number, step: number): number;
+  turnStep(radius: number): number;
+  lengthStep(length: number): number;
   makeCounters(
     settings: Core["SETTINGS"],
     raf: (f: (t: number) => void) => number,
@@ -293,6 +296,46 @@ describe("rolling counters", () => {
     expect(C.counterAt(10, 20, 0, 0, 0)).toBe(20);
   });
 
+  it("starts no roll when the text would not change, and keeps no drift", () => {
+    const h = harness();
+    const c = h.m.create(h.tn, 0, "", " W");
+    h.m.set(c, 28);
+    h.m.set(c, 28.3);
+    expect(h.m.inFlight()).toBe(0);
+    expect(h.alive()).toBe(false);
+    expect(h.m.writes()).toBe(1);
+    // Small steps add up: the comparison is with the text on screen.
+    h.m.set(c, 28.45);
+    h.m.set(c, 28.6);
+    expect(h.m.inFlight()).toBe(1);
+    h.frame(1000);
+    expect(h.tn.nodeValue).toBe("29 W");
+  });
+
+  it("ends the loop as soon as the text reads like the target", () => {
+    const h = harness();
+    const c = h.m.create(h.tn, 0);
+    h.m.set(c, 45);
+    h.m.set(c, 46);
+    h.frame(200);
+    expect(h.alive()).toBe(true);
+    h.frame(600); // 45.6 already reads "46"
+    expect(h.tn.nodeValue).toBe("46");
+    expect(h.alive()).toBe(false);
+  });
+
+  it("stops a roll that is retargeted to the text on screen", () => {
+    const h = harness();
+    const c = h.m.create(h.tn, 0);
+    h.m.set(c, 10);
+    h.m.set(c, 20);
+    h.frame(500);
+    expect(h.tn.nodeValue).toBe("15");
+    h.m.set(c, 15.2);
+    expect(h.m.inFlight()).toBe(0);
+    expect(h.tn.nodeValue).toBe("15");
+  });
+
   it("jumps on the first value, then rolls over animMs and stops the loop", () => {
     const h = harness();
     const c = h.m.create(h.tn, 0, "", " %");
@@ -407,6 +450,41 @@ describe("rolling counters", () => {
     expect(h.m.inFlight()).toBe(1);
     h.m.clear();
     expect(h.m.inFlight()).toBe(0);
+  });
+});
+
+describe("perceptible movement", () => {
+  it("draws the first value exactly and every change while nothing is measured", () => {
+    expect(C.follow(null, 0.3, 0.5)).toBe(0.3);
+    expect(C.follow(10, 10.001, C.turnStep(0))).toBe(10.001);
+    expect(C.follow(0.2, 0.2001, C.lengthStep(0))).toBe(0.2001);
+  });
+
+  it("stays put under one step and moves from one step on", () => {
+    expect(C.follow(10, 10.4, 0.5)).toBe(10);
+    expect(C.follow(10, 9.6, 0.5)).toBe(10);
+    expect(C.follow(10, 10.5, 0.5)).toBe(10.5);
+    expect(C.follow(10, 7, 0.5)).toBe(7);
+  });
+
+  it("is one pixel of the needle tip or of the bar", () => {
+    // Turning by the step moves a tip 140 px from the pivot along 1 px of arc.
+    expect((C.turnStep(140) * Math.PI * 140) / 180).toBeCloseTo(1, 10);
+    expect(C.lengthStep(800) * 800).toBe(1);
+  });
+
+  it("never lets a slow drift build up", () => {
+    let shown: number | null = null;
+    let moves = 0;
+    for (let i = 0; i <= 1000; i++) {
+      const sample = 20 + i * 0.01; // every step is far below the threshold
+      const next = C.follow(shown, sample, 0.25);
+      if (next !== shown) moves++;
+      shown = next;
+      expect(Math.abs(sample - shown)).toBeLessThan(0.25);
+    }
+    expect(moves).toBeGreaterThan(30);
+    expect(moves).toBeLessThan(45);
   });
 });
 
