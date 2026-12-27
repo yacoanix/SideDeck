@@ -50,7 +50,7 @@ JSON messages over the WebSocket:
 | PC -> dev | `{"type":"autoPage","id":"<page-id>"}` or `"id":null`, see _Automatic pages_        |
 
 `theme` is `"dark"` (neutral dark, amber accent; default), `"sport"`, `"classic"` (dimmed, for the
-night), `"classicDay"`, `"aviation"`, `"hifi"` or `"racing"`, from `config.json`; any other value,
+night), `"classicDay"`, `"aviation"`, `"hifi"`, `"racing"`, `"scope"` or `"crt"`, from `config.json`; any other value,
 including the retired `"terminal"`, reads as `"dark"`. The panel draws the look itself (`themes.css`,
 `faces.js`). A page is `{"id","name","columns","rows","buttons":[{"id","label","icon?","image?","color?"}]}`
 (`columns`/`rows` 1-12, `color` is `#rgb` or `#rrggbb`, button ids and page ids are unique across the whole

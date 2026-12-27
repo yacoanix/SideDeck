@@ -158,6 +158,8 @@ export const en = {
   "settings.theme.aviation": "Aviation",
   "settings.theme.hifi": "Hi-Fi",
   "settings.theme.racing": "Racing",
+  "settings.theme.scope": "Oscilloscope",
+  "settings.theme.crt": "Tube monitor",
   "settings.theme.oled": "Higher burn-in risk on OLED screens.",
   "settings.theme.hint": "Applies to the tablet panel after you save.",
   "settings.brightness": "Tablet brightness",

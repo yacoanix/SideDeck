@@ -162,6 +162,8 @@ export const es: Record<MessageKey, string> = {
   "settings.theme.aviation": "Aviación",
   "settings.theme.hifi": "Hi-Fi",
   "settings.theme.racing": "Competición",
+  "settings.theme.scope": "Osciloscopio",
+  "settings.theme.crt": "Monitor de tubo",
   "settings.theme.oled": "Más riesgo de quemado en pantallas OLED.",
   "settings.theme.hint": "Se aplica al panel de la tablet al guardar.",
   "settings.brightness": "Brillo de la tablet",

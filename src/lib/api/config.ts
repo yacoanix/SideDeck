@@ -10,6 +10,8 @@ export const THEMES = [
   "aviation",
   "hifi",
   "racing",
+  "scope",
+  "crt",
 ] as const;
 export type Theme = (typeof THEMES)[number];
 /** How the panel animates value changes (display only). */
