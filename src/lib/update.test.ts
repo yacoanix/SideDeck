@@ -12,7 +12,14 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 
-import { checkNow, downloadPercent, installNow, later, update } from "./update.svelte";
+import {
+  checkNow,
+  downloadPercent,
+  installNow,
+  later,
+  update,
+  updateNotice,
+} from "./update.svelte";
 
 const found = {
   supported: true,
@@ -37,6 +44,7 @@ function answer(install: (channel: InstanceType<typeof Channel>) => unknown, che
 describe("updates", () => {
   beforeEach(() => {
     invoke.mockReset();
+    update.status = null;
     update.phase = "idle";
     update.checked = null;
     update.declined = false;
@@ -94,6 +102,58 @@ describe("updates", () => {
     await installNow();
     expect(update.installError).toBe("bad signature");
     expect(update.phase).toBe("idle");
+  });
+
+  it("offers a found version next to the check, even after Later", async () => {
+    answer(() => "declined");
+    await checkNow();
+    expect(updateNotice()).toBe("available");
+    update.status = { ...found, dismissed: true };
+    update.checked = null;
+    expect(updateNotice()).toBe("available");
+  });
+
+  it("says so when there is nothing newer", async () => {
+    invoke.mockImplementation(async (command: string) =>
+      command === "check_for_update" ? "upToDate" : { ...found, version: null },
+    );
+    await checkNow();
+    expect(updateNotice()).toBe("upToDate");
+    // A later automatic check wins over the old answer.
+    update.status = found;
+    expect(updateNotice()).toBe("available");
+  });
+
+  it("keeps the failure of a check", async () => {
+    invoke.mockImplementation(async (command: string) => {
+      if (command === "check_for_update") throw { kind: "update", message: "offline" };
+      return { ...found, version: null };
+    });
+    await checkNow();
+    expect(update.checkError).toBe("offline");
+    expect(update.phase).toBe("idle");
+    expect(updateNotice()).toBe("none");
+  });
+
+  it("starts an install only once", async () => {
+    let finish: (outcome: string) => void = () => {};
+    answer(() => new Promise((resolve) => (finish = resolve)));
+    const first = installNow();
+    await installNow();
+    await checkNow();
+    expect(updateNotice()).toBe("installing");
+    finish("declined");
+    await first;
+    expect(invoke.mock.calls.filter(([command]) => command === "install_update")).toHaveLength(1);
+    expect(invoke).not.toHaveBeenCalledWith("check_for_update");
+  });
+
+  it("does not start over an install the PC is already running", async () => {
+    update.status = { ...found, installing: true };
+    await installNow();
+    await checkNow();
+    expect(invoke).not.toHaveBeenCalled();
+    expect(updateNotice()).toBe("installing");
   });
 
   it("reports a build without updates", async () => {

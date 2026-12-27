@@ -122,7 +122,7 @@
     </div>
   </header>
 
-  <UpdateBanner />
+  <UpdateBanner inSettings={tab === "settings"} />
 
   {#if problems.length > 0}
     <div class="problems" role="alert">

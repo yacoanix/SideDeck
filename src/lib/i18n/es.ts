@@ -480,6 +480,7 @@ export const es: Record<MessageKey, string> = {
   "update.needsAdmin": "Windows pedirá permiso.",
   "update.install": "Actualizar y reiniciar",
   "update.later": "Más tarde",
+  "update.show": "Ver actualización",
   "update.downloading": "Descargando la actualización: {percent}%",
   "update.downloadingUnknown": "Descargando la actualización…",
   "update.installing": "Instalando. SideDeck se cerrará y volverá a abrirse.",
