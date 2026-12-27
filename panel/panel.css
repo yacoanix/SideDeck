@@ -59,6 +59,10 @@ h2 {
   padding: 1.5rem;
   max-width: 28rem;
 }
+/* The product name wears the icon's green, whatever theme was last drawn. */
+#pair h1 {
+  color: #39ff88;
+}
 
 /* App shell */
 #app {

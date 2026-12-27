@@ -6,6 +6,16 @@ textarea {
   font: inherit;
 }
 
+:root {
+  /* Checkboxes, radios, sliders and progress bars. */
+  accent-color: var(--color-accent);
+}
+
+::selection {
+  background: var(--color-accent);
+  color: var(--color-bg);
+}
+
 button {
   background: var(--color-surface);
   color: var(--color-text);

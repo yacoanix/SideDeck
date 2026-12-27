@@ -9,6 +9,7 @@ import type {
   SensorId,
   SensorInfo,
   SensorKind,
+  Theme,
 } from "../api/config";
 import type { MessageKey } from "../i18n";
 
@@ -29,6 +30,22 @@ export const LOAD_MODES: readonly LoadMode[] = ["bar", "arc", "mini"];
 export const SENSOR_GROUPS: readonly SensorGroup[] = ["gpu", "cpu", "memory", "fps", "system"];
 
 export const INDICATOR_LIMITS = { label: 24, unit: 6, rangeBound: 1e9 } as const;
+
+/**
+ * What an element without a colour of its own is drawn with in each panel theme (`--solid`, else
+ * `--accent`, in `panel/`): shown by the "theme accent" swatch, which is not the editor's accent.
+ */
+export const THEME_ACCENTS: Readonly<Record<Theme, string>> = {
+  dark: "#ff9f1a",
+  sport: "#d9261c",
+  classic: "#8f4420",
+  classicDay: "#c0542a",
+  aviation: "#b9bab3",
+  hifi: "#e59a3a",
+  racing: "#ffb000",
+  scope: "#ffa51c",
+  crt: "#35dcff",
+};
 
 /** Element colours offered besides the theme accent. */
 export const SWATCHES: readonly string[] = ["#4ac2ff", "#30a46c", "#e5484d", "#c084fc", "#ffd24a"];
