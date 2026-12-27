@@ -178,7 +178,7 @@ export const en = {
   "settings.adbAutoReverse": "Connect USB devices automatically (adb reverse)",
   "settings.adbAutoOpen": "Turn on the device and open SideDeck when it is connected",
   "settings.adbAutoOpen.hint":
-    "When connected by USB, the screen turns on and SideDeck opens, also at night if you plug the cable back in. It needs USB debugging and never skips a PIN. For this to happen when the PC starts, turn on “Start with Windows” too.",
+    "When connected by USB, the screen turns on and SideDeck opens, also at night if you plug the cable back in. The same happens when you unlock the PC, if SideDeck was on screen when you locked it. It needs USB debugging and never skips a PIN. For this to happen when the PC starts, turn on “Start with Windows” too.",
   "settings.system": "System",
   "settings.autostart": "Start with Windows",
   "settings.autostart.hint": "SideDeck starts in the tray, without opening this window.",
