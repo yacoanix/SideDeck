@@ -177,6 +177,9 @@ function fakeDom() {
         (node.attrs as Record<string, string>)[k] = v;
         node.writes = (node.writes as number) + 1;
       },
+      getAttribute(k: string) {
+        return (node.attrs as Record<string, string>)[k] ?? null;
+      },
     };
     return node;
   };
@@ -199,8 +202,11 @@ function loadIndicators() {
     vm.runInNewContext(read(file), sandbox, { filename: file });
   }
   return sandbox.SDInd as {
-    build(e: Record<string, unknown>): {
-      node: { children: unknown[] };
+    build(
+      e: Record<string, unknown>,
+      theme?: string,
+    ): {
+      node: { children: unknown[]; className: string };
       update(ctx: unknown): void;
       push?(ctx: unknown): void;
     };
@@ -239,6 +245,66 @@ describe("indicator building", () => {
     g.push?.({ ...ctx, v: { "gpu.temp": 80 } });
     g.update(ctx);
     expect(path.writes).toBe(writes + 1);
+  });
+});
+
+describe("tube themes", () => {
+  interface Node {
+    className?: string;
+    attrs?: Record<string, string>;
+    style?: Record<string, string>;
+    children?: Node[];
+  }
+  const all = (n: Node): Node[] => [n, ...(n.children ?? []).flatMap(all)];
+  const styles = ["needle", "ring", "leds", "number", "text", "bar", "graph", "cores", "limits"];
+  const reading = (value: unknown) => ({ v: { "gpu.temp": value }, max: {}, snap: true });
+
+  it("build every indicator style and take missing data", () => {
+    const ind = loadIndicators();
+    for (const theme of ["scope", "crt"]) {
+      for (const style of styles) {
+        const made = ind.build({ ...base, style, min: -20, max: 4000, redFrom: 3000 }, theme);
+        for (const value of [50, null, 3500]) {
+          made.push?.(reading(value));
+          expect(() => made.update(reading(value)), theme + style).not.toThrow();
+        }
+      }
+    }
+  });
+
+  it("draw the figure of a dial as strokes and mark it past the red line", () => {
+    const ind = loadIndicators();
+    for (const theme of ["scope", "crt"]) {
+      const made = ind.build({ ...base, style: "needle", min: 0, max: 100, redFrom: 85 }, theme);
+      made.update(reading(90));
+      const figure = all(made.node as Node).find((n) => n.attrs?.class === "vf dv hot");
+      expect(figure, theme).toBeDefined();
+      const paths = all(figure as Node).filter((n) => n.attrs?.d);
+      expect(paths.map((p) => p.attrs?.class)).toEqual(["glow", "core"]);
+    }
+  });
+
+  it("slide a bar in on the oscilloscope and stretch it elsewhere", () => {
+    const ind = loadIndicators();
+    const fill = (theme: string) => {
+      const made = ind.build({ ...base, style: "bar", min: 0, max: 100 }, theme);
+      made.update(reading(25));
+      return all(made.node as Node).find((n) => n.style?.transform)?.style?.transform;
+    };
+    expect(fill("scope")).toBe("translateX(-75.0%)");
+    expect(fill("crt")).toBe("scaleX(0.250)");
+    expect(fill("sport")).toBe("scaleX(0.250)");
+  });
+
+  it("colour by channel, and leave the other themes as they were", () => {
+    const ind = loadIndicators();
+    const cls = (sensor: string, theme: string) =>
+      ind.build({ ...base, style: "graph", sensor, min: 0, max: 100 }, theme).node.className;
+    expect(cls("cpu.temp", "scope")).toBe("el graph t g-cpu");
+    expect(cls("gpu.vram", "crt")).toBe("el graph t g-vram");
+    expect(cls("sys.nd", "crt")).toBe("el graph t g-sys");
+    expect(cls("cpu.temp", "sport")).toBe("el graph t");
+    expect(cls("cpu.temp", "dark")).toBe("el graph");
   });
 });
 

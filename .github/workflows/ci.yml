@@ -80,11 +80,14 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          # The default provider is proprietary and under Gradle's terms of use; this one is MIT.
+          cache-provider: basic
       - name: Build, unit tests and lint
         working-directory: android
         run: ./gradlew assembleDebug testDebugUnitTest lint

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { imageUri } from "$lib/api/images";
+  import { imageUri } from "#lib/api/images.ts";
 
   /** A stored picture, with the text icon while it loads or when it is missing. */
   let { id, fallback = "" }: { id: string; fallback?: string } = $props();

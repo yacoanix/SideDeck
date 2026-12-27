@@ -4,16 +4,29 @@
  * comes from the indicator (range, warnFrom, redFrom, unit), never from a fixed 0-100 scale.
  * Colours are classes styled by themes.css; only geometry lives here. The "dark" theme has no
  * face: it keeps the original dial of indicators.js.
+ * The tube themes ("scope" and "crt") also draw their big figures as strokes instead of text, so
+ * this file holds those two tiny digit fonts and the objects that write with them.
  * Conservative syntax on purpose: it runs on old Android WebViews. */
 (function (root) {
   "use strict";
 
   var C = root.SDCore;
   var SVGNS = "http://www.w3.org/2000/svg";
-  var THEMES = ["dark", "sport", "classic", "classicDay", "aviation", "hifi", "racing"];
+  var THEMES = [
+    "dark",
+    "sport",
+    "classic",
+    "classicDay",
+    "aviation",
+    "hifi",
+    "racing",
+    "scope",
+    "crt",
+  ];
   var MAX_LABELS = 24;
   var MAX_MINOR = 120;
   var RACING_SEGMENTS = 45;
+  var CRT_SEGMENTS = 30;
   var ids = 0;
 
   /* An unknown or retired theme name ("terminal") reads as "dark". */
@@ -59,6 +72,171 @@
       svg("stop", { class: name + i, offset: offsets[i] }, g);
     }
     return "url(#" + id + ")";
+  }
+
+  /* ---- stroke figures ------------------------------------------------------------------------ */
+
+  /* Glyphs in a box 40 wide and 70 high, absolute M, L, H, V, C, S and Z commands only (see
+   * `shift`). `round` is the wire of an oscilloscope beam, `angular` a vector monitor's. Only the
+   * characters a number reads as; units and names stay ordinary text. */
+  var GLYPHS = {
+    round: {
+      0: "M20 2C8 2 4 18 4 35S8 68 20 68S36 52 36 35S32 2 20 2Z",
+      1: "M10 15L23 2V68",
+      2: "M5 18C6 7 12 2 20 2C30 2 35 9 35 18C35 31 16 46 4 68H37",
+      3: "M6 10C9 5 14 2 20 2C29 2 34 8 34 17C34 27 26 33 16 33C27 33 36 40 36 50C36 61 29 68 19 68C12 68 7 65 4 59",
+      4: "M29 68V2L3 49H38",
+      5: "M33 2H9L7 32C11 29 15 27 20 27C30 27 36 35 36 47C36 60 29 68 19 68C12 68 7 65 4 60",
+      6: "M31 3C16 9 4 27 4 47C4 60 11 68 20 68C29 68 36 60 36 49C36 38 29 30 21 30C13 30 6 35 4 43",
+      7: "M4 2H36L14 68",
+      8: "M20 2C12 2 7 8 7 17S12 33 20 33S33 26 33 17S28 2 20 2ZM20 33C11 33 4 40 4 50S10 68 20 68S36 60 36 50S29 33 20 33Z",
+      9: "M36 27C34 35 27 40 19 40C11 40 4 33 4 22C4 10 11 2 20 2C29 2 36 10 36 23C36 43 24 61 9 67",
+    },
+    angular: {
+      0: "M0 2H40V68H0Z",
+      1: "M10 13L20 2V68M10 68H30",
+      2: "M0 2H40V35H0V68H40",
+      3: "M0 2H40V68H0M10 35H40",
+      4: "M0 2V35H40M40 2V68",
+      5: "M40 2H0V35H40V68H0",
+      6: "M40 2H0V68H40V35H0",
+      7: "M0 2H40V68",
+      8: "M0 2H40V68H0ZM0 35H40",
+      9: "M40 35H0V2H40V68H0",
+    },
+  };
+  var SIGNS = {
+    ".": ["M9 66L11 68", 20],
+    ":": ["M9 22L11 24M9 50L11 52", 20],
+    "-": ["M6 38H34", 40],
+    "/": ["M34 2L6 68", 40],
+    " ": ["", 22],
+  };
+  var GAP = { round: 14, angular: 18 };
+  var LINE = 80; // height of the box a figure is laid out in: the glyph plus room for its glow
+
+  /* `d` moved `dx` to the right: the x of every point and the H arguments; V stays. */
+  function shift(d, dx) {
+    var out = "";
+    var cmd = "";
+    var odd = false;
+    var tokens = d.match(/[A-Z]|-?[\d.]+/g) || [];
+    for (var i = 0; i < tokens.length; i++) {
+      var t = tokens[i];
+      if (t >= "A") {
+        cmd = t;
+        odd = false;
+        out += t;
+        continue;
+      }
+      var x = cmd !== "V" && (cmd === "H" || !odd);
+      odd = !odd;
+      out += (x ? Number(t) + dx : t) + " ";
+    }
+    return out;
+  }
+
+  /* The strokes of `text` as one path, and its width in glyph units. */
+  function strokes(font, text) {
+    var d = "";
+    var x = 0;
+    for (var i = 0; i < text.length; i++) {
+      var c = text.charAt(i);
+      var digit = c >= "0" && c <= "9";
+      var sign = SIGNS[c] || SIGNS[" "];
+      var glyph = digit ? GLYPHS[font][c] : sign[0];
+      if (glyph) d += shift(glyph, x);
+      x += (digit ? 40 : sign[1]) + GAP[font];
+    }
+    return { d: d, width: Math.max(0, x - GAP[font]) };
+  }
+  function digitsWidth(font, chars) {
+    return chars * (40 + GAP[font]) - GAP[font];
+  }
+
+  /* Something a rolling counter can write to (it has `nodeValue`) that draws strokes into the
+   * group `g`: a wide faint path under a thin bright one. `place(width)` positions the group for
+   * what it now reads. */
+  function writer(g, font, place) {
+    var glow = svg("path", { class: "glow" }, g);
+    var core = svg("path", { class: "core" }, g);
+    var text = "";
+    var out = {};
+    Object.defineProperty(out, "nodeValue", {
+      get: function () {
+        return text;
+      },
+      set: function (s) {
+        text = s;
+        var made = strokes(font, s);
+        glow.setAttribute("d", made.d);
+        core.setAttribute("d", made.d);
+        place(made.width);
+      },
+    });
+    return out;
+  }
+
+  /* A figure inside a dial or ring drawing: centred on (`cx`, `cy`), `high` units tall, smaller
+   * when `chars` characters would not fit `wide`. `node` takes the hot / caution class. */
+  function figure(parent, font, cx, cy, high, wide, chars) {
+    var scale = Math.min(high / 70, wide / digitsWidth(font, Math.max(1, chars)));
+    var node = svg("g", { class: "vf dv" }, parent);
+    var inner = svg("g", {}, node);
+    var out = writer(inner, font, function (width) {
+      var x = cx - (width * scale) / 2;
+      var y = cy - 35 * scale;
+      inner.setAttribute(
+        "transform",
+        "translate(" + x.toFixed(1) + " " + y.toFixed(1) + ") scale(" + scale.toFixed(3) + ")",
+      );
+    });
+    out.node = node;
+    return out;
+  }
+
+  /* A figure of its own in an HTML box, as wide as `chars` characters (or as what it reads, when
+   * longer). `ratio` is its width over its height and `setHeight(px)` sizes it. With `lines` the
+   * monitor's scanlines are part of the drawing, three screen pixels apart. */
+  function boxFigure(font, chars, lines) {
+    var node = svg("svg", { class: "vf" });
+    var inner = svg("g", {}, node);
+    var scan = lines ? svg("path", { class: "scan" }, node) : null;
+    var reserved = digitsWidth(font, Math.max(1, chars)) + 16;
+    var wide = 0;
+    var high = 0;
+    function size() {
+      if (!high) return;
+      node.style.height = high + "px";
+      node.style.width = Math.floor((high * wide) / LINE) + "px";
+      if (!scan) return;
+      var pitch = (3 * LINE) / high;
+      var d = "";
+      for (var y = pitch / 2; y < LINE; y += pitch) d += "M0 " + y.toFixed(1) + "H" + wide;
+      scan.setAttribute("d", d);
+      scan.setAttribute("stroke-width", (pitch / 3).toFixed(2));
+    }
+    var out = writer(inner, font, function (width) {
+      var next = Math.max(reserved, width + 16);
+      inner.setAttribute("transform", "translate(" + ((next - width) / 2).toFixed(1) + " 5)");
+      if (next === wide) return;
+      wide = next;
+      node.setAttribute("viewBox", "0 0 " + wide + " " + LINE);
+      size();
+    });
+    out.nodeValue = "";
+    out.node = node;
+    out.ratio = reserved / LINE;
+    out.setHeight = function (px) {
+      high = px;
+      size();
+    };
+    return out;
+  }
+
+  /* The stroke font of a theme, or null for the themes that print their figures as text. */
+  function fontOf(theme) {
+    return theme === "scope" ? "round" : theme === "crt" ? "angular" : null;
   }
 
   /* ---- the plan: where everything goes for this indicator's data -------------------------- */
@@ -185,8 +363,10 @@
 
   /* ---- the faces --------------------------------------------------------------------------- */
 
+  /* `reach`: how far the needle's tip is from its pivot, in viewBox units. */
   var FACES = {
     sport: {
+      reach: 170,
       start: 135,
       sweep: 270,
       draw: function (L, p, e, o) {
@@ -224,6 +404,7 @@
       },
     },
     classic: {
+      reach: 162,
       start: 135,
       sweep: 270,
       draw: function (L, p, e, o) {
@@ -262,6 +443,7 @@
       },
     },
     aviation: {
+      reach: 166,
       start: 135,
       sweep: 270,
       arcs: true,
@@ -308,6 +490,7 @@
       },
     },
     hifi: {
+      reach: 227,
       start: 232,
       sweep: 76,
       /* A backlit VU window; the needle pivots below it and the value sits underneath. */
@@ -382,6 +565,7 @@
       },
     },
     racing: {
+      reach: 192,
       start: 135,
       sweep: 270,
       /* No bezel and no needle shaft: a segmented band, a wedge on it and a huge figure. */
@@ -408,6 +592,112 @@
   };
   FACES.classicDay = FACES.classic;
 
+  /* Oscilloscope: a round tube with its graticule; the reading is a beam with its afterglow that
+   * turns around the scale, with the figure and a minute of history in the middle. The glass is
+   * painted under the beam, so nothing static is blended over what moves. */
+  FACES.scope = {
+    reach: 182,
+    start: 135,
+    sweep: 270,
+    trace: { x: 140, y: 262, w: 120, h: 34 },
+    draw: function (L, p, e, o) {
+      var f = L.face;
+      var rim = gradient(f, "linear", "rim", { x1: 0, y1: 0, x2: 1, y2: 1 }, [0, 0.35, 0.7, 1]);
+      var tube = gradient(
+        f,
+        "radial",
+        "dial",
+        { cx: 200, cy: 190, r: 205, gradientUnits: "userSpaceOnUse" },
+        [0, 0.7, 1],
+      );
+      circle(f, "", 200, 200, 198, { fill: rim });
+      circle(f, "well", 200, 200, 191);
+      circle(f, "", 200, 200, 187, { fill: tube });
+      var grid = "";
+      for (var i = -4; i <= 4; i++) {
+        var half = Math.sqrt(182 * 182 - 40 * i * (40 * i));
+        var at = 200 + i * 40;
+        grid += "M" + at + " " + (200 - half).toFixed(1) + "V" + (200 + half).toFixed(1);
+        grid += "M" + (200 - half).toFixed(1) + " " + at + "H" + (200 + half).toFixed(1);
+      }
+      path(f, "grat", grid, 1);
+      circle(f, "", 200, 200, 92, { fill: tube });
+      path(f, "gloss", "M62 92Q200 -40 338 92Q200 40 62 92Z");
+      zoneArcs(f, p, 182, 8);
+      path(f, "tk1", ticks(p.minor, p.major, 177, 167), 2);
+      path(f, "tk2", ticks(p.major, null, 177, 157), 4);
+      numbers(f, p, 135, 29, "tl");
+      label(f, "unit", 200, 247, 23, e.unit);
+      path(f, "base", "M140 297H260", 1);
+      /* The beam points at 3 o'clock; the builder turns its layer. The afterglow trails it. */
+      for (var k = 0; k < 10; k++) {
+        var a1 = -k * 4.5;
+        var a0 = a1 - 4.6;
+        var o0 = C.polar(200, 200, 180, a0);
+        var o1 = C.polar(200, 200, 180, a1);
+        var i0 = C.polar(200, 200, 96, a0);
+        var i1 = C.polar(200, 200, 96, a1);
+        var d =
+          "M" + i0 + "L" + o0 + "A180 180 0 0 1 " + o1 + "L" + i1 + "A96 96 0 0 0 " + i0 + "Z";
+        var fade = 0.3 * Math.pow(1 - k / 10, 1.8);
+        svg("path", { class: "wake", d: d, "fill-opacity": fade.toFixed(3) }, L.needle);
+      }
+      path(L.needle, "halo", "M298 200H376", 18);
+      path(L.needle, "ray", "M298 200H376", 6);
+      circle(L.needle, "wake", 376, 200, 13, { "fill-opacity": 0.35 });
+      circle(L.needle, "tip", 376, 200, 6);
+      return figure(L.text, "round", 200, 191, 74, 168, o.chars);
+    },
+  };
+
+  /* Tube monitor: a ring of segments that light up in the colour of their zone, a vector arrow
+   * gliding inside it and the figure in the middle of a wireframe web. */
+  FACES.crt = {
+    reach: 134,
+    start: 135,
+    sweep: 270,
+    segments: CRT_SEGMENTS,
+    draw: function (L, p, e, o) {
+      var f = L.face;
+      function web(radius) {
+        var d = "";
+        for (var k = 0; k <= 12; k++) {
+          d += (k ? "L" : "M") + C.polar(200, 200, radius, 15 + k * 30);
+        }
+        return d;
+      }
+      var spokes = "";
+      for (var n = 0; n < 12; n++) {
+        spokes +=
+          "M" + C.polar(200, 200, 104, 15 + n * 30) + "L" + C.polar(200, 200, 132, 15 + n * 30);
+      }
+      path(f, "web", web(132) + web(104) + spokes, 1.5);
+      var seg = 270 / CRT_SEGMENTS;
+      var lit = [];
+      for (var i = 0; i < CRT_SEGMENTS; i++) {
+        var a = 135 + i * seg;
+        var zone = "";
+        for (var z = 0; z < p.zones.length; z++) {
+          var at = p.zones[z];
+          if (a + seg / 2 >= at.from && a + seg / 2 <= at.to) zone = " " + at.cls;
+        }
+        var d = C.arcPath(156, a + 1.3, a + seg - 1.3, 200, 200);
+        path(f, "off" + zone, d, 30);
+        lit.push(path(L.top, "lit" + zone, d, 30));
+      }
+      numbers(f, p, 186, 21, "tl");
+      label(f, "unit", 200, 262, 26, e.unit);
+      path(L.needle, "halo", "M334 200L309 187L315 200L309 213Z", 10);
+      path(L.needle, "arrow", "M334 200L309 187L315 200L309 213Z", 3);
+      L.lit = lit;
+      var value = figure(L.text, "angular", 200, 204, 68, 164, o.chars);
+      var rows = "";
+      for (var y = 14; y < 400; y += 6) rows += "M14 " + y + "H386";
+      path(L.top, "scan", rows, 1.6);
+      return value;
+    },
+  };
+
   root.SDFaces = {
     THEMES: THEMES,
     themeName: themeName,
@@ -415,6 +705,10 @@
     face: function (theme) {
       return FACES[theme] || null;
     },
+    fontOf: fontOf,
+    figure: figure,
+    boxFigure: boxFigure,
+    strokes: strokes,
     plan: plan,
     segments: segments,
     svg: svg,

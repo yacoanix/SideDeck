@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { ImportAction, ImportEntry } from "$lib/api/backup";
-  import type { MacroStep } from "$lib/api/config";
-  import { t } from "$lib/i18n";
+  import type { ImportAction, ImportEntry } from "#lib/api/backup.ts";
+  import type { MacroStep } from "#lib/api/config.ts";
+  import { t } from "#lib/i18n/index.ts";
 
   /** Everything the buttons of a backup would do on the PC, as the user decides on it. */
   let { actions }: { actions: ImportEntry[] } = $props();

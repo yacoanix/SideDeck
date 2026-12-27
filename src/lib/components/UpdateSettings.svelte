@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { t } from "$lib/i18n";
-  import { checkNow, update } from "$lib/update.svelte";
+  import { t } from "#lib/i18n/index.ts";
+  import { checkNow, update } from "#lib/update.svelte.ts";
 
   let { checkUpdates = $bindable() }: { checkUpdates: boolean } = $props();
 </script>

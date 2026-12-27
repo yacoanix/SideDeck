@@ -6,11 +6,11 @@
     type IndicatorStyle,
     type Page,
     resetDefaultPage,
-  } from "$lib/api/config";
-  import { errorMessage } from "$lib/api/status";
-  import { copyButton, copyPage } from "$lib/editor/duplicate";
-  import { EDITOR_ENV, type EditorEnv } from "$lib/editor/env";
-  import { INDICATOR_STYLES } from "$lib/editor/indicator";
+  } from "#lib/api/config.ts";
+  import { errorMessage } from "#lib/api/status.ts";
+  import { copyButton, copyPage } from "#lib/editor/duplicate.ts";
+  import { EDITOR_ENV, type EditorEnv } from "#lib/editor/env.ts";
+  import { INDICATOR_STYLES } from "#lib/editor/indicator.ts";
   import {
     type AddResult,
     type Arrangement,
@@ -30,7 +30,7 @@
     restyle,
     stepElement,
     usesPlacement,
-  } from "$lib/editor/layout";
+  } from "#lib/editor/layout.ts";
   import {
     LIMITS,
     type PageRef,
@@ -39,8 +39,8 @@
     newButton,
     newId,
     newPage,
-  } from "$lib/editor/model";
-  import { t } from "$lib/i18n";
+  } from "#lib/editor/model.ts";
+  import { t } from "#lib/i18n/index.ts";
   import AutoShowSettings from "./AutoShowSettings.svelte";
   import ButtonForm from "./ButtonForm.svelte";
   import IndicatorForm from "./IndicatorForm.svelte";

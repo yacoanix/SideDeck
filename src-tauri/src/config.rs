@@ -123,6 +123,10 @@ pub enum Theme {
     Hifi,
     /// Race dashboard.
     Racing,
+    /// Oscilloscope tubes.
+    Scope,
+    /// Colour vector monitor.
+    Crt,
     /// Neutral dark with an amber accent.
     #[default]
     #[serde(other)]
@@ -1987,6 +1991,8 @@ mod tests {
             ("aviation", Theme::Aviation),
             ("hifi", Theme::Hifi),
             ("racing", Theme::Racing),
+            ("scope", Theme::Scope),
+            ("crt", Theme::Crt),
             ("dark", Theme::Dark),
         ] {
             let c: Config =

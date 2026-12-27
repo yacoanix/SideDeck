@@ -9,7 +9,7 @@
     SensorId,
     SensorInfo,
     SensorKind,
-  } from "$lib/api/config";
+  } from "#lib/api/config.ts";
   import {
     INDICATOR_LIMITS,
     INDICATOR_STYLES,
@@ -28,9 +28,9 @@
     takesSecondary,
     takesSubtitle,
     withSensor,
-  } from "$lib/editor/indicator";
-  import type { Rect } from "$lib/editor/layout";
-  import { t } from "$lib/i18n";
+  } from "#lib/editor/indicator.ts";
+  import type { Rect } from "#lib/editor/layout.ts";
+  import { t } from "#lib/i18n/index.ts";
 
   let {
     indicator,

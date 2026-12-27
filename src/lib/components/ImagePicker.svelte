@@ -5,10 +5,10 @@
     importExeIcon,
     importImageFile,
     importPackIcon,
-  } from "$lib/api/images";
-  import { isProgramPath, previewUri, searchIcons } from "$lib/editor/images";
-  import { validColor } from "$lib/editor/model";
-  import { t } from "$lib/i18n";
+  } from "#lib/api/images.ts";
+  import { isProgramPath, previewUri, searchIcons } from "#lib/editor/images.ts";
+  import { validColor } from "#lib/editor/model.ts";
+  import { t } from "#lib/i18n/index.ts";
   import ButtonImage from "./ButtonImage.svelte";
 
   let {

@@ -1,5 +1,5 @@
-/* The instrument themes: sport, classic (dimmed night), classicDay (ivory), aviation, hifi and
- * racing. "dark" is panel.css alone. Everything here is static paint: gradients, shadows and
+/* The instrument themes: sport, classic (dimmed night), classicDay (ivory), aviation, hifi,
+ * racing, scope (oscilloscope) and crt (tube monitor). "dark" is panel.css alone. Everything here is static paint: gradients, shadows and
  * patterns sit on parts that never move; a tick only rotates the needle layer, scales bar
  * fills, toggles classes and changes text. No filters or external resources.
  * Fonts are the ones of the target tablet (Roboto, Roboto Condensed as sans-serif-condensed,
@@ -1151,6 +1151,778 @@
   border-top-color: #ffb000;
 }
 
+/* ---- the tube themes, shared: figures are strokes (faces.js), a faint wide path under a bright
+ * thin one, so the bloom costs no filter or shadow ---------------------------------------------- */
+.vf {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+}
+.vf path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.vf .glow {
+  stroke: var(--c, var(--phos));
+  stroke-width: 15;
+  stroke-opacity: 0.24;
+}
+.vf .core {
+  stroke: var(--c, var(--core));
+  stroke-width: 5.5;
+}
+.vf .scan {
+  stroke: #000;
+  stroke-opacity: 0.35;
+  stroke-linecap: butt;
+}
+.hot .vf path:not(.scan),
+.vf.hot path:not(.scan) {
+  stroke: var(--warn);
+}
+.cau .vf path:not(.scan),
+.vf.cau path:not(.scan) {
+  stroke: var(--caution);
+}
+.bar .big .vf,
+.bar .big small {
+  display: inline-block;
+  vertical-align: middle;
+}
+.bar .big .vf {
+  height: 1.55rem;
+}
+.bar .big small {
+  margin-left: 0.3em;
+  font-size: 0.75rem;
+  color: var(--phos);
+}
+.bar.v .big {
+  max-width: 100%;
+  text-align: center;
+}
+.bar.v .big .vf {
+  display: block;
+  height: 1.1rem;
+}
+.num .trace {
+  flex: none;
+  align-self: stretch;
+  height: 24%;
+  min-height: 0;
+}
+.num .trace path {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+.num .trace .ln {
+  stroke: var(--c, var(--phos));
+  stroke-width: 2;
+}
+.num .trace .gd {
+  stroke: var(--grat);
+  stroke-width: 1;
+}
+.dl .ln {
+  fill: none;
+  stroke: var(--c, var(--phos));
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+.ring .vu {
+  fill: var(--phos);
+  font-size: 12px;
+  text-anchor: middle;
+}
+[data-theme="scope"] .key .lb:empty {
+  visibility: hidden;
+}
+[data-theme="scope"],
+[data-theme="crt"] {
+  --ic: 4.8rem;
+  --kl: 1.35rem;
+}
+
+/* ---- oscilloscope: lab instruments, amber phosphor, blue-white for the CPU channel ------------- */
+[data-theme="scope"] {
+  --bg: #030404;
+  --card: #0c0e0f;
+  --line: #262d30;
+  --label: #8b9598;
+  --value: #ffe9b8;
+  --accent: #ffa51c;
+  --solid: #ffa51c;
+  --fill: rgba(255, 165, 28, 0.34);
+  --bar: #241a0a;
+  --warn: #ff5a2a;
+  --caution: #ffd23c;
+  --needle: #ffa51c;
+  --zred: #e2401a;
+  --phos: #ffa51c;
+  --core: #ffe9b8;
+  --screen: #0b0803;
+  --grat: rgba(170, 126, 52, 0.3);
+  --font: "Roboto Condensed", sans-serif-condensed, "Arial Narrow", sans-serif;
+  --nfont: "Roboto Condensed", sans-serif-condensed, "Arial Narrow", sans-serif;
+}
+[data-theme="scope"] .g-cpu {
+  --value: #eaf6ff;
+  --accent: #5db4ff;
+  --solid: #5db4ff;
+  --fill: rgba(93, 180, 255, 0.34);
+  --bar: #0c1a26;
+  --needle: #5db4ff;
+  --phos: #5db4ff;
+  --core: #eaf6ff;
+  --screen: #05090e;
+  --grat: rgba(70, 126, 170, 0.3);
+}
+/* Dark hammered panel with four screws, all painted with the card. */
+[data-theme="scope"] .el,
+[data-theme="scope"] .key {
+  border: 1px solid #000;
+  border-radius: 8px;
+  background:
+    radial-gradient(circle at 8px 8px, #6f777a 0, #272c2e 2.5px, #000 4px, transparent 5px),
+    radial-gradient(
+      circle at calc(100% - 8px) 8px,
+      #6f777a 0,
+      #272c2e 2.5px,
+      #000 4px,
+      transparent 5px
+    ),
+    radial-gradient(
+      circle at 8px calc(100% - 8px),
+      #6f777a 0,
+      #272c2e 2.5px,
+      #000 4px,
+      transparent 5px
+    ),
+    radial-gradient(
+      circle at calc(100% - 8px) calc(100% - 8px),
+      #6f777a 0,
+      #272c2e 2.5px,
+      #000 4px,
+      transparent 5px
+    ),
+    linear-gradient(180deg, #121517, #0a0c0d);
+  box-shadow: inset 0 1px 0 #30373a;
+}
+[data-theme="scope"] .el {
+  padding-left: 1rem;
+  padding-right: 1rem;
+}
+[data-theme="scope"] .lb0 {
+  letter-spacing: 0.16em;
+  color: #9aa4a7;
+}
+[data-theme="scope"] .rim0 {
+  stop-color: #6b7275;
+}
+[data-theme="scope"] .rim1 {
+  stop-color: #1d2123;
+}
+[data-theme="scope"] .rim2 {
+  stop-color: #0b0d0e;
+}
+[data-theme="scope"] .rim3 {
+  stop-color: #3d4346;
+}
+[data-theme="scope"] .dial0 {
+  stop-color: #1b1307;
+}
+[data-theme="scope"] .dial1 {
+  stop-color: #0c0904;
+}
+[data-theme="scope"] .dial2 {
+  stop-color: #030201;
+}
+[data-theme="scope"] .g-cpu .dial0 {
+  stop-color: #0c141c;
+}
+[data-theme="scope"] .g-cpu .dial1 {
+  stop-color: #060a0f;
+}
+[data-theme="scope"] .g-cpu .dial2 {
+  stop-color: #010203;
+}
+[data-theme="scope"] .dl .well {
+  fill: #000;
+}
+[data-theme="scope"] .dl .grat,
+[data-theme="scope"] .dl .base {
+  fill: none;
+  stroke: var(--grat);
+}
+[data-theme="scope"] .dl .gloss {
+  fill: #dfeaf0;
+  fill-opacity: 0.07;
+}
+[data-theme="scope"] .dl .tk1 {
+  stroke: var(--phos);
+  stroke-opacity: 0.65;
+}
+[data-theme="scope"] .dl .tk2 {
+  stroke: var(--core);
+}
+[data-theme="scope"] .dl .tl {
+  fill: var(--core);
+}
+[data-theme="scope"] .dl .tl.red {
+  fill: #ff8a66;
+}
+[data-theme="scope"] .dl .unit {
+  fill: var(--phos);
+}
+[data-theme="scope"] .dl .wake {
+  fill: var(--c, var(--phos));
+}
+[data-theme="scope"] .dl .halo,
+[data-theme="scope"] .dl .ray {
+  fill: none;
+  stroke: var(--c, var(--phos));
+  stroke-linecap: round;
+}
+[data-theme="scope"] .dl .halo {
+  stroke-opacity: 0.3;
+}
+[data-theme="scope"] .dl .ray {
+  stroke: var(--c, var(--core));
+}
+[data-theme="scope"] .dl .tip {
+  fill: #fff;
+}
+/* Readouts, graphs and tracks are small rectangular tubes: bezel, dark face and graticule. */
+[data-theme="scope"] .num .nr,
+[data-theme="scope"] .graph svg {
+  box-sizing: border-box;
+  border: 3px solid #2b3235;
+  border-radius: 7px;
+  background:
+    linear-gradient(180deg, rgba(223, 234, 240, 0.08), rgba(223, 234, 240, 0) 40%),
+    repeating-linear-gradient(90deg, transparent 0 27px, var(--grat) 27px 28px),
+    repeating-linear-gradient(0deg, transparent 0 21px, var(--grat) 21px 22px), var(--screen);
+}
+[data-theme="scope"] .num .nr {
+  align-self: stretch;
+}
+/* A rolling figure is a layer of its own, so its graticule is not painted again each step. */
+[data-theme="scope"] .num .nv {
+  will-change: transform;
+}
+[data-theme="scope"] .num .nu,
+[data-theme="scope"] .num .ns {
+  fill: var(--phos);
+  color: var(--phos);
+}
+[data-theme="scope"] .num .ns span {
+  color: var(--core);
+}
+[data-theme="scope"] .hd .val,
+[data-theme="scope"] .side .sv,
+[data-theme="scope"] .bar .big {
+  color: var(--c, var(--core));
+}
+[data-theme="scope"] .bar .tr,
+[data-theme="scope"] .side .vb,
+[data-theme="scope"] .cb {
+  border: 2px solid #2b3235;
+  border-radius: 0;
+  background: var(--screen);
+}
+[data-theme="scope"] .bar.h .tr {
+  height: 1.5rem;
+}
+[data-theme="scope"] .side .vb {
+  width: 1.5rem;
+}
+[data-theme="scope"] .bar .tr i,
+[data-theme="scope"] .side .vb i,
+[data-theme="scope"] .cb i {
+  box-sizing: border-box;
+  border: 0 solid var(--c, var(--core));
+}
+[data-theme="scope"] .bar.h .tr i {
+  border-right-width: 4px;
+  transform: translateX(-100%);
+}
+[data-theme="scope"] .bar.v .tr i,
+[data-theme="scope"] .side .vb i,
+[data-theme="scope"] .cb i {
+  border-top-width: 3px;
+  transform: translateY(100%);
+}
+[data-theme="scope"] .cb i.hot {
+  border-color: #ffc2a8;
+  background: rgba(255, 74, 28, 0.6);
+}
+[data-theme="scope"] .bar.h .tr::after {
+  background: repeating-linear-gradient(90deg, transparent 0 30px, var(--grat) 30px 31px);
+}
+[data-theme="scope"] .bar.v .tr::after,
+[data-theme="scope"] .side .vb::after {
+  background: repeating-linear-gradient(0deg, transparent 0 7px, #000 7px 9px);
+}
+[data-theme="scope"] .sg {
+  stroke: var(--bar);
+}
+[data-theme="scope"] .sg.on {
+  stroke: var(--c, var(--phos));
+}
+[data-theme="scope"] .sg.on.hot {
+  stroke: var(--warn);
+}
+[data-theme="scope"] .sg.on.cau {
+  stroke: var(--caution);
+}
+[data-theme="scope"] .ring .plate {
+  fill: var(--screen);
+  stroke: #2b3235;
+  stroke-width: 3;
+}
+[data-theme="scope"] .graph .gd {
+  stroke: var(--grat);
+}
+/* Jewel lamps. */
+[data-theme="scope"] .led {
+  border: 3px solid #384043;
+  border-radius: 999px;
+  background: var(--bar);
+}
+[data-theme="scope"] .led.on {
+  background:
+    radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.8), rgba(255, 255, 255, 0) 45%),
+    var(--c, var(--solid));
+}
+[data-theme="scope"] .led.on.zw {
+  background-color: var(--caution);
+}
+[data-theme="scope"] .led.on.zr {
+  background-color: var(--warn);
+}
+[data-theme="scope"] .bd {
+  position: relative;
+  padding: 2.3rem 0 0;
+  border: 0;
+  background: none;
+  font-size: 0.8rem;
+  letter-spacing: 0.12em;
+}
+[data-theme="scope"] .bd::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 1.9rem;
+  height: 1.9rem;
+  box-sizing: border-box;
+  margin-left: -0.95rem;
+  border: 4px solid #444c4f;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 32%, #4a2410, #1c0c05 70%);
+}
+[data-theme="scope"] .bd.on {
+  background: none;
+  color: var(--value);
+}
+[data-theme="scope"] .bd.on::before {
+  background: radial-gradient(circle at 38% 32%, #ffd2c2, #ff3d1a 55%, #7a1404);
+}
+[data-theme="scope"] .bd.idle.on::before {
+  background: radial-gradient(circle at 38% 32%, #e6f4ff, #5db4ff 55%, #16466e);
+}
+/* Keys: an instrument module around a tube face, the name on an engraved strip. */
+[data-theme="scope"] .key {
+  position: relative;
+  z-index: 0;
+  justify-content: flex-end;
+  gap: 1rem;
+  padding: 1.4rem 1.2rem 0.9rem;
+}
+/* The tube face behind the icon: painted once, under it. */
+[data-theme="scope"] .key::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 14px;
+  right: 14px;
+  bottom: 3.3rem;
+  left: 14px;
+  border: 4px solid #2b3235;
+  border-radius: 10px;
+  background:
+    linear-gradient(180deg, rgba(223, 234, 240, 0.08), rgba(223, 234, 240, 0) 35%),
+    repeating-linear-gradient(90deg, transparent 0 34px, var(--grat) 34px 35px),
+    repeating-linear-gradient(0deg, transparent 0 34px, var(--grat) 34px 35px), var(--screen);
+}
+[data-theme="scope"] .key .ic {
+  flex: 1;
+  display: flex;
+  align-items: center;
+}
+[data-theme="scope"] .key .pic {
+  box-sizing: border-box;
+  max-height: none;
+  padding: 0.6rem 1.2rem;
+}
+[data-theme="scope"] .key .lb {
+  padding: 0.1rem 0.7rem;
+  border: 1px solid #5a6366;
+  border-radius: 3px;
+  background: #050607;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+[data-theme="scope"] .key .ic {
+  color: var(--k, var(--accent));
+}
+[data-theme="scope"] #nav {
+  background: #0a0c0d;
+}
+[data-theme="scope"] #nav button {
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+[data-theme="scope"] #nav button.on {
+  border-top-color: var(--accent);
+  color: #ffd48a;
+}
+[data-theme="scope"] #note {
+  color: var(--value);
+}
+
+/* ---- tube monitor: a colour vector arcade screen in its case ----------------------------------- */
+[data-theme="crt"] {
+  --bg: #111010;
+  --card: #020406;
+  --line: #2a2925;
+  --label: #7fbccb;
+  --value: #eef4ff;
+  --accent: #35dcff;
+  --solid: #35dcff;
+  --fill: #35dcff;
+  --bar: #0a141a;
+  --warn: #ff3d34;
+  --caution: #ffe23c;
+  --needle: #eef4ff;
+  --zred: #ff3d34;
+  --phos: #35dcff;
+  --core: #35dcff;
+  --frame: rgba(53, 220, 255, 0.42);
+  --grat: rgba(255, 79, 210, 0.3);
+  --tube: #030609;
+  --font: "Roboto Mono", "Droid Sans Mono", monospace;
+  --nfont: "Roboto Mono", "Droid Sans Mono", monospace;
+}
+[data-theme="crt"] .g-cpu,
+[data-theme="crt"] .key:nth-child(5n + 3) {
+  --accent: #ff4fd2;
+  --solid: #ff4fd2;
+  --fill: #ff4fd2;
+  --bar: #1a0a15;
+  --phos: #ff4fd2;
+  --core: #ff4fd2;
+  --label: #cf85bd;
+  --frame: rgba(255, 79, 210, 0.42);
+}
+[data-theme="crt"] .g-fps,
+[data-theme="crt"] .key:nth-child(5n + 2) {
+  --accent: #ffe23c;
+  --solid: #ffe23c;
+  --fill: #ffe23c;
+  --bar: #17140a;
+  --phos: #ffe23c;
+  --core: #ffe23c;
+  --label: #c8b860;
+  --frame: rgba(255, 226, 60, 0.4);
+}
+[data-theme="crt"] .g-ram,
+[data-theme="crt"] .key:nth-child(5n + 4) {
+  --accent: #56ff74;
+  --solid: #56ff74;
+  --fill: #56ff74;
+  --bar: #0a170d;
+  --phos: #56ff74;
+  --core: #56ff74;
+  --label: #7fc88c;
+  --frame: rgba(86, 255, 116, 0.4);
+}
+[data-theme="crt"] .g-vram,
+[data-theme="crt"] .key:nth-child(5n) {
+  --accent: #ff9f1a;
+  --solid: #ff9f1a;
+  --fill: #ff9f1a;
+  --bar: #191006;
+  --phos: #ff9f1a;
+  --core: #ff9f1a;
+  --label: #cc9a5c;
+  --frame: rgba(255, 159, 26, 0.45);
+}
+/* The case and the tube face are one static picture under the pages. */
+[data-theme="crt"] #app::before,
+[data-theme="crt"] .stage::before {
+  content: "";
+  position: absolute;
+  top: 9px;
+  right: 11px;
+  bottom: calc(2.4rem + 11px);
+  left: 11px;
+  border: 1px solid #000;
+  border-radius: 34px;
+  background: var(--tube);
+  box-shadow:
+    0 0 0 7px #070706,
+    0 0 0 9px #3a3833;
+}
+[data-theme="crt"] .stage {
+  position: relative;
+}
+[data-theme="crt"] #view,
+[data-theme="crt"] .stage > .page {
+  position: relative;
+  margin: 12px 16px 14px;
+}
+[data-theme="crt"] #view .page {
+  padding: 0.3rem;
+}
+[data-theme="crt"] .stage > .page {
+  padding: 0.3rem;
+}
+[data-theme="crt"] .el {
+  border: 2px solid var(--frame);
+  border-radius: 14px 3px;
+}
+[data-theme="crt"] .lb0 {
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--phos);
+}
+[data-theme="crt"] .hd .sub,
+[data-theme="crt"] .nsub {
+  text-transform: uppercase;
+  color: var(--value);
+}
+[data-theme="crt"] .dl .web {
+  fill: none;
+  stroke: var(--phos);
+  stroke-opacity: 0.22;
+}
+[data-theme="crt"] .dl .off {
+  fill: none;
+  stroke: var(--c, var(--phos));
+  stroke-opacity: 0.14;
+}
+[data-theme="crt"] .dl .off.zw {
+  stroke: var(--caution);
+}
+[data-theme="crt"] .dl .off.zr {
+  stroke: var(--warn);
+  stroke-opacity: 0.22;
+}
+[data-theme="crt"] .dl .lit,
+[data-theme="crt"] .dl .lit.zw,
+[data-theme="crt"] .dl .lit.zr {
+  fill: none;
+  stroke: none;
+}
+[data-theme="crt"] .dl .lit.on {
+  stroke: var(--c, var(--phos));
+}
+[data-theme="crt"] .dl .lit.on.zw {
+  stroke: var(--caution);
+}
+[data-theme="crt"] .dl .lit.on.zr {
+  stroke: var(--warn);
+}
+[data-theme="crt"] .dl .tl,
+[data-theme="crt"] .dl .unit {
+  fill: var(--phos);
+  font-weight: 700;
+}
+[data-theme="crt"] .dl .tl.red {
+  fill: var(--warn);
+}
+[data-theme="crt"] .dl .halo,
+[data-theme="crt"] .dl .arrow {
+  fill: none;
+  stroke: #eef4ff;
+  stroke-linejoin: round;
+}
+[data-theme="crt"] .dl .halo {
+  stroke-opacity: 0.25;
+}
+[data-theme="crt"] .dl .scan {
+  fill: none;
+  stroke: #000;
+  stroke-opacity: 0.32;
+}
+[data-theme="crt"] .num.tx .vf .core {
+  stroke: var(--c, #eef4ff);
+}
+[data-theme="crt"] .num.tx.hot .vf .core,
+[data-theme="crt"] .num.tx .hot .vf .core {
+  stroke: var(--warn);
+}
+[data-theme="crt"] .num .nu,
+[data-theme="crt"] .num .ns {
+  fill: var(--phos);
+  color: var(--phos);
+}
+[data-theme="crt"] .num .nv.txt,
+[data-theme="crt"] .hd .val,
+[data-theme="crt"] .side .sv,
+[data-theme="crt"] .bar .big {
+  color: var(--c, var(--value));
+}
+[data-theme="crt"] .bar .tr,
+[data-theme="crt"] .side .vb,
+[data-theme="crt"] .cb {
+  border: 1px solid var(--frame);
+  border-radius: 0;
+  background: var(--bar);
+}
+[data-theme="crt"] .bar.h .tr {
+  height: 1.6rem;
+}
+[data-theme="crt"] .side .vb {
+  width: 1.6rem;
+}
+/* Cells and scanlines: static stripes over the fill, as the other themes draw their segments. */
+[data-theme="crt"] .bar.h .tr::after {
+  background:
+    repeating-linear-gradient(0deg, transparent 0 2px, rgba(0, 0, 0, 0.35) 2px 3px),
+    repeating-linear-gradient(105deg, transparent 0 14px, #000 14px 18px);
+}
+[data-theme="crt"] .bar.v .tr::after,
+[data-theme="crt"] .side .vb::after,
+[data-theme="crt"] .cb::after {
+  background: repeating-linear-gradient(0deg, transparent 0 4px, #000 4px 6px);
+}
+[data-theme="crt"] .cb i.hot {
+  background: var(--warn);
+}
+[data-theme="crt"] .cb i.cau {
+  background: var(--caution);
+}
+[data-theme="crt"] .sg {
+  stroke: var(--bar);
+}
+[data-theme="crt"] .sg.on {
+  stroke: var(--c, var(--phos));
+}
+[data-theme="crt"] .sg.on.hot {
+  stroke: var(--warn);
+}
+[data-theme="crt"] .sg.on.cau {
+  stroke: var(--caution);
+}
+[data-theme="crt"] .ring .plate {
+  fill: none;
+  stroke: var(--frame);
+  stroke-dasharray: 8 5;
+}
+[data-theme="crt"] .graph .gd {
+  stroke: var(--frame);
+  stroke-dasharray: 3 5;
+}
+[data-theme="crt"] .led {
+  border: 1px solid var(--frame);
+  border-radius: 0;
+  background: var(--bar);
+}
+[data-theme="crt"] .led.on {
+  background: var(--c, var(--solid));
+}
+[data-theme="crt"] .led.on.zw {
+  background: var(--caution);
+}
+[data-theme="crt"] .led.on.zr {
+  background: var(--warn);
+}
+[data-theme="crt"] .bd {
+  border: 2px solid var(--frame);
+  border-radius: 0;
+  font-weight: 700;
+  color: var(--label);
+}
+[data-theme="crt"] .bd.on {
+  border-color: var(--warn);
+  background: var(--warn);
+  color: #000;
+}
+[data-theme="crt"] .bd.idle.on {
+  border-color: var(--phos);
+  background: var(--phos);
+  color: #000;
+}
+[data-theme="crt"] .key {
+  border: 2px solid var(--frame);
+  border-radius: 20px 3px;
+  background: var(--card);
+  box-shadow:
+    inset 0 0 0 6px var(--card),
+    inset 0 0 0 7px var(--frame);
+  color: var(--phos);
+}
+[data-theme="crt"] .key:active {
+  background: var(--bar);
+}
+[data-theme="crt"] .key .lb {
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--phos);
+}
+[data-theme="crt"] .key .ic {
+  color: var(--k, var(--phos));
+}
+[data-theme="crt"] #app,
+[data-theme="crt"] .stage {
+  background: linear-gradient(180deg, #34322d, #1b1a18 12%, #141312);
+}
+[data-theme="crt"] #nav {
+  position: relative;
+  border-top: 0;
+}
+[data-theme="crt"] #nav::before {
+  content: "SideDeck";
+  align-self: center;
+  padding: 0 1rem;
+  font-style: italic;
+  font-weight: 700;
+  color: #a9a294;
+}
+[data-theme="crt"] #nav button {
+  height: 1.9rem;
+  margin: 0.15rem 0.3rem 0.35rem;
+  border: 2px solid #000;
+  border-radius: 4px;
+  background: #24231f;
+  color: #9c968a;
+  text-transform: uppercase;
+}
+[data-theme="crt"] #nav button.on {
+  border-top-color: #000;
+  background: #090908;
+  color: #ffd48a;
+}
+[data-theme="crt"] #folder,
+[data-theme="crt"] #off {
+  background: var(--tube);
+}
+[data-theme="crt"] #off.black {
+  background: #000;
+}
+[data-theme="crt"] #back {
+  border-color: var(--frame);
+  border-radius: 14px 3px;
+}
+[data-theme="crt"] #note {
+  color: #35dcff;
+}
+
 /* ---- shared by every instrument theme (after the themes, so the order settles ties) ----------- */
 .num .nv,
 .bar .big,
@@ -1181,7 +1953,9 @@
 [data-theme="sport"] .key.ok,
 [data-theme^="classic"] .key.ok,
 [data-theme="aviation"] .key.ok,
-[data-theme="hifi"] .key.ok {
+[data-theme="hifi"] .key.ok,
+[data-theme="scope"] .key.ok,
+[data-theme="crt"] .key.ok {
   border-color: var(--value);
 }
 [data-theme="sport"] .key.err,
@@ -1191,7 +1965,11 @@
 [data-theme="aviation"] .key.err,
 [data-theme="aviation"] .key.muted,
 [data-theme="hifi"] .key.err,
-[data-theme="hifi"] .key.muted {
+[data-theme="hifi"] .key.muted,
+[data-theme="scope"] .key.err,
+[data-theme="scope"] .key.muted,
+[data-theme="crt"] .key.err,
+[data-theme="crt"] .key.muted {
   border-color: var(--warn);
 }
 [data-theme="sport"] .num .nu {

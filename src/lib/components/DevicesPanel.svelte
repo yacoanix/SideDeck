@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { type DeviceInfo, listDevices, revokeDevice } from "$lib/api/config";
-  import { errorMessage } from "$lib/api/status";
-  import { formatTimestamp } from "$lib/editor/format";
-  import { t } from "$lib/i18n";
+  import { type DeviceInfo, listDevices, revokeDevice } from "#lib/api/config.ts";
+  import { errorMessage } from "#lib/api/status.ts";
+  import { formatTimestamp } from "#lib/editor/format.ts";
+  import { t } from "#lib/i18n/index.ts";
 
   let devices = $state<DeviceInfo[]>([]);
   let error = $state("");

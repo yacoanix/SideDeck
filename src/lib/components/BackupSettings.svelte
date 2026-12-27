@@ -9,9 +9,9 @@
     chooseBackup,
     exportBackup,
     undoImport,
-  } from "$lib/api/backup";
-  import { errorMessage } from "$lib/api/status";
-  import { t } from "$lib/i18n";
+  } from "#lib/api/backup.ts";
+  import { errorMessage } from "#lib/api/status.ts";
+  import { t } from "#lib/i18n/index.ts";
   import ImportActions from "./ImportActions.svelte";
 
   /** `dirty`: the editor holds unsaved changes. `onreplaced`: the PC's config was replaced. */

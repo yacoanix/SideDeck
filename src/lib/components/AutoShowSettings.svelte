@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { type AutoShow, listPrograms } from "$lib/api/config";
-  import { errorMessage } from "$lib/api/status";
-  import { autoShowRule, notChosen, programIssue } from "$lib/editor/model";
-  import { t } from "$lib/i18n";
+  import { type AutoShow, listPrograms } from "#lib/api/config.ts";
+  import { errorMessage } from "#lib/api/status.ts";
+  import { autoShowRule, notChosen, programIssue } from "#lib/editor/model.ts";
+  import { t } from "#lib/i18n/index.ts";
 
   let {
     rule,

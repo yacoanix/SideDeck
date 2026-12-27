@@ -28,6 +28,8 @@ interface Faces {
   themeName(name: unknown): string;
   face(theme: string): object | null;
   plan(e: Data, theme: string): Plan;
+  fontOf(theme: string): string | null;
+  strokes(font: string, text: string): { d: string; width: number };
 }
 
 const sandbox: Record<string, unknown> = {};
@@ -57,6 +59,32 @@ describe("theme names", () => {
     for (const theme of THEMES) {
       expect(faces.face(theme) === null).toBe(theme === "dark");
     }
+  });
+});
+
+describe("stroke figures", () => {
+  it("belong to the tube themes only", () => {
+    expect(THEMES.filter((t) => faces.fontOf(t) !== null)).toEqual(["scope", "crt"]);
+  });
+
+  it("draw every character a number can read as, side by side", () => {
+    for (const font of ["round", "angular"]) {
+      for (const c of "0123456789.:-/") {
+        expect(faces.strokes(font, c).d, font + c).toMatch(/^M/);
+      }
+      const one = faces.strokes(font, "8").width;
+      const two = faces.strokes(font, "88").width;
+      expect(two).toBeGreaterThan(2 * one);
+      expect(faces.strokes(font, "")).toEqual({ d: "", width: 0 });
+      // A dot takes less room than a digit, and a missing value still shows.
+      expect(faces.strokes(font, "1.5").width).toBeLessThan(faces.strokes(font, "105").width);
+      expect(faces.strokes(font, "--").d).not.toBe("");
+    }
+  });
+
+  it("moves only the horizontal coordinates of a later digit", () => {
+    // "7" is M0 2H40V68 in the angular font; the second one starts 58 units to the right.
+    expect(faces.strokes("angular", "77").d).toBe("M0 2 H40 V68 M58 2 H98 V68 ");
   });
 });
 
