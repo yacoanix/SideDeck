@@ -3,6 +3,13 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the project uses [SemVer](https://semver.org/).
 
+## [0.1.0-beta.6] - 2026-12-27
+
+### Bug Fixes
+
+- **editor**: Show update check results next to the button (#77)
+- **android**: Draw page changes at the full frame rate (#78)
+
 ## [0.1.0-beta.5] - 2026-12-27
 
 ### Bug Fixes
