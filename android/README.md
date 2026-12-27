@@ -62,13 +62,16 @@ in the repository. The release workflow sets them from repository secrets, see
   (optional, asked only when "Scan QR" is tapped; the WebView is never granted it); `allowBackup=false` and the data extraction rules
   exclude everything (the tokens live in the app preferences, sealed). The only exported components are
   the launcher activity and the disabled-by-default home alias.
-- **JS bridge.** `window.SideDeck` has `setScreenOn(bool)`, `setKeepAwake(bool)`, `setBrightness(percent)`, `getToken()` (the device token, in both modes, only
+- **JS bridge.** `window.SideDeck` has `setScreenOn(bool)`, `setKeepAwake(bool)`, `setBrightness(percent)`, `setSmoothMotion(bool)`, `getToken()` (the device token, in both modes, only
   while the main frame is the pinned https origin) and `tokenRejected()` (forgets a revoked token and goes back to
   the pairing screen); all are honoured only while the page is the panel origin. The panel keeps the screen on while it is
   shown; with the PC locked it goes black and the backlight dims; without a connection it shows a message at normal
   brightness and stops keeping the screen on after 10 minutes. A brightness fixed on the PC is applied as a window
   override only. See _Burn-in protection and screen brightness_ in `docs/architecture.md`. In a plain browser
   the bridge does not exist and the calls are skipped.
+- **Frame rate.** The window asks for 20 fps to save CPU. A touch lifts the cap before the page sees it, and
+  `setSmoothMotion` does the same while the panel changes page by itself; it returns 600 ms after the last finger
+  and slide ended (a slide never reported as finished is cut off after 2 s).
 - **Waiting screen.** If the panel cannot be loaded (PC app closed, no `adb reverse`), a native black
   "waiting for the PC" screen is shown (pixel shifted one pixel at a time) and loading is retried with backoff
   (1 s up to 15 s, and immediately when the app comes back to the foreground).
