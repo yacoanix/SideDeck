@@ -3,6 +3,12 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the project uses [SemVer](https://semver.org/).
 
+## [0.1.0-beta.2] - 2026-12-26
+
+### Features
+
+- **sensors**: Read AMD and Intel GPUs through Windows (experimental: load and video memory, plus temperature, fan and clocks where the driver reports them) (#63)
+
 ## [0.1.0-beta.1] - 2026-12-26
 
 First public release, an open beta. Expect rough edges and breaking changes.

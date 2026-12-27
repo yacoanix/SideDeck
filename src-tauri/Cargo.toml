@@ -1,6 +1,6 @@
 [package]
 name = "sidedeck"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 description = "Turn an old Android device into a PC companion: sensor screen and programmable buttons"
 authors = ["SideDeck contributors"]
 license = "GPL-3.0-only"
