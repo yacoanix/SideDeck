@@ -74,7 +74,9 @@
     ctx.max = r.max;
     for (var g = 0; g < graphs.length; g++) graphs[g].push(ctx);
     for (var f = 0; f < folderInds.length; f++) if (folderInds[f].push) folderInds[f].push(ctx);
-    render(false);
+    // Redrawing in the middle of a page change drops frames: the latest reading waits.
+    if (sliding || touch.state === 2) stale = true;
+    else render(false);
   }
 
   function draw(list) {
@@ -84,8 +86,14 @@
   // numbers jump to their value instead of rolling from a stale one.
   function render(snap) {
     if (!ctx.v || app.hidden || document.hidden) return;
+    stale = false;
     ctx.snap = snap;
     draw(folders.length ? folderInds : pageInds[index] || []);
+  }
+
+  var stale = false; // a reading arrived during a page change and has not been drawn
+  function drawHeld() {
+    if (stale && !sliding && touch.state !== 2) render(false);
   }
 
   // Font sizes of the big numbers are computed from the box they sit in, once per layout.
@@ -130,6 +138,7 @@
     }
   }
   document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState !== "visible") settle(); // no transitionend while hidden
     disarm(); // a button armed before the screen went away must not stay armed
     if (document.visibilityState === "visible") {
       requestWakeLock();
@@ -263,12 +272,46 @@
   // Set while the current touch gesture is a swipe, so it never presses the button it started on.
   var swiped = false;
 
+  // A page is sliding into place. `transitionend` ends it; the timer covers the slides that
+  // never send one (nothing moved, or the page was not being drawn).
+  var SLIDE_MS = 200;
+  var sliding = false;
+  var slideTimer = 0;
+
+  // Asks the Android app for the display's full frame rate while a page moves; older apps lack it.
+  function smoothMotion(on) {
+    bridge("setSmoothMotion", on);
+  }
+
+  // Forgets the slide in progress without touching the track.
+  function endSlide() {
+    if (!sliding) return false;
+    sliding = false;
+    clearTimeout(slideTimer);
+    smoothMotion(false);
+    return true;
+  }
+
+  // The slide is over: drop the layer and draw what arrived meanwhile.
+  function settle() {
+    if (!endSlide()) return;
+    track.style.willChange = "";
+    track.style.transform = "translate(" + -index * 100 + "%,0)";
+    drawHeld();
+  }
+
   function go(i, animate) {
     disarm();
+    endSlide();
     index = clamp(i, 0, Math.max(0, pages.length - 1));
-    // The track is only promoted to its own layer while it moves (see settle below), so the
+    // The track is only promoted to its own layer while it moves (see settle above), so the
     // idle sensor page does not keep a large composited layer that is re-rastered every tick.
-    track.style.transition = animate ? "transform 200ms ease-out" : "none";
+    if (animate) {
+      sliding = true;
+      smoothMotion(true);
+      slideTimer = setTimeout(settle, SLIDE_MS + 100);
+    }
+    track.style.transition = animate ? "transform " + SLIDE_MS + "ms ease-out" : "none";
     track.style.willChange = animate ? "transform" : "";
     track.style.transform = animate
       ? "translate3d(" + -index * 100 + "%,0,0)"
@@ -279,9 +322,8 @@
     render(true);
   }
 
-  track.addEventListener("transitionend", function () {
-    track.style.willChange = "";
-    track.style.transform = "translate(" + -index * 100 + "%,0)";
+  track.addEventListener("transitionend", function (e) {
+    if (e.target === track) settle(); // the needles' transitions bubble up here too
   });
 
   // A page change asked by the user (as opposed to an automatic one).
@@ -309,6 +351,7 @@
     function (e) {
       if (e.touches.length !== 1) {
         touch.state = 3;
+        drawHeld(); // a second finger abandons the drag
         return;
       }
       touch.x = e.touches[0].clientX;
@@ -333,6 +376,7 @@
         if (touch.state === 2) {
           swiped = true;
           disarm();
+          endSlide(); // this drag takes over a slide still in progress
           track.style.transition = "none";
           track.style.willChange = "transform";
         }
@@ -358,6 +402,7 @@
       userGo(next);
     }
     touch.state = 0;
+    drawHeld();
   }
   view.addEventListener("touchend", touchEnd, { passive: true });
   view.addEventListener("touchcancel", touchEnd, { passive: true });

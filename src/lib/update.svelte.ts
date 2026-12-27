@@ -11,6 +11,9 @@ import {
 } from "#lib/api/update.ts";
 import { errorMessage } from "#lib/api/status.ts";
 
+/** Element id of the update section in the settings. */
+export const UPDATE_SECTION_ID = "update-settings";
+
 export type UpdatePhase = "idle" | "checking" | "downloading" | "installing";
 
 interface UpdateView {
@@ -42,6 +45,26 @@ export function downloadPercent(downloaded: number, total: number | null): numbe
   return Math.min(100, Math.round((downloaded / total) * 100));
 }
 
+/** An install is running, started here or by an earlier editor window. */
+export function isInstalling(view: UpdateView = update): boolean {
+  return view.phase === "downloading" || view.phase === "installing" || !!view.status?.installing;
+}
+
+export type UpdateNotice =
+  "none" | "checking" | "installing" | "available" | "upToDate" | "unavailable";
+
+/**
+ * What the settings show next to the check button; errors are reported besides it. A found
+ * version is offered even after "Later", which only hides the banner.
+ */
+export function updateNotice(view: UpdateView = update): UpdateNotice {
+  if (isInstalling(view)) return "installing";
+  if (view.phase === "checking") return "checking";
+  if (view.status?.version) return "available";
+  if (view.checked === "upToDate" || view.checked === "unavailable") return view.checked;
+  return "none";
+}
+
 async function refresh() {
   try {
     update.status = await updateStatus();
@@ -65,7 +88,7 @@ export function watchUpdates(): () => void {
 }
 
 export async function checkNow(): Promise<void> {
-  if (update.phase !== "idle") return;
+  if (update.phase !== "idle" || isInstalling()) return;
   update.phase = "checking";
   update.checked = null;
   update.checkError = "";
@@ -81,7 +104,7 @@ export async function checkNow(): Promise<void> {
 }
 
 export async function installNow(): Promise<void> {
-  if (update.phase !== "idle") return;
+  if (update.phase !== "idle" || isInstalling()) return;
   update.phase = "downloading";
   update.percent = null;
   update.declined = false;

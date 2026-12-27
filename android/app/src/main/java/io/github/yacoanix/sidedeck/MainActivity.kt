@@ -45,6 +45,19 @@ class MainActivity : Activity() {
 
     private lateinit var pairButton: View
 
+    /** Full display rate while a finger or a page is moving, [MAX_FRAME_RATE] the rest of the time. */
+    private val frameBoost = FrameBoost(
+        object : FrameBoost.Timer {
+            override fun schedule(task: Runnable, delayMs: Long) {
+                handler.postDelayed(task, delayMs)
+            }
+
+            override fun cancel(task: Runnable) {
+                handler.removeCallbacks(task)
+            }
+        },
+    ) { boosted -> applyFrameRate(if (boosted) FULL_FRAME_RATE else MAX_FRAME_RATE) }
+
     /** What the WebView was last told to load: `usb:...`, `wifi:...` or `setup`. */
     private var loadedKey = ""
 
@@ -119,8 +132,8 @@ class MainActivity : Activity() {
 
         // The WebView costs roughly a fixed amount of CPU per rendered frame on weak SoCs, whatever the page draws.
         // Asking for a lower render rate makes the system throttle our vsync (also on 60 Hz-only displays).
-        // This also limits the panel's own animation loop, whatever its cap.
-        window.attributes = window.attributes.apply { preferredRefreshRate = MAX_FRAME_RATE }
+        // This also limits the panel's own animation loop, whatever its cap. [frameBoost] lifts it while pages move.
+        applyFrameRate(MAX_FRAME_RATE)
 
         WebView.setWebContentsDebuggingEnabled(applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
         web.settings.apply {
@@ -175,6 +188,7 @@ class MainActivity : Activity() {
         handler.removeCallbacks(shift)
         handler.removeCallbacks(retry)
         handler.removeCallbacks(openSettings)
+        frameBoost.reset()
         retryPending = false
         resumed = false
         applyBrightness()
@@ -199,8 +213,15 @@ class MainActivity : Activity() {
         openSettings.run()
     }
 
-    /** Holding three fingers for two seconds opens the settings (there is no visible chrome). */
+    /**
+     * Any touch lifts the frame-rate cap before the page sees it, so a drag is smooth from its first move.
+     * Holding three fingers for two seconds opens the settings (there is no visible chrome).
+     */
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> frameBoost.touchStarted()
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> frameBoost.touchEnded()
+        }
         when (ev.actionMasked) {
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_DOWN -> {
                 handler.removeCallbacks(openSettings)
@@ -282,6 +303,15 @@ class MainActivity : Activity() {
         panelAsleep = false
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         applyBrightness()
+    }
+
+    /** Must run on the UI thread. Zero means no preference: the display's own rate. */
+    private fun applyFrameRate(rate: Float) {
+        val attrs = window.attributes
+        if (attrs.preferredRefreshRate != rate) {
+            attrs.preferredRefreshRate = rate
+            window.attributes = attrs
+        }
     }
 
     /** Must run on the UI thread. */
@@ -415,7 +445,7 @@ class MainActivity : Activity() {
         }
     }
 
-    /** `window.SideDeck`: the token, the rejected-token notice, the screen flags and the brightness. */
+    /** `window.SideDeck`: the token, the rejected-token notice, the screen flags, brightness and frame rate. */
     private inner class Bridge {
         /** The target when the main frame is the pinned origin (checked on every call), else null. */
         private fun pinnedTarget(): PanelTarget? {
@@ -463,6 +493,10 @@ class MainActivity : Activity() {
             }
         }
 
+        /** True while the panel slides to another page, so it is drawn at the display's full rate. */
+        @JavascriptInterface
+        fun setSmoothMotion(on: Boolean) = onPanel { if (resumed) frameBoost.slide(on) }
+
         private fun onPanel(run: () -> Unit) {
             runOnUiThread {
                 if (isPanelUrl(android.net.Uri.parse(web.url ?: return@runOnUiThread))) run()
@@ -483,6 +517,7 @@ class MainActivity : Activity() {
     private companion object {
         const val KEY_SETUP = "setup"
         const val MAX_FRAME_RATE = 20f
+        const val FULL_FRAME_RATE = 0f
         const val RETRY_MIN_MS = 1_000L
         const val RETRY_MAX_MS = 15_000L
         const val LONG_PRESS_MS = 2_000L
