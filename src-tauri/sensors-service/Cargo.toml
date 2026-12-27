@@ -8,7 +8,7 @@ publish = false
 
 [target.'cfg(windows)'.dependencies]
 sidedeck-sensors-ipc = { path = "../sensors-ipc", version = "0.0.0" }
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Security_Authorization",
