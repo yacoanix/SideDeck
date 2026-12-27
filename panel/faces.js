@@ -185,8 +185,10 @@
 
   /* ---- the faces --------------------------------------------------------------------------- */
 
+  /* `reach`: how far the needle's tip is from its pivot, in viewBox units. */
   var FACES = {
     sport: {
+      reach: 170,
       start: 135,
       sweep: 270,
       draw: function (L, p, e, o) {
@@ -224,6 +226,7 @@
       },
     },
     classic: {
+      reach: 162,
       start: 135,
       sweep: 270,
       draw: function (L, p, e, o) {
@@ -262,6 +265,7 @@
       },
     },
     aviation: {
+      reach: 166,
       start: 135,
       sweep: 270,
       arcs: true,
@@ -308,6 +312,7 @@
       },
     },
     hifi: {
+      reach: 227,
       start: 232,
       sweep: 76,
       /* A backlit VU window; the needle pivots below it and the value sits underneath. */
@@ -382,6 +387,7 @@
       },
     },
     racing: {
+      reach: 192,
       start: 135,
       sweep: 270,
       /* No bezel and no needle shaft: a segmented band, a wedge on it and a huge figure. */

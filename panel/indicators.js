@@ -51,6 +51,12 @@
   function setText(tn, s) {
     if (tn.nodeValue !== s) tn.nodeValue = s;
   }
+  /* The box of a node in device pixels, for the smallest movement worth drawing. Zero while it is
+   * not on screen. */
+  function pixels(node, dpr) {
+    var r = node.getBoundingClientRect();
+    return { w: r.width * dpr, h: r.height * dpr, side: Math.min(r.width, r.height) * dpr };
+  }
   function suffix(unit) {
     return unit ? " " + unit : "";
   }
@@ -171,27 +177,39 @@
       sideFill = html("i", "", track);
       sideCounter = liveValue(side, "sv", e, loadId, "", "%");
     }
-    var lastAngle = -1;
-    var lastLoad = -1;
+    // What the needle and the load show, and the smallest change of each worth animating.
+    var lastAngle = C.needleAngle(0);
+    var lastLoad = null; // null: the first value is drawn exactly
+    var angleStep = 0;
+    var loadStep = 0;
 
     return {
       node: node,
+      calibrate: function (dpr) {
+        var unit = pixels(dial, dpr).side / 200; // device px per viewBox unit
+        angleStep = C.turnStep((r - 12) * unit);
+        if (mode === "bar") loadStep = C.lengthStep(pixels(sideFill.parentNode, dpr).h);
+        else if (mode !== "") {
+          var radius = mode === "arc" ? 97 : 17;
+          loadStep = C.lengthStep((radius * unit * 270 * Math.PI) / 180);
+        }
+      },
       update: function (ctx) {
         var v = ctx.v[e.sensor];
-        var angle = C.needleAngle(C.frac(v, e.min, e.max)).toFixed(1);
+        var angle = C.follow(lastAngle, C.needleAngle(C.frac(v, e.min, e.max)), angleStep);
         if (angle !== lastAngle) {
           lastAngle = angle;
-          nd.style.transform = "rotate(" + angle + "deg)";
+          nd.style.transform = "rotate(" + angle.toFixed(1) + "deg)";
         }
         counters.set(valueCounter, v, undefined, ctx.snap);
         setZone(vt, "vt", C.zoneOf(v, warnAt, redAt));
         if (head.sub) setText(head.sub, textOf(ctx, e.subtitle));
         if (!loadId) return;
         var load = ctx.v[loadId];
-        var lf = C.frac(load, 0, 100);
-        var off = (100 - lf * 100).toFixed(1);
-        if (off !== lastLoad) {
-          lastLoad = off;
+        var lf = C.follow(lastLoad, C.frac(load, 0, 100), loadStep);
+        if (lf !== lastLoad) {
+          lastLoad = lf;
+          var off = (100 - lf * 100).toFixed(1);
           if (sideFill) sideFill.style.transform = "scaleY(" + lf.toFixed(3) + ")";
           if (arcFill) arcFill.style.strokeDashoffset = off;
           if (miniFill) miniFill.style.strokeDashoffset = off;
@@ -312,9 +330,11 @@
       sideCounter = liveValue(col, "sv", e, loadId, "", "%");
     }
 
-    var lastAngle = plan.angleAt(e.min).toFixed(1);
-    var lastScale = "";
-    turn.style.transform = "rotate(" + lastAngle + "deg)";
+    var lastAngle = plan.angleAt(e.min);
+    var lastScale = null;
+    var angleStep = 0;
+    var loadStep = 0;
+    turn.style.transform = "rotate(" + lastAngle.toFixed(1) + "deg)";
 
     return {
       node: node,
@@ -340,12 +360,18 @@
         stage.style.left = Math.floor((w - wide) / 2) + "px";
         stage.style.top = Math.floor((h - high) / 2) + "px";
       },
+      calibrate: function (dpr) {
+        var width = Number(viewBox.split(" ")[2]);
+        angleStep = C.turnStep((face.reach * pixels(stage, dpr).side) / width);
+        if (sideFill) loadStep = C.lengthStep(pixels(sideFill.parentNode, dpr).h);
+      },
       update: function (ctx) {
         var v = ctx.v[e.sensor];
-        var angle = plan.angleAt(typeof v === "number" ? v : e.min).toFixed(1);
+        var target = plan.angleAt(typeof v === "number" ? v : e.min);
+        var angle = C.follow(lastAngle, target, angleStep);
         if (angle !== lastAngle) {
           lastAngle = angle;
-          turn.style.transform = "rotate(" + angle + "deg)";
+          turn.style.transform = "rotate(" + angle.toFixed(1) + "deg)";
         }
         counters.set(valueCounter, v, undefined, ctx.snap);
         setZone(value, valueBase, C.zoneOf(v, e.warnFrom, e.redFrom));
@@ -354,9 +380,10 @@
         var load = ctx.v[loadId];
         var lf = C.frac(load, 0, 100);
         if (lightLoad) lightLoad(C.ledsLit(lf, lightCount));
-        if (sideFill && lf.toFixed(3) !== lastScale) {
-          lastScale = lf.toFixed(3);
-          sideFill.style.transform = "scaleY(" + lastScale + ")";
+        var scale = sideFill ? C.follow(lastScale, lf, loadStep) : lastScale;
+        if (scale !== lastScale) {
+          lastScale = scale;
+          sideFill.style.transform = "scaleY(" + scale.toFixed(3) + ")";
         }
         if (sideCounter) counters.set(sideCounter, load, undefined, ctx.snap);
         if (stripCounter) counters.set(stripCounter, load, undefined, ctx.snap);
@@ -387,9 +414,14 @@
     var vt = svg("text", { class: "vt", x: "60", y: "68" }, face);
     var counter = counters.create(textNode(svg("tspan", {}, vt), ""), dec(e.sensor), "", "");
     textNode(svg("tspan", { class: "u", dx: "3" }, vt), e.unit);
-    var lastOff = "";
+    var lastShare = null;
+    var shareStep = 0;
     return {
       node: node,
+      calibrate: function (dpr) {
+        var unit = pixels(face, dpr).side / 120; // the arc has radius 48 and sweeps 270 degrees
+        shareStep = C.lengthStep((48 * unit * 270 * Math.PI) / 180);
+      },
       update: function (ctx) {
         var v = ctx.v[e.sensor];
         var f = C.frac(v, e.min, maxOf(e, ctx));
@@ -405,10 +437,10 @@
           light(C.ledsLit(f, RING_SEGMENTS));
           return;
         }
-        var off = (100 - f * 100).toFixed(1);
-        if (off !== lastOff) {
-          lastOff = off;
-          fill.style.strokeDashoffset = off;
+        var share = C.follow(lastShare, f, shareStep);
+        if (share !== lastShare) {
+          lastShare = share;
+          fill.style.strokeDashoffset = (100 - share * 100).toFixed(1);
         }
         setZone(fill, "fl", zone);
       },
@@ -545,18 +577,23 @@
     var fill = html("i", "", track);
     var dp = dec(e.sensor);
     var counter = counters.create(textNode(big, ""), dp, "", "");
-    var lastScale = "";
+    var lastScale = null;
+    var scaleStep = 0;
     var lastMax = null;
     var tail = "";
     return {
       node: node,
+      calibrate: function (dpr) {
+        var box = pixels(track, dpr);
+        scaleStep = C.lengthStep(vertical ? box.h : box.w);
+      },
       update: function (ctx) {
         var v = ctx.v[e.sensor];
         var mx = maxOf(e, ctx);
-        var s = C.frac(v, e.min, mx).toFixed(3);
-        if (s !== lastScale) {
-          lastScale = s;
-          fill.style.transform = (vertical ? "scaleY(" : "scaleX(") + s + ")";
+        var scale = C.follow(lastScale, C.frac(v, e.min, mx), scaleStep);
+        if (scale !== lastScale) {
+          lastScale = scale;
+          fill.style.transform = (vertical ? "scaleY(" : "scaleX(") + scale.toFixed(3) + ")";
         }
         setZone(fill, "", C.zoneOf(v, e.warnFrom, e.redFrom));
         if (mx !== lastMax) {
@@ -616,6 +653,7 @@
     var bars = [];
     var lastPct = [];
     var lastZone = [];
+    var gridHeight = 0; // device px, shared by the rows of bars
     function rebuild(n) {
       grid.textContent = "";
       bars = [];
@@ -624,12 +662,15 @@
       grid.style.gridTemplateColumns = "repeat(" + Math.ceil(n / rows) + ",minmax(0,1fr))";
       for (var i = 0; i < n; i++) {
         bars.push(html("i", "", html("div", "cb", grid)));
-        lastPct.push(-1);
+        lastPct.push(null);
         lastZone.push("");
       }
     }
     return {
       node: node,
+      calibrate: function (dpr) {
+        gridHeight = pixels(grid, dpr).h;
+      },
       update: function (ctx) {
         var list = ctx.v[e.sensor];
         if (!Array.isArray(list)) list = [];
@@ -643,7 +684,11 @@
             sum += v;
             seen++;
           }
-          var pct = Math.round(C.frac(v, e.min, e.max) * 100);
+          var pct = C.follow(
+            lastPct[i],
+            Math.round(C.frac(v, e.min, e.max) * 100),
+            100 * C.lengthStep(gridHeight / rows),
+          );
           if (pct !== lastPct[i]) {
             lastPct[i] = pct;
             bars[i].style.transform = "scaleY(" + pct / 100 + ")";
@@ -722,8 +767,9 @@
     return fixed(e, node);
   }
 
-  /* Sizes the big numbers of a list of built indicators from the boxes they sit in. Called once
-   * per layout (and on resize), never per tick. */
+  /* Sizes the big numbers of a list of built indicators from the boxes they sit in, and measures
+   * the smallest movement each one can show. Called once per layout (and on resize), never per
+   * tick. */
   function fitAll(list) {
     var best = {};
     var sizes = [];
@@ -739,6 +785,9 @@
       var g = sizes[i][0].group;
       sizes[i][0].setFont(g ? best[g] : sizes[i][1]);
     }
+    // After the fonts: the readouts beside a bar change the room its track has.
+    var dpr = root.devicePixelRatio || 1;
+    for (i = 0; i < list.length; i++) if (list[i].calibrate) list[i].calibrate(dpr);
   }
 
   root.SDInd = {

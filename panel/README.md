@@ -26,5 +26,16 @@ Files:
 - `panel.js`: connection, navigation, folders, buttons, automatic page switching, pixel shift and power
   handling.
 
+Frames are what costs CPU on the tablet (see "Render cost" in `docs/device-testing.md`), so:
+
+- A needle, bar or ring only moves when the change is at least one device pixel. The comparison is
+  with what is on screen, never with the last sample, so slow drifts add up and no error builds up.
+  The pixel size is measured once per layout (`calibrate`, called from `fitAll`).
+- A number only rolls when its text changes, and the roll loop ends as soon as the text reads like
+  the target.
+- Cards clip with `clip-path`, not with `overflow: hidden`: a rounded clip around the animating
+  bar tracks costs an extra GPU pass per card and frame. Check the GPU cost on the tablet before
+  nesting rounded clips around anything that animates.
+
 Display settings live in `SDCore.SETTINGS` (animation 1 s linear, rolling numbers capped at 30 fps
 (the Android app renders at 20 fps, which limits them further), EMA alpha 0.5); they are constants for now and the knobs a settings screen would turn.
