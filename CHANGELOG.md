@@ -3,6 +3,12 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the project uses [SemVer](https://semver.org/).
 
+## [0.1.0-beta.4] - 2026-12-27
+
+### Bug Fixes
+
+- **core**: Wake the tablet again when the pc is unlocked (#71)
+
 ## [0.1.0-beta.3] - 2026-12-27
 
 ### Features
