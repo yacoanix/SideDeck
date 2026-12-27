@@ -7,6 +7,9 @@
 //! With "open the panel on connect" on, a newly connected device that has the app is also woken up
 //! and asked to dismiss its lock screen. A PIN, pattern or password is never typed or worked around: Android
 //! only shows its own prompt, and SideDeck is there once the user unlocks.
+//!
+//! The same is done after the PC is unlocked, for the devices that were showing the panel when
+//! it locked: by then Android has usually gone to sleep behind its lock screen.
 
 use crate::state::{AdbDevice, AppState, lock};
 use std::collections::{HashMap, HashSet};
@@ -15,7 +18,7 @@ use std::process::{Output, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::process::Command;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(3);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -154,6 +157,68 @@ const OPEN_STEPS: [&[&str]; 3] = [
     &["am", "start", "-n", APP_ACTIVITY],
 ];
 
+/// Read only queries behind [`Screen`]. All arguments are fixed.
+const POWER_QUERY: [&str; 2] = ["dumpsys", "power"];
+const WINDOW_QUERY: [&str; 2] = ["dumpsys", "window"];
+
+/// What a device says about its screen. `None` means it did not say.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Screen {
+    /// Awake, as opposed to asleep, dozing or showing its screen saver.
+    awake: Option<bool>,
+    /// Android's lock screen is up.
+    lock_screen: Option<bool>,
+    /// The SideDeck app has the focus.
+    in_front: Option<bool>,
+}
+
+impl Screen {
+    /// Whether the device was being used as a panel. Asked as the PC locks. Only a clear "no"
+    /// counts as one, so a device that does not answer is still brought back.
+    fn shows_the_panel(self) -> bool {
+        self.awake != Some(false) && self.lock_screen != Some(true) && self.in_front != Some(false)
+    }
+
+    /// Whether to stay out of the way after the unlock: the device is awake with no lock screen,
+    /// so the panel comes back by itself, and another app must not be covered.
+    fn is_in_use(self) -> bool {
+        self.awake == Some(true) && self.lock_screen == Some(false)
+    }
+}
+
+/// Reads the output of [`POWER_QUERY`] and [`WINDOW_QUERY`]. The device's output only decides
+/// yes or no.
+fn read_screen(power: &str, window: &str) -> Screen {
+    let awake = power
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("mWakefulness="))
+        .map(|value| value == "Awake");
+    let lock_screen = window
+        .lines()
+        .map(str::trim)
+        .skip_while(|l| *l != "KeyguardServiceDelegate")
+        .find_map(|l| l.strip_prefix("showing="))
+        .and_then(|value| value.parse().ok());
+    // One line per display; `null` says nothing.
+    let mut focused = window
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("mCurrentFocus=Window{"))
+        .peekable();
+    let in_front = focused.peek().is_some().then(|| {
+        focused.any(|w| {
+            w.split_whitespace().any(|part| {
+                part.strip_prefix(APP_PACKAGE)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
+        })
+    });
+    Screen {
+        awake,
+        lock_screen,
+        in_front,
+    }
+}
+
 /// What has to be true to open the panel on a device.
 #[derive(Debug, Clone, Copy)]
 struct OpenConditions {
@@ -188,26 +253,68 @@ fn decide_open(c: OpenConditions) -> OpenDecision {
     }
 }
 
+/// Why the panel is being opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Opening {
+    /// The device was just connected.
+    Connected,
+    /// It was showing the panel when the PC locked, and the PC is unlocked again.
+    Unlocked,
+}
+
+/// What a task running commands on a device has to say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Report {
+    /// The device was showing the panel when the PC locked.
+    ShowedThePanel,
+    /// The opening ended, whether it sent anything or not.
+    Finished,
+    /// The app check got no answer and nothing was sent to the device.
+    Unanswered(Opening),
+    /// The PC was locked again before anything was sent.
+    LockedAgain(Opening),
+}
+
+type Reports = mpsc::UnboundedSender<(String, Report)>;
+
 #[derive(Debug, Default)]
 struct Connection {
-    /// Nothing more to do: skipped, opened, or being opened right now.
+    /// Nothing is pending: skipped, opened, or being opened right now.
     settled: bool,
+    /// Commands to open the panel are running; no second opening starts meanwhile.
+    opening: bool,
+    /// The pending opening is the one that follows an unlock.
+    after_unlock: bool,
     failed_checks: u8,
     retry_at: Option<Instant>,
     missing_since: Option<Instant>,
 }
 
-/// Remembers the physical connections so each one is opened at most once. A connection lasts
-/// while its serial is listed in any state (`offline` and `unauthorized` included) and for
-/// [`RECONNECT_GRACE`] after it disappears.
+impl Connection {
+    fn reopen_after_unlock(&mut self) {
+        self.settled = false;
+        self.after_unlock = true;
+        self.failed_checks = 0;
+        self.retry_at = None;
+    }
+}
+
+/// Remembers the physical connections: each one is opened once, and again after an unlock if it
+/// was showing the panel when the PC locked. A connection lasts while its serial is listed in
+/// any state (`offline` and `unauthorized` included) and for [`RECONNECT_GRACE`] after it
+/// disappears.
 #[derive(Debug, Default)]
-struct Connections(HashMap<String, Connection>);
+struct Connections {
+    devices: HashMap<String, Connection>,
+    /// The PC was locked the last time [`Self::follow_lock`] looked.
+    locked: bool,
+}
 
 impl Connections {
     /// Takes a successful `adb devices` listing. A failed one says nothing: do not report it.
     fn observe(&mut self, listed: &[(String, String)], now: Instant) {
         let present: HashSet<&str> = listed.iter().map(|(serial, _)| serial.as_str()).collect();
-        self.0.retain(|serial, connection| {
+        self.devices.retain(|serial, connection| {
             if present.contains(serial.as_str()) {
                 connection.missing_since = None;
                 return true;
@@ -216,42 +323,124 @@ impl Connections {
             now.duration_since(since) < RECONNECT_GRACE
         });
         for serial in present {
-            self.0.entry(serial.to_owned()).or_default();
+            self.devices.entry(serial.to_owned()).or_default();
         }
     }
 
-    /// Whether to open the panel on `serial` now. Answers `true` once per connection, before
-    /// the commands run, so a failed or slow step is not repeated; only [`Self::check_failed`]
-    /// makes it answer again.
-    fn take_open(&mut self, serial: &str, conditions: OpenConditions, now: Instant) -> bool {
-        let Some(connection) = self.0.get_mut(serial) else {
-            return false;
-        };
-        if connection.settled || connection.retry_at.is_some_and(|at| now < at) {
-            return false;
+    /// Follows the PC lock. When a lock begins, returns the serials to ask whether they are
+    /// showing the panel, which has to happen before they fall asleep. One with an opening still
+    /// pending is not asked, and one being opened right now counts as showing it.
+    fn follow_lock(&mut self, locked: bool) -> Vec<String> {
+        let began = locked && !self.locked;
+        self.locked = locked;
+        let mut ask = Vec::new();
+        if began {
+            for (serial, connection) in &mut self.devices {
+                if connection.opening {
+                    connection.reopen_after_unlock();
+                } else if connection.settled {
+                    ask.push(serial.clone());
+                }
+            }
+        }
+        ask
+    }
+
+    /// Whether to open the panel on `serial` now. Answers once per pending opening, before the
+    /// commands run, so a failed or slow step is not repeated.
+    fn take_open(
+        &mut self,
+        serial: &str,
+        conditions: OpenConditions,
+        now: Instant,
+    ) -> Option<Opening> {
+        let connection = self.devices.get_mut(serial)?;
+        if connection.settled
+            || connection.opening
+            || connection.retry_at.is_some_and(|at| now < at)
+        {
+            return None;
         }
         let decision = decide_open(conditions);
         connection.settled = decision != OpenDecision::Wait;
-        decision == OpenDecision::Open
+        connection.opening = decision == OpenDecision::Open;
+        connection.opening.then_some(if connection.after_unlock {
+            Opening::Unlocked
+        } else {
+            Opening::Connected
+        })
     }
 
-    /// The app check of an attempt got no answer and nothing was sent to the device.
-    fn check_failed(&mut self, serial: &str, now: Instant) {
-        if let Some(connection) = self.0.get_mut(serial) {
-            connection.failed_checks = connection.failed_checks.saturating_add(1);
-            connection.settled = connection.failed_checks >= MAX_APP_CHECKS;
-            connection.retry_at = Some(now + APP_CHECK_RETRY);
+    fn report(&mut self, serial: &str, report: Report, now: Instant) {
+        let Some(connection) = self.devices.get_mut(serial) else {
+            return;
+        };
+        match report {
+            Report::ShowedThePanel => connection.reopen_after_unlock(),
+            Report::Finished => connection.opening = false,
+            Report::Unanswered(opening) => {
+                connection.opening = false;
+                connection.after_unlock = opening == Opening::Unlocked;
+                connection.failed_checks = connection.failed_checks.saturating_add(1);
+                connection.settled = connection.failed_checks >= MAX_APP_CHECKS;
+                connection.retry_at = Some(now + APP_CHECK_RETRY);
+            }
+            Report::LockedAgain(opening) => {
+                connection.opening = false;
+                connection.after_unlock = opening == Opening::Unlocked;
+                connection.settled = false;
+            }
         }
     }
 }
 
-/// Wakes the device and starts the app, only on a device that has it. A serial whose check got
-/// no answer is sent to `unanswered`. The steps are best effort: a failed one does not stop the
-/// next.
-async fn open_panel(adb: PathBuf, serial: String, unanswered: mpsc::UnboundedSender<String>) {
-    let mut args = vec!["-s", serial.as_str(), "shell"];
+/// Runs a fixed `adb shell` command; empty when it failed.
+async fn shell(adb: &Path, serial: &str, command: &[&str]) -> String {
+    let mut args = vec!["-s", serial, "shell"];
+    args.extend_from_slice(command);
+    run(adb, &args, COMMAND_TIMEOUT).await.unwrap_or_default()
+}
+
+async fn query_screen(adb: &Path, serial: &str) -> Screen {
+    let (power, window) = tokio::join!(
+        shell(adb, serial, &POWER_QUERY),
+        shell(adb, serial, &WINDOW_QUERY)
+    );
+    read_screen(&power, &window)
+}
+
+/// Asks, as the PC locks, whether the device is showing the panel.
+async fn check_in_use(adb: PathBuf, serial: String, reports: Reports) {
+    if query_screen(&adb, &serial).await.shows_the_panel() {
+        let _ = reports.send((serial, Report::ShowedThePanel));
+    }
+}
+
+/// Wakes the device and starts the app, only on a device that has it, and reports how it went.
+async fn open_panel(
+    adb: PathBuf,
+    serial: String,
+    opening: Opening,
+    locked: watch::Receiver<bool>,
+    reports: Reports,
+) {
+    let report = try_open(&adb, &serial, opening, &locked).await;
+    let _ = reports.send((serial, report));
+}
+
+/// The steps are best effort: a failed one does not stop the next.
+async fn try_open(
+    adb: &Path,
+    serial: &str,
+    opening: Opening,
+    locked: &watch::Receiver<bool>,
+) -> Report {
+    if opening == Opening::Unlocked && query_screen(adb, serial).await.is_in_use() {
+        return Report::Finished;
+    }
+    let mut args = vec!["-s", serial, "shell"];
     args.extend_from_slice(&APP_CHECK);
-    let answer = match execute(&adb, &args, COMMAND_TIMEOUT).await {
+    let answer = match execute(adb, &args, COMMAND_TIMEOUT).await {
         Some(out) => read_app_check(
             out.status.code(),
             &String::from_utf8_lossy(&out.stdout),
@@ -261,17 +450,16 @@ async fn open_panel(adb: PathBuf, serial: String, unanswered: mpsc::UnboundedSen
     };
     match answer {
         AppCheck::Installed => {}
-        AppCheck::Missing => return,
-        AppCheck::Unknown => {
-            let _ = unanswered.send(serial);
-            return;
-        }
+        AppCheck::Missing => return Report::Finished,
+        AppCheck::Unknown => return Report::Unanswered(opening),
+    }
+    if *locked.borrow() {
+        return Report::LockedAgain(opening);
     }
     for step in OPEN_STEPS {
-        let mut args = vec!["-s", serial.as_str(), "shell"];
-        args.extend_from_slice(step);
-        let _ = run(&adb, &args, COMMAND_TIMEOUT).await;
+        shell(adb, serial, step).await;
     }
+    Report::Finished
 }
 
 /// Polls `adb devices` every three seconds and keeps the shared status up to date.
@@ -283,7 +471,9 @@ pub async fn run_monitor(state: Arc<AppState>) {
     // Serials with `adb reverse` in place while they stay online.
     let mut reversed_serials: HashSet<String> = HashSet::new();
     let mut connections = Connections::default();
-    let (unanswered_tx, mut unanswered) = mpsc::unbounded_channel::<String>();
+    let (reports_tx, mut reports) = mpsc::unbounded_channel::<(String, Report)>();
+    // Wakes the loop as soon as the PC locks or unlocks.
+    let mut lock_changes = state.locked.clone();
 
     loop {
         if adb.is_none() {
@@ -299,6 +489,8 @@ pub async fn run_monitor(state: Arc<AppState>) {
             server_started = true;
         }
 
+        // Seen even if the listing fails, so the wait below does not fire again at once.
+        let locked = *lock_changes.borrow_and_update();
         let listed = run(&path, &["devices"], COMMAND_TIMEOUT)
             .await
             .map(|out| parse_devices(&out));
@@ -312,12 +504,18 @@ pub async fn run_monitor(state: Arc<AppState>) {
                 .collect();
             reversed_serials.retain(|serial| online.contains(serial.as_str()));
             connections.observe(&listed, Instant::now());
-            while let Ok(serial) = unanswered.try_recv() {
-                connections.check_failed(&serial, Instant::now());
+            while let Ok((serial, report)) = reports.try_recv() {
+                connections.report(&serial, report, Instant::now());
             }
 
             // Read live so the editor's toggles apply without a restart.
             let config = state.config();
+            let paired = !lock(&state.devices).list().is_empty();
+            for serial in connections.follow_lock(locked) {
+                if config.adb_auto_open && paired && online.contains(serial.as_str()) {
+                    tokio::spawn(check_in_use(path.clone(), serial, reports_tx.clone()));
+                }
+            }
             for (serial, device_state) in &listed {
                 let mut reversed = reversed_serials.contains(serial);
                 if device_state == "device" {
@@ -337,15 +535,18 @@ pub async fn run_monitor(state: Arc<AppState>) {
                     let conditions = OpenConditions {
                         enabled: config.adb_auto_open,
                         reversed,
-                        paired: !lock(&state.devices).list().is_empty(),
+                        paired,
                         locked: *state.locked.borrow(),
                     };
-                    if connections.take_open(serial, conditions, Instant::now()) {
+                    if let Some(opening) = connections.take_open(serial, conditions, Instant::now())
+                    {
                         // Off the poll loop: a slow device must not delay the others.
                         tokio::spawn(open_panel(
                             path.clone(),
                             serial.clone(),
-                            unanswered_tx.clone(),
+                            opening,
+                            state.locked.clone(),
+                            reports_tx.clone(),
                         ));
                     }
                 }
@@ -362,7 +563,13 @@ pub async fn run_monitor(state: Arc<AppState>) {
             rt.adb_available = true;
             rt.adb_devices = devices;
         }
-        tokio::time::sleep(POLL_INTERVAL).await;
+        tokio::select! {
+            () = tokio::time::sleep(POLL_INTERVAL) => {}
+            Ok(()) = lock_changes.changed() => {}
+            Some((serial, report)) = reports.recv() => {
+                connections.report(&serial, report, Instant::now());
+            }
+        }
     }
 }
 
@@ -418,10 +625,18 @@ mod tests {
     fn opens_once_per_connection_even_if_a_step_fails() {
         let start = Instant::now();
         let mut connections = connected(start);
-        assert!(connections.take_open("EXAMPLE0001", READY, Instant::now()));
+        assert!(
+            connections
+                .take_open("EXAMPLE0001", READY, Instant::now())
+                .is_some()
+        );
         // The result of the commands is never fed back, so later polls stay quiet.
         connections.observe(&listing("device"), start + POLL_INTERVAL);
-        assert!(!connections.take_open("EXAMPLE0001", READY, Instant::now()));
+        assert!(
+            connections
+                .take_open("EXAMPLE0001", READY, Instant::now())
+                .is_none()
+        );
     }
 
     #[test]
@@ -431,9 +646,21 @@ mod tests {
             locked: true,
             ..READY
         };
-        assert!(!connections.take_open("EXAMPLE0001", locked, Instant::now()));
-        assert!(!connections.take_open("EXAMPLE0001", locked, Instant::now()));
-        assert!(connections.take_open("EXAMPLE0001", READY, Instant::now()));
+        assert!(
+            connections
+                .take_open("EXAMPLE0001", locked, Instant::now())
+                .is_none()
+        );
+        assert!(
+            connections
+                .take_open("EXAMPLE0001", locked, Instant::now())
+                .is_none()
+        );
+        assert!(
+            connections
+                .take_open("EXAMPLE0001", READY, Instant::now())
+                .is_some()
+        );
     }
 
     #[test]
@@ -443,8 +670,16 @@ mod tests {
             reversed: false,
             ..READY
         };
-        assert!(!connections.take_open("EXAMPLE0001", failed, Instant::now()));
-        assert!(connections.take_open("EXAMPLE0001", READY, Instant::now()));
+        assert!(
+            connections
+                .take_open("EXAMPLE0001", failed, Instant::now())
+                .is_none()
+        );
+        assert!(
+            connections
+                .take_open("EXAMPLE0001", READY, Instant::now())
+                .is_some()
+        );
     }
 
     #[test]
@@ -460,8 +695,16 @@ mod tests {
             },
         ] {
             let mut connections = connected(Instant::now());
-            assert!(!connections.take_open("EXAMPLE0001", skipped, Instant::now()));
-            assert!(!connections.take_open("EXAMPLE0001", READY, Instant::now()));
+            assert!(
+                connections
+                    .take_open("EXAMPLE0001", skipped, Instant::now())
+                    .is_none()
+            );
+            assert!(
+                connections
+                    .take_open("EXAMPLE0001", READY, Instant::now())
+                    .is_none()
+            );
         }
     }
 
@@ -469,26 +712,46 @@ mod tests {
     fn flapping_states_and_short_absences_are_the_same_connection() {
         let start = Instant::now();
         let mut connections = connected(start);
-        assert!(connections.take_open("EXAMPLE0001", READY, Instant::now()));
+        assert!(
+            connections
+                .take_open("EXAMPLE0001", READY, Instant::now())
+                .is_some()
+        );
         let second = Duration::from_secs(1);
         connections.observe(&listing("offline"), start + 3 * second);
         connections.observe(&listing("unauthorized"), start + 6 * second);
         connections.observe(&[], start + 9 * second);
         connections.observe(&[], start + 9 * second + RECONNECT_GRACE - second);
         connections.observe(&listing("device"), start + 60 * second);
-        assert!(!connections.take_open("EXAMPLE0001", READY, Instant::now()));
+        assert!(
+            connections
+                .take_open("EXAMPLE0001", READY, Instant::now())
+                .is_none()
+        );
     }
 
     #[test]
     fn a_real_reconnection_opens_again() {
         let start = Instant::now();
         let mut connections = connected(start);
-        assert!(connections.take_open("EXAMPLE0001", READY, Instant::now()));
+        assert!(
+            connections
+                .take_open("EXAMPLE0001", READY, Instant::now())
+                .is_some()
+        );
         connections.observe(&[], start + POLL_INTERVAL);
         connections.observe(&[], start + POLL_INTERVAL + RECONNECT_GRACE);
-        assert!(!connections.take_open("EXAMPLE0001", READY, Instant::now()));
+        assert!(
+            connections
+                .take_open("EXAMPLE0001", READY, Instant::now())
+                .is_none()
+        );
         connections.observe(&listing("device"), start + 2 * RECONNECT_GRACE);
-        assert!(connections.take_open("EXAMPLE0001", READY, Instant::now()));
+        assert!(
+            connections
+                .take_open("EXAMPLE0001", READY, Instant::now())
+                .is_some()
+        );
     }
 
     #[test]
@@ -497,7 +760,11 @@ mod tests {
         let mut connections = Connections::default();
         connections.observe(&listing("unauthorized"), start);
         connections.observe(&listing("device"), start + POLL_INTERVAL);
-        assert!(connections.take_open("EXAMPLE0001", READY, Instant::now()));
+        assert!(
+            connections
+                .take_open("EXAMPLE0001", READY, Instant::now())
+                .is_some()
+        );
     }
 
     #[test]
@@ -540,31 +807,43 @@ mod tests {
         let mut now = Instant::now();
         let mut connections = connected(now);
         for _ in 1..MAX_APP_CHECKS {
-            assert!(connections.take_open(serial, READY, now));
+            assert!(connections.take_open(serial, READY, now).is_some());
             // Still in flight.
-            assert!(!connections.take_open(serial, READY, now));
-            connections.check_failed(serial, now);
-            assert!(!connections.take_open(serial, READY, now + POLL_INTERVAL));
+            assert!(connections.take_open(serial, READY, now).is_none());
+            connections.report(serial, Report::Unanswered(Opening::Connected), now);
+            assert!(
+                connections
+                    .take_open(serial, READY, now + POLL_INTERVAL)
+                    .is_none()
+            );
             now += APP_CHECK_RETRY;
         }
-        assert!(connections.take_open(serial, READY, now));
-        connections.check_failed(serial, now);
-        assert!(!connections.take_open(serial, READY, now + APP_CHECK_RETRY));
+        assert!(connections.take_open(serial, READY, now).is_some());
+        connections.report(serial, Report::Unanswered(Opening::Connected), now);
+        assert!(
+            connections
+                .take_open(serial, READY, now + APP_CHECK_RETRY)
+                .is_none()
+        );
     }
 
     #[test]
     fn a_retry_still_waits_for_the_unlock() {
         let now = Instant::now();
         let mut connections = connected(now);
-        assert!(connections.take_open("EXAMPLE0001", READY, now));
-        connections.check_failed("EXAMPLE0001", now);
+        assert!(connections.take_open("EXAMPLE0001", READY, now).is_some());
+        connections.report("EXAMPLE0001", Report::Unanswered(Opening::Connected), now);
         let locked = OpenConditions {
             locked: true,
             ..READY
         };
         let later = now + APP_CHECK_RETRY;
-        assert!(!connections.take_open("EXAMPLE0001", locked, later));
-        assert!(connections.take_open("EXAMPLE0001", READY, later));
+        assert!(
+            connections
+                .take_open("EXAMPLE0001", locked, later)
+                .is_none()
+        );
+        assert!(connections.take_open("EXAMPLE0001", READY, later).is_some());
     }
 
     #[test]
@@ -593,5 +872,283 @@ mod tests {
         assert!(!is_valid_serial(""));
         assert!(is_valid_serial("EXAMPLE0001"));
         assert_eq!(parse_devices("evil&calc\tdevice\n").len(), 0);
+    }
+
+    const SERIAL: &str = "EXAMPLE0001";
+
+    const LOCKED: OpenConditions = OpenConditions {
+        locked: true,
+        ..READY
+    };
+
+    const ASLEEP: &str = "  mWakefulness=Asleep\r\n";
+    const AWAKE: &str =
+        "Power Manager State:\n  mWakefulness=Awake\n  mWakefulnessChanging=false\n";
+
+    /// The parts of `dumpsys window` that are read.
+    fn window(focus: &str, lock_screen: bool) -> String {
+        format!(
+            "  mCurrentFocus={focus}\n    KeyguardServiceDelegate\n      showing={lock_screen}\n      \
+             showingAndNotOccluded={lock_screen}\n      secure=false\n"
+        )
+    }
+
+    const PANEL: &str =
+        "Window{1a2b u0 io.github.yacoanix.sidedeck/io.github.yacoanix.sidedeck.MainActivity}";
+    const OTHER_APP: &str = "Window{3c4d u0 com.example.video/com.example.video.Player}";
+    const SHADE: &str = "Window{5e6f u0 NotificationShade}";
+
+    /// Connections after the device was opened on connecting and that ended.
+    fn opened(now: Instant) -> Connections {
+        let mut connections = connected(now);
+        assert_eq!(
+            connections.take_open(SERIAL, READY, now),
+            Some(Opening::Connected)
+        );
+        connections.report(SERIAL, Report::Finished, now);
+        connections
+    }
+
+    /// The PC locks and the device answers `screen`.
+    fn lock_with(connections: &mut Connections, screen: Screen, now: Instant) {
+        assert_eq!(connections.follow_lock(true), vec![SERIAL.to_owned()]);
+        if screen.shows_the_panel() {
+            connections.report(SERIAL, Report::ShowedThePanel, now);
+        }
+        assert_eq!(connections.take_open(SERIAL, LOCKED, now), None);
+    }
+
+    fn unlock(connections: &mut Connections, now: Instant) -> Option<Opening> {
+        assert!(connections.follow_lock(false).is_empty());
+        connections.take_open(SERIAL, READY, now)
+    }
+
+    #[test]
+    fn a_tablet_that_slept_behind_its_lock_screen_is_brought_back_after_the_unlock() {
+        let now = Instant::now();
+        let mut connections = opened(now);
+        lock_with(
+            &mut connections,
+            read_screen(AWAKE, &window(PANEL, false)),
+            now,
+        );
+        assert_eq!(unlock(&mut connections, now), Some(Opening::Unlocked));
+        let asleep = read_screen(ASLEEP, &window(SHADE, true));
+        assert!(!asleep.is_in_use());
+        connections.report(SERIAL, Report::Finished, now);
+        // Once per unlock.
+        assert_eq!(connections.take_open(SERIAL, READY, now), None);
+        // And again after the next one.
+        lock_with(&mut connections, Screen::default(), now);
+        assert_eq!(unlock(&mut connections, now), Some(Opening::Unlocked));
+    }
+
+    #[test]
+    fn a_tablet_that_was_off_when_a_uac_prompt_appeared_stays_off() {
+        let now = Instant::now();
+        let mut connections = opened(now);
+        lock_with(
+            &mut connections,
+            read_screen(ASLEEP, &window("null", true)),
+            now,
+        );
+        assert_eq!(unlock(&mut connections, now), None);
+    }
+
+    #[test]
+    fn another_app_in_front_is_not_covered() {
+        let now = Instant::now();
+        // In front already when the PC locked.
+        let mut connections = opened(now);
+        lock_with(
+            &mut connections,
+            read_screen(AWAKE, &window(OTHER_APP, false)),
+            now,
+        );
+        assert_eq!(unlock(&mut connections, now), None);
+        // Switched to during the lock: the check at unlock leaves it there.
+        assert!(read_screen(AWAKE, &window(OTHER_APP, false)).is_in_use());
+    }
+
+    #[test]
+    fn an_awake_tablet_with_a_lock_screen_or_no_answer_is_opened() {
+        assert!(!read_screen(AWAKE, &window(SHADE, true)).is_in_use());
+        assert!(!read_screen(ASLEEP, &window(PANEL, false)).is_in_use());
+        assert!(!read_screen("", "").is_in_use());
+        assert!(!read_screen(AWAKE, "").is_in_use());
+    }
+
+    #[test]
+    fn only_a_clear_no_means_the_panel_was_not_shown() {
+        assert!(read_screen("", "").shows_the_panel());
+        assert!(read_screen(AWAKE, "  mCurrentFocus=null\n").shows_the_panel());
+        assert!(read_screen(AWAKE, &window(PANEL, false)).shows_the_panel());
+        // A second display without a focused window does not hide the panel on the first.
+        let two = format!("  mCurrentFocus=null\n{}", window(PANEL, false));
+        assert!(read_screen(AWAKE, &two).shows_the_panel());
+        assert!(!read_screen(AWAKE, &window(SHADE, true)).shows_the_panel());
+        assert!(!read_screen("mWakefulness=Dreaming", &window(PANEL, false)).shows_the_panel());
+        assert!(!read_screen("mWakefulness=Dozing", "").shows_the_panel());
+        let lookalike = "Window{1 u0 io.github.yacoanix.sidedeck.debug/x.Main}";
+        assert!(!read_screen(AWAKE, &window(lookalike, false)).shows_the_panel());
+    }
+
+    #[test]
+    fn reads_the_screen_of_a_device() {
+        assert_eq!(
+            read_screen(AWAKE, &window(PANEL, false)),
+            Screen {
+                awake: Some(true),
+                lock_screen: Some(false),
+                in_front: Some(true),
+            }
+        );
+        // `showing=` of anything but the lock screen is ignored.
+        assert_eq!(read_screen("", "  showing=true\n"), Screen::default());
+    }
+
+    #[test]
+    fn a_disabled_or_unpaired_device_is_not_opened_after_an_unlock() {
+        for off in [
+            OpenConditions {
+                enabled: false,
+                ..READY
+            },
+            OpenConditions {
+                paired: false,
+                ..READY
+            },
+        ] {
+            let now = Instant::now();
+            let mut connections = opened(now);
+            // Turned off during the lock, after the device was asked.
+            lock_with(&mut connections, Screen::default(), now);
+            assert!(connections.follow_lock(false).is_empty());
+            assert_eq!(connections.take_open(SERIAL, off, now), None);
+            assert_eq!(connections.take_open(SERIAL, READY, now), None);
+        }
+    }
+
+    #[test]
+    fn a_short_absence_during_the_lock_keeps_the_pending_reopening() {
+        let start = Instant::now();
+        let mut connections = opened(start);
+        lock_with(&mut connections, Screen::default(), start);
+        connections.observe(&[], start + POLL_INTERVAL);
+        connections.observe(&listing("offline"), start + 2 * POLL_INTERVAL);
+        connections.observe(&listing("device"), start + 3 * POLL_INTERVAL);
+        assert_eq!(unlock(&mut connections, start), Some(Opening::Unlocked));
+    }
+
+    #[test]
+    fn a_device_unplugged_during_the_lock_is_a_new_connection() {
+        let start = Instant::now();
+        let mut connections = opened(start);
+        lock_with(&mut connections, Screen::default(), start);
+        connections.observe(&[], start + POLL_INTERVAL);
+        connections.observe(&[], start + POLL_INTERVAL + RECONNECT_GRACE);
+        assert_eq!(unlock(&mut connections, start), None);
+        connections.observe(&listing("device"), start + 3 * RECONNECT_GRACE);
+        assert_eq!(
+            connections.take_open(SERIAL, READY, start),
+            Some(Opening::Connected)
+        );
+    }
+
+    #[test]
+    fn a_long_lock_still_ends_in_one_reopening() {
+        let start = Instant::now();
+        let mut connections = opened(start);
+        lock_with(&mut connections, Screen::default(), start);
+        let hours = Duration::from_secs(8 * 3600);
+        for poll in 1..4 {
+            connections.observe(&listing("device"), start + poll * hours);
+            assert!(connections.follow_lock(true).is_empty());
+            assert_eq!(
+                connections.take_open(SERIAL, LOCKED, start + poll * hours),
+                None
+            );
+        }
+        assert_eq!(
+            unlock(&mut connections, start + 4 * hours),
+            Some(Opening::Unlocked)
+        );
+    }
+
+    #[test]
+    fn a_quick_relock_keeps_the_pending_reopening_without_asking_again() {
+        let now = Instant::now();
+        let mut connections = opened(now);
+        lock_with(&mut connections, Screen::default(), now);
+        // Unlocked and locked again before anything was opened: the device is asleep by now.
+        assert!(connections.follow_lock(false).is_empty());
+        assert!(connections.follow_lock(true).is_empty());
+        assert_eq!(connections.take_open(SERIAL, LOCKED, now), None);
+        assert_eq!(unlock(&mut connections, now), Some(Opening::Unlocked));
+    }
+
+    #[test]
+    fn a_lock_during_an_opening_waits_for_it_and_reopens_after_the_unlock() {
+        let now = Instant::now();
+        let mut connections = connected(now);
+        assert!(connections.take_open(SERIAL, READY, now).is_some());
+        assert!(connections.follow_lock(true).is_empty());
+        assert!(connections.follow_lock(false).is_empty());
+        // Never two at once.
+        assert_eq!(connections.take_open(SERIAL, READY, now), None);
+        connections.report(SERIAL, Report::Finished, now);
+        assert_eq!(
+            connections.take_open(SERIAL, READY, now),
+            Some(Opening::Unlocked)
+        );
+    }
+
+    #[test]
+    fn nothing_is_lost_when_the_pc_locks_again_before_anything_is_sent() {
+        let now = Instant::now();
+        for opening in [Opening::Connected, Opening::Unlocked] {
+            let mut connections = match opening {
+                Opening::Connected => connected(now),
+                Opening::Unlocked => {
+                    let mut connections = opened(now);
+                    lock_with(&mut connections, Screen::default(), now);
+                    assert!(connections.follow_lock(false).is_empty());
+                    connections
+                }
+            };
+            assert_eq!(connections.take_open(SERIAL, READY, now), Some(opening));
+            assert!(connections.follow_lock(true).is_empty());
+            connections.report(SERIAL, Report::LockedAgain(opening), now);
+            assert_eq!(connections.take_open(SERIAL, LOCKED, now), None);
+            assert_eq!(unlock(&mut connections, now), Some(opening));
+        }
+    }
+
+    #[test]
+    fn a_device_connected_while_locked_opens_once_after_the_unlock() {
+        let now = Instant::now();
+        let mut connections = connected(now);
+        assert!(connections.follow_lock(true).is_empty());
+        assert_eq!(connections.take_open(SERIAL, LOCKED, now), None);
+        assert_eq!(unlock(&mut connections, now), Some(Opening::Connected));
+    }
+
+    #[test]
+    fn an_unanswered_check_after_an_unlock_is_retried_as_such() {
+        let now = Instant::now();
+        let mut connections = opened(now);
+        lock_with(&mut connections, Screen::default(), now);
+        assert_eq!(unlock(&mut connections, now), Some(Opening::Unlocked));
+        connections.report(SERIAL, Report::Unanswered(Opening::Unlocked), now);
+        assert_eq!(
+            connections.take_open(SERIAL, READY, now + APP_CHECK_RETRY),
+            Some(Opening::Unlocked)
+        );
+    }
+
+    #[test]
+    fn the_screen_queries_only_read() {
+        assert_eq!(POWER_QUERY.join(" "), "dumpsys power");
+        assert_eq!(WINDOW_QUERY.join(" "), "dumpsys window");
     }
 }

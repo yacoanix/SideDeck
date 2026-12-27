@@ -412,10 +412,30 @@ nothing is typed or bypassed, and SideDeck is there after the user unlocks.
 - It needs at least one paired device. The PC cannot tell which paired device an adb serial belongs to, so any
   USB device with the app and debugging authorized is woken.
 - While the Windows session is locked it waits, and runs after the unlock if the device is still connected.
-- Once per connection, whether the three commands work or not. A serial listed as `offline` or `unauthorized`, or
-  missing for less than 15 s (adb server restart, USB re-enumeration), is still the same connection. Locking and
-  unlocking the PC does not repeat it.
+- Once per connection (and after an unlock, below), whether the three commands work or not. A serial listed as
+  `offline` or `unauthorized`, or missing for less than 15 s (adb server restart, USB re-enumeration), is still the
+  same connection.
 - The monitor also runs when SideDeck starts in the tray, and keeps polling until adb and the device are ready.
+
+### After the PC is unlocked
+
+While the PC is locked the panel stops keeping the screen on, so Android goes to sleep behind its lock screen.
+The monitor follows the lock state and, on unlock, runs the same steps again on the devices that were in use as
+a panel when the lock began. Each question is answered with two read only commands, `dumpsys power`
+(`mWakefulness`) and `dumpsys window` (`mCurrentFocus`, and `showing=` of `KeyguardServiceDelegate`), whose
+output only decides yes or no.
+
+- **As the lock begins** (at once, while the screen is still on): the device counts as a panel unless it clearly
+  is not awake, shows its lock screen or has another app in front. So a tablet that was off when a UAC prompt
+  appeared (which also counts as a lock) stays off.
+- **At the unlock**: a device that is awake with no lock screen is left alone. The panel comes back by itself
+  there, and another app must not be covered.
+- No answer counts as "was a panel" and "needs opening", so a slow device is still brought back.
+- A lock, unlock and lock in quick succession keeps the reopening pending, and nothing is sent if the PC is
+  locked again by the time the commands would run. One device never has two openings at once.
+- A tablet switched off by hand during a lock that began with the panel on screen is woken too: it cannot be
+  told apart from one that timed out.
+- Wi-Fi only devices are not woken.
 
 ## Tray and editor window
 
