@@ -48,3 +48,37 @@ Default sensors page, app plus WebView renderer, as a percentage of one core:
 | 20 fps      | ~115 (estimate, not measured) | not measured | not measured |
 
 An earlier figure of about 100% for continuous at 30 fps came from a lighter page.
+
+### Sensors page, cheaper frames (dark theme, continuous)
+
+Measured in the tablet's **Chrome**, not in the app: Chrome draws at about 60 fps (the app asks for 20),
+so compare rows with each other, not with the table above. A local mock served the panel and replayed
+fixed 1 Hz recordings (simulated: a quiet PC with small noise, and a game). Chrome browser, renderer
+and GPU processes, percentage of one core, `top -b -d 10 -n 3` without its first sample, mean of
+three alternated runs; frames from `dumpsys SurfaceFlinger --timestats`.
+
+| Recording | Before        | After         | surfaceflinger, before / after |
+| --------- | ------------- | ------------- | ------------------------------ |
+| Quiet     | 186 at 60 fps | 123 at 55 fps | 32 / 31                        |
+| Gaming    | 221 at 59 fps | 163 at 59 fps | 35 / 34                        |
+
+The frame rate barely changes: with a value moving every second there is always something to animate.
+The gain is in what each frame costs:
+
+- Card clipping (`clip-path` instead of `overflow: hidden`): gaming 225 to 182, GPU process 101 to 70.
+- Not animating moves under one device pixel: in 40 s of the quiet recording, needle transitions
+  started fell from 42 to 14 and bar transitions from 531 to 118 (gaming: 76 to 35, 748 to 557).
+
+With frozen data, screenshots before and after are identical pixel for pixel in every theme (hi-fi:
+99 pixels differ by one level).
+
+Options that change what is seen, **not applied** (one run each, on top of the changes above):
+
+| Option                                                | Quiet (123)   | Gaming (163)  |
+| ----------------------------------------------------- | ------------- | ------------- |
+| Numbers jump to the new value instead of rolling      | 81 at 50 fps  | 137 at 58 fps |
+| The existing "Smooth" animation mode                  | 74 at 35 fps  | 106 at 36 fps |
+| Move only from three device pixels on                 | 102 at 32 fps | 131 at 61 fps |
+| Dark needle on a layer of its own (bitmap, as themed) | 126 at 57 fps | 151 at 58 fps |
+
+Not verified: the gain inside the app's own WebView at 20 fps.
