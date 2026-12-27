@@ -7,9 +7,9 @@
     openReleasesPage,
     type PawnIoOutcome,
     type Status,
-  } from "$lib/api/status";
-  import { t } from "$lib/i18n";
-  import { experimentalCpu, sensorProblems } from "$lib/sensorSetup";
+  } from "#lib/api/status.ts";
+  import { t } from "#lib/i18n/index.ts";
+  import { experimentalCpu, sensorProblems } from "#lib/sensorSetup.ts";
 
   let status = $state<Status | null>(null);
   let error = $state("");

@@ -1,4 +1,4 @@
-import type { PawnIoState, Sources } from "$lib/api/status";
+import type { PawnIoState, Sources } from "#lib/api/status.ts";
 
 export type SensorProblem =
   "serviceMissing" | "serviceOutdated" | "pawnIoMissing" | "pawnIoOutdated";

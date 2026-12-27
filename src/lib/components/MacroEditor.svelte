@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import { type MediaKey, type MicMode, type StepKind, pickPath } from "$lib/api/config";
+  import { type MediaKey, type MicMode, type StepKind, pickPath } from "#lib/api/config.ts";
   import {
     type Issue,
     type StepDraft,
@@ -10,8 +10,8 @@
     STEP_KINDS,
     moveItem,
     newStepDraft,
-  } from "$lib/editor/model";
-  import { type MessageKey, t } from "$lib/i18n";
+  } from "#lib/editor/model.ts";
+  import { type MessageKey, t } from "#lib/i18n/index.ts";
   import AudioDevices from "./AudioDevices.svelte";
   import ComboBuilder from "./ComboBuilder.svelte";
 

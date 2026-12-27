@@ -1,8 +1,8 @@
 <script lang="ts">
-  import "$lib/theme.css";
-  import "$lib/editor.css";
+  import "#lib/theme.css";
+  import "#lib/editor.css";
   import { onMount } from "svelte";
-  import { locale } from "$lib/i18n";
+  import { locale } from "#lib/i18n/index.ts";
 
   let { children } = $props();
 
