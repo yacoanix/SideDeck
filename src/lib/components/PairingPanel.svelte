@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { errorMessage, getStatus, newPairingCode } from "$lib/api/status";
-  import { qrShape } from "$lib/editor/qr";
-  import { t } from "$lib/i18n";
+  import { errorMessage, getStatus, newPairingCode } from "#lib/api/status.ts";
+  import { qrShape } from "#lib/editor/qr.ts";
+  import { t } from "#lib/i18n/index.ts";
 
   /** Increment to request a new code (the tray's "New pairing code"). */
   let { request = 0 }: { request?: number } = $props();

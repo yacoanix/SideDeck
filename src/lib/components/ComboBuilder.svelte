@@ -1,6 +1,12 @@
 <script lang="ts">
-  import { addKey, formatCombo, isModifier, keyNameFromCode, removeKey } from "$lib/editor/combo";
-  import { t } from "$lib/i18n";
+  import {
+    addKey,
+    formatCombo,
+    isModifier,
+    keyNameFromCode,
+    removeKey,
+  } from "#lib/editor/combo.ts";
+  import { t } from "#lib/i18n/index.ts";
 
   let {
     combo = $bindable(),

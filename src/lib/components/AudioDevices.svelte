@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { type AudioDevice, listAudioOutputs } from "$lib/api/config";
-  import { LIMITS, deviceRows, toggleDevice } from "$lib/editor/model";
-  import { t } from "$lib/i18n";
+  import { type AudioDevice, listAudioOutputs } from "#lib/api/config.ts";
+  import { LIMITS, deviceRows, toggleDevice } from "#lib/editor/model.ts";
+  import { t } from "#lib/i18n/index.ts";
 
   /** The output devices of a sound button, in the order they were ticked. */
   let { devices = $bindable() }: { devices: AudioDevice[] } = $props();

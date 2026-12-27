@@ -3,7 +3,7 @@
    * swap and resize elements on the grid (pointer drag or keyboard), and to add buttons in free
    * cells. Nothing changes here: the parent applies the arrangement it is given. */
   import { tick } from "svelte";
-  import type { Page, Theme } from "$lib/api/config";
+  import type { Page, Theme } from "#lib/api/config.ts";
   import {
     type Arrangement,
     type Element,
@@ -12,9 +12,9 @@
     moveElement,
     resizeElement,
     stepElement,
-  } from "$lib/editor/layout";
-  import { PANEL_GAP, PANEL_NAV, SCREEN } from "$lib/editor/preview";
-  import { t } from "$lib/i18n";
+  } from "#lib/editor/layout.ts";
+  import { PANEL_GAP, PANEL_NAV, SCREEN } from "#lib/editor/preview.ts";
+  import { t } from "#lib/i18n/index.ts";
   import PagePreview from "./PagePreview.svelte";
 
   let {

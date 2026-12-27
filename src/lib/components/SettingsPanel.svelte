@@ -7,13 +7,13 @@
     setAutostart,
     setLan,
     THEMES,
-  } from "$lib/api/config";
-  import BackupSettings from "$lib/components/BackupSettings.svelte";
-  import PagePreview from "$lib/components/PagePreview.svelte";
-  import UpdateSettings from "$lib/components/UpdateSettings.svelte";
-  import { errorMessage, getStatus, type LanStatus } from "$lib/api/status";
-  import { validPort } from "$lib/editor/model";
-  import { t } from "$lib/i18n";
+  } from "#lib/api/config.ts";
+  import BackupSettings from "#lib/components/BackupSettings.svelte";
+  import PagePreview from "#lib/components/PagePreview.svelte";
+  import UpdateSettings from "#lib/components/UpdateSettings.svelte";
+  import { errorMessage, getStatus, type LanStatus } from "#lib/api/status.ts";
+  import { validPort } from "#lib/editor/model.ts";
+  import { t } from "#lib/i18n/index.ts";
 
   let {
     config = $bindable(),

@@ -12,7 +12,7 @@
     type SystemCommand,
     pickPath,
     validateKeys,
-  } from "$lib/api/config";
+  } from "#lib/api/config.ts";
   import {
     ACTION_KINDS,
     LIMITS,
@@ -33,8 +33,8 @@
     toStep,
     toStepDraft,
     validColor,
-  } from "$lib/editor/model";
-  import { type MessageKey, t } from "$lib/i18n";
+  } from "#lib/editor/model.ts";
+  import { type MessageKey, t } from "#lib/i18n/index.ts";
   import AudioDevices from "./AudioDevices.svelte";
   import ComboBuilder from "./ComboBuilder.svelte";
   import ImagePicker from "./ImagePicker.svelte";

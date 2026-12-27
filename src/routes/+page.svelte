@@ -9,17 +9,17 @@
     sensorCatalog,
     type SensorInfo,
     takePairingRequest,
-  } from "$lib/api/config";
-  import { errorMessage } from "$lib/api/status";
-  import DevicesPanel from "$lib/components/DevicesPanel.svelte";
-  import PagesEditor from "$lib/components/PagesEditor.svelte";
-  import PairingPanel from "$lib/components/PairingPanel.svelte";
-  import SettingsPanel from "$lib/components/SettingsPanel.svelte";
-  import StatusPanel from "$lib/components/StatusPanel.svelte";
-  import UpdateBanner from "$lib/components/UpdateBanner.svelte";
-  import { EDITOR_ENV, type EditorEnv } from "$lib/editor/env";
-  import { collectPages, validPort } from "$lib/editor/model";
-  import { t } from "$lib/i18n";
+  } from "#lib/api/config.ts";
+  import { errorMessage } from "#lib/api/status.ts";
+  import DevicesPanel from "#lib/components/DevicesPanel.svelte";
+  import PagesEditor from "#lib/components/PagesEditor.svelte";
+  import PairingPanel from "#lib/components/PairingPanel.svelte";
+  import SettingsPanel from "#lib/components/SettingsPanel.svelte";
+  import StatusPanel from "#lib/components/StatusPanel.svelte";
+  import UpdateBanner from "#lib/components/UpdateBanner.svelte";
+  import { EDITOR_ENV, type EditorEnv } from "#lib/editor/env.ts";
+  import { collectPages, validPort } from "#lib/editor/model.ts";
+  import { t } from "#lib/i18n/index.ts";
 
   type Tab = "layout" | "devices" | "settings";
 

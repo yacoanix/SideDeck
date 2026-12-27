@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { t } from "$lib/i18n";
-  import { installNow, later, update, watchUpdates } from "$lib/update.svelte";
+  import { t } from "#lib/i18n/index.ts";
+  import { installNow, later, update, watchUpdates } from "#lib/update.svelte.ts";
 
   onMount(watchUpdates);
 

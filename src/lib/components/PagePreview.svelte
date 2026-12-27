@@ -4,13 +4,13 @@
    * values are made up: the editor has no live feed. */
   import panelCss from "../../../panel/panel.css?raw";
   import themesCss from "../../../panel/themes.css?raw";
-  import { imageUri } from "$lib/api/images";
-  import type { Button, Indicator, Page, Theme } from "$lib/api/config";
-  import { validColor } from "$lib/editor/model";
-  import { type Rect, buttonRect } from "$lib/editor/layout";
-  import { type PanelWidget, panelCore, panelIndicators } from "$lib/editor/panel-runtime";
-  import { sampleHistory, sampleSnapshot, scopePanelCss } from "$lib/editor/preview";
-  import { locale } from "$lib/i18n";
+  import { imageUri } from "#lib/api/images.ts";
+  import type { Button, Indicator, Page, Theme } from "#lib/api/config.ts";
+  import { validColor } from "#lib/editor/model.ts";
+  import { type Rect, buttonRect } from "#lib/editor/layout.ts";
+  import { type PanelWidget, panelCore, panelIndicators } from "#lib/editor/panel-runtime.ts";
+  import { sampleHistory, sampleSnapshot, scopePanelCss } from "#lib/editor/preview.ts";
+  import { locale } from "#lib/i18n/index.ts";
 
   let {
     page,

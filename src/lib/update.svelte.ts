@@ -8,8 +8,8 @@ import {
   onUpdateChanged,
   updateStatus,
   type UpdateStatus,
-} from "$lib/api/update";
-import { errorMessage } from "$lib/api/status";
+} from "#lib/api/update.ts";
+import { errorMessage } from "#lib/api/status.ts";
 
 export type UpdatePhase = "idle" | "checking" | "downloading" | "installing";
 
