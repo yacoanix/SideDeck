@@ -17,13 +17,13 @@
     type Rect,
     addButton,
     addIndicator,
+    buttonRect,
     duplicateButton,
     duplicateIndicator,
     elements,
     firstFit,
     placeButton,
     removeElement,
-    replaceButton,
     replaceIndicator,
     resizeElement,
     resizeGrid,
@@ -40,6 +40,7 @@
     newId,
     newPage,
   } from "#lib/editor/model.ts";
+  import { applyButton } from "#lib/editor/pages.ts";
   import { t } from "#lib/i18n/index.ts";
   import AutoShowSettings from "./AutoShowSettings.svelte";
   import ButtonForm from "./ButtonForm.svelte";
@@ -51,17 +52,23 @@
     depth,
     linkTargets,
     keyNames,
-  }: { pages: Page[]; depth: number; linkTargets: PageRef[]; keyNames: string[] } = $props();
+    local = false,
+  }: {
+    pages: Page[];
+    depth: number;
+    linkTargets: PageRef[];
+    keyNames: string[];
+    /** The pages are not in the config yet (inside a folder being created). */
+    local?: boolean;
+  } = $props();
 
   const env = getContext<EditorEnv>(EDITOR_ENV);
 
   let pageIndex = $state(0);
   /** Selected element of the page. */
   let selected = $state<string | null>(null);
-  /** A button being created: it is only added when "Apply" is pressed. */
-  let draft = $state<{ x: number; y: number; button: Button } | null>(null);
-  /** The page before the last move, swap or resize, offered while nothing else has changed. */
-  let undo = $state.raw<{ before: Page; after: string } | null>(null);
+  /** A button being created: it is only added once complete. */
+  let draft = $state<{ pageId: string; x: number; y: number; button: Button } | null>(null);
   let problem = $state("");
   let confirmReset = $state(false);
   let notice = $state("");
@@ -77,7 +84,44 @@
 
   const selectedButton = $derived(page?.buttons.findIndex((b) => b.id === selected) ?? -1);
   const selectedIndicator = $derived(page?.indicators.find((i) => i.id === selected));
-  const undoable = $derived(undo !== null && JSON.stringify(page) === undo.after);
+  const pageIds = $derived(new Set(targets.map((p) => p.id)));
+  /** Buttons of this page that miss something: forms left incomplete, and links to a page that
+   * was deleted. The one being edited says so in its form. */
+  const unfinished = $derived.by(() => {
+    if (!page) return [];
+    const out: { id: string; label: string; what: string }[] = [];
+    const describe = (missing: string[]) => missing.join(", ");
+    for (const [id, record] of Object.entries(env.store.unfinished)) {
+      if (!record || record.pageId !== page.id || id === selected || id === draft?.button.id) {
+        continue;
+      }
+      // An existing button that was deleted takes its draft with it.
+      if (!record.cell && !page.buttons.some((b) => b.id === id)) continue;
+      const what = describe(record.missing.map((field) => t(`unfinished.${field}`)));
+      out.push({ id, label: record.label, what });
+    }
+    for (const button of page.buttons) {
+      const link = button.action?.kind === "openPage" ? button.action.pageId : null;
+      if (link === null || pageIds.has(link) || button.id === selected) continue;
+      if (!out.some((u) => u.id === button.id)) {
+        out.push({ id: button.id, label: button.label, what: t("unfinished.pageId") });
+      }
+    }
+    return out;
+  });
+  const pageFlagged = (id: string) =>
+    Object.values(env.store.unfinished).some((u) => u?.pageId === id);
+
+  function resume(id: string) {
+    const record = env.store.unfinished[id];
+    if (!page || !record?.cell) return select(id);
+    clearSelection();
+    draft = { pageId: page.id, ...record.cell, button: { ...newButton(), id } };
+  }
+
+  function dismiss(id: string) {
+    env.store.forget(id);
+  }
 
   function clearSelection() {
     selected = null;
@@ -89,7 +133,6 @@
   function selectPage(i: number) {
     pageIndex = i;
     confirmReset = false;
-    undo = null;
     clearSelection();
   }
 
@@ -106,7 +149,12 @@
     selectPage(index + 1);
   }
 
+  function deleting() {
+    if (!local) env.store.deleting();
+  }
+
   function removePage() {
+    deleting();
     pages.splice(index, 1);
     selectPage(Math.max(0, index - 1));
   }
@@ -165,7 +213,7 @@
 
   function addAt({ x, y }: { x: number; y: number }) {
     clearSelection();
-    draft = { x, y, button: newButton() };
+    if (page) draft = { pageId: page.id, x, y, button: newButton() };
   }
 
   function select(id: string | null) {
@@ -189,24 +237,14 @@
       problem = t(`error.place.${result.reason}`);
       return;
     }
-    const before = $state.snapshot(page);
     const name = nameOf(id);
     const other = result.kind === "swap" ? nameOf(result.other) : "";
     pages[index] = result.page;
-    undo = { before, after: JSON.stringify(pages[index]) };
     const rect = elements(pages[index]).find((e) => e.id === id)?.rect;
     if (result.kind === "swap") notice = t("canvas.swapped", { name, other });
     else if (rect && result.kind === "move") {
       notice = t("canvas.moved", { name, x: rect.x + 1, y: rect.y + 1 });
     } else if (rect) notice = t("canvas.resized", { name, w: rect.w, h: rect.h });
-  }
-
-  function undoArrange() {
-    if (!undo) return;
-    pages[index] = undo.before;
-    undo = null;
-    problem = "";
-    notice = t("canvas.undone");
   }
 
   /** The position buttons of the indicator form. */
@@ -225,6 +263,8 @@
 
   function remove(id: string) {
     if (!page) return;
+    deleting();
+    env.store.forget(id);
     pages[index] = removeElement(page, id);
     clearSelection();
   }
@@ -274,18 +314,39 @@
     }
   }
 
+  /** Stores an existing button, wherever it is: its form may already be gone. */
   function apply(button: Button) {
-    if (page && selectedButton >= 0) pages[index] = replaceButton(page, selectedButton, button);
+    if (local || !env.store.applyButton(button)) applyButton(pages, button);
   }
 
-  function setFolderPages(inside: Page[]) {
-    const action = page?.buttons[selectedButton]?.action;
+  function setFolderPages(id: string, inside: Page[]) {
+    const action = pages.flatMap((p) => p.buttons).find((b) => b.id === id)?.action;
     if (action?.kind === "folder") action.pages = inside;
   }
 
-  function applyDraft(button: Button) {
-    if (page && draft) added(placeButton(page, button, draft), button.id);
+  /** Adds a new button; `done` also selects it (not when the user has moved on). */
+  function add(button: Button, done: boolean, at: { pageId: string; x: number; y: number }) {
+    if (!local) {
+      if (!env.store.placeButton(at.pageId, button, at)) {
+        problem = t("error.place.room");
+        return;
+      }
+    } else {
+      const i = pages.findIndex((p) => p.id === at.pageId);
+      const result = i >= 0 ? placeButton(pages[i], button, at) : null;
+      if (!result?.ok) return;
+      pages[i] = result.page;
+    }
+    if (done && page?.id === at.pageId) {
+      clearSelection();
+      selected = button.id;
+    }
   }
+
+  const spotOf = (id: string) => {
+    const i = page?.buttons.findIndex((b) => b.id === id) ?? -1;
+    return page && i >= 0 ? buttonRect(page.buttons[i], i, page.columns) : { x: 0, y: 0 };
+  };
 </script>
 
 <div class="wrap">
@@ -303,6 +364,7 @@
                 onclick={() => selectPage(i)}
               >
                 {p.name || t("page.unnamed")}
+                {#if pageFlagged(p.id)}<span class="flag" aria-hidden="true">!</span>{/if}
               </button>
             </li>
           {/each}
@@ -352,7 +414,7 @@
         <div class="row">
           <label class="grow">
             {t("page.name")}
-            <input bind:value={page.name} maxlength={LIMITS.name * 2} />
+            <input bind:value={page.name} maxlength={LIMITS.name} />
           </label>
           <label>
             {t("page.columns")}
@@ -406,10 +468,24 @@
             {#if problem}<p class="error">{problem}</p>{/if}
             {#if notice}<p class="muted">{notice}</p>{/if}
           </div>
-          {#if undoable}
-            <button type="button" onclick={undoArrange}>{t("canvas.undo")}</button>
-          {/if}
         </div>
+
+        {#if unfinished.length > 0}
+          <ul class="unfinished">
+            {#each unfinished as u (u.id)}
+              <li>
+                <span>
+                  <strong>{u.label || t("button.new")}</strong>.
+                  {t("button.unfinished", { what: u.what })}
+                </span>
+                <button type="button" onclick={() => resume(u.id)}>{t("button.resume")}</button>
+                {#if env.store.unfinished[u.id]}
+                  <button type="button" onclick={() => dismiss(u.id)}>{t("button.dismiss")}</button>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        {/if}
 
         {#key page.id}
           <PageCanvas
@@ -417,6 +493,7 @@
             theme={env.theme}
             {selected}
             {draft}
+            flagged={unfinished.map((u) => u.id)}
             onselect={select}
             onarrange={arrange}
             onadd={addAt}
@@ -453,31 +530,35 @@
             />
           {/key}
         {:else if selectedButton >= 0}
-          {#key `${page.id}:${selected}`}
+          {#key `${env.store.revision}:${page.id}:${selected}`}
             <ButtonForm
               button={page.buttons[selectedButton]}
               isNew={false}
               {depth}
+              {local}
+              place={{ pageId: page.id, ...spotOf(page.buttons[selectedButton].id) }}
               linkTargets={targets}
               {keyNames}
               onapply={apply}
               onduplicate={duplicateSelectedButton}
               onremove={() => selected && remove(selected)}
-              oncancel={() => select(null)}
+              onclose={() => select(null)}
               onfolder={setFolderPages}
             />
           {/key}
         {:else if draft}
-          {#key `${page.id}:${draft.button.id}`}
+          {#key `${draft.pageId}:${draft.button.id}`}
             <ButtonForm
               button={draft.button}
               isNew={true}
               {depth}
+              {local}
+              place={draft}
               linkTargets={targets}
               {keyNames}
-              onapply={applyDraft}
+              onapply={add}
               onremove={() => (draft = null)}
-              oncancel={() => (draft = null)}
+              onclose={() => (draft = null)}
             />
           {/key}
         {:else}
@@ -539,6 +620,28 @@
     font-size: 0.75rem;
     letter-spacing: 0.08em;
     text-transform: uppercase;
+  }
+  .flag {
+    color: var(--color-warn);
+    font-weight: 700;
+    margin-left: 0.3rem;
+  }
+  ul.unfinished {
+    border: 1px solid var(--color-warn);
+    border-radius: 8px;
+    padding: 0.5rem 0.8rem;
+    font-size: 0.85rem;
+  }
+  .unfinished li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .unfinished span {
+    flex: 1;
+    min-width: 12rem;
+    color: var(--color-warn);
   }
   ul {
     list-style: none;

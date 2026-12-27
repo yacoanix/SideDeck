@@ -7,12 +7,12 @@ use crate::error::{AppError, Result};
 use crate::state::{AppState, lock};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Wry};
-use tauri::{WebviewUrl, WebviewWindowBuilder};
+use tauri::{WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
 
 /// Label of the editor window (the one the capability file grants access to).
@@ -21,6 +21,10 @@ pub const EDITOR_LABEL: &str = "main";
 pub const EVENT_PAIRING: &str = "pairing-requested";
 /// Event sent to an open editor when the autostart setting changed from the tray.
 pub const EVENT_AUTOSTART: &str = "autostart-changed";
+/// Event sent to the editor when its window is closing.
+const EVENT_CLOSING: &str = "editor-closing";
+/// Longest wait for a closing editor to store what is pending.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Argument added to the autostart entry: start in the tray without opening the editor.
 pub const MINIMIZED_ARG: &str = "--minimized";
 
@@ -206,8 +210,35 @@ pub fn open_editor(app: &AppHandle, pairing: bool) {
         .inner_size(1100.0, 740.0)
         .min_inner_size(800.0, 540.0)
         .build();
-    if let Err(e) = built {
-        eprintln!("sidedeck: cannot open the editor window: {e}");
+    match built {
+        Ok(window) => store_before_closing(window),
+        Err(e) => eprintln!("sidedeck: cannot open the editor window: {e}"),
+    }
+}
+
+/// The editor saves by itself, some changes after a pause. On close the window disappears at once
+/// but is only destroyed when its page says everything is stored, or after [`CLOSE_TIMEOUT`].
+fn store_before_closing(window: WebviewWindow) {
+    let target = window.clone();
+    window.on_window_event(move |event| {
+        let WindowEvent::CloseRequested { api, .. } = event else {
+            return;
+        };
+        api.prevent_close();
+        let _ = target.hide();
+        let _ = target.emit(EVENT_CLOSING, ());
+        let late = target.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(CLOSE_TIMEOUT).await;
+            destroy_if_hidden(&late);
+        });
+    });
+}
+
+/// Destroys the closed editor; one shown again in the meantime stays.
+pub fn destroy_if_hidden(window: &WebviewWindow) {
+    if !window.is_visible().unwrap_or(false) {
+        let _ = window.destroy();
     }
 }
 

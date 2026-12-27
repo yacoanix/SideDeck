@@ -1,6 +1,8 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import SettingRow from "#lib/components/settings/SettingRow.svelte";
   import UpdateProgress from "#lib/components/UpdateProgress.svelte";
+  import type { Note } from "#lib/editor/config-store.svelte.ts";
   import { t } from "#lib/i18n/index.ts";
   import {
     checkNow,
@@ -11,7 +13,11 @@
     updateNotice,
   } from "#lib/update.svelte.ts";
 
-  let { checkUpdates = $bindable() }: { checkUpdates: boolean } = $props();
+  let {
+    checkUpdates,
+    note,
+    onchange,
+  }: { checkUpdates: boolean; note?: Note; onchange: (on: boolean) => void } = $props();
 
   const notice = $derived(updateNotice());
   let feedback = $state<HTMLElement>();
@@ -24,8 +30,7 @@
   }
 </script>
 
-<fieldset id={UPDATE_SECTION_ID} tabindex="-1">
-  <legend>{t("update.title")}</legend>
+<div class="card status" id={UPDATE_SECTION_ID} tabindex="-1">
   {#if update.status}
     <p>{t("update.version", { version: update.status.currentVersion })}</p>
   {/if}
@@ -60,22 +65,25 @@
       <p class="muted">{t("update.unavailable")}</p>
     {/if}
   </div>
-  <label>
-    <input type="checkbox" bind:checked={checkUpdates} />
-    {t("update.auto")}
-  </label>
-  <p class="muted">{t("update.auto.hint")}</p>
-</fieldset>
+</div>
+
+<div class="card">
+  <SettingRow title={t("update.auto")} hint={t("update.auto.hint")} for="check-updates" {note}>
+    <input
+      id="check-updates"
+      class="switch"
+      type="checkbox"
+      role="switch"
+      checked={checkUpdates}
+      onchange={(e) => onchange(e.currentTarget.checked)}
+    />
+  </SettingRow>
+</div>
 
 <style>
-  fieldset {
-    border: 1px solid var(--color-border);
-    border-radius: 8px;
-    margin: 0 0 1rem;
-  }
-  legend {
-    color: var(--color-accent);
-    padding: 0 0.4rem;
+  .status {
+    padding-top: 0.8rem;
+    padding-bottom: 1rem;
   }
   .row {
     display: flex;
@@ -85,11 +93,5 @@
   }
   .error {
     overflow-wrap: anywhere;
-  }
-  label {
-    display: flex;
-    gap: 0.5rem;
-    align-items: center;
-    padding: 0.6rem 0 0;
   }
 </style>

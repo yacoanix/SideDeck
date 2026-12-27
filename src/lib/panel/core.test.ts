@@ -69,6 +69,12 @@ interface Core {
   ): { x: number; y: number; w: number; h: number };
   cssArea(p: { x: number; y: number; w: number; h: number }): { column: string; row: string };
   fitFont(w: number, h: number, chars: number, unit: string, unitChars: number): number;
+  samePlace(
+    list: unknown[],
+    pageId: string,
+    folderIds: string[],
+    fallback: number,
+  ): { index: number; folders: { id: string }[] };
 }
 
 const root = new URL("../../../", import.meta.url);
@@ -650,5 +656,24 @@ describe("pixel shift path", () => {
 
   it("keeps the amplitude of 3 CSS px with a floor of 4 device pixels", () => {
     expect([1, 1.33125, 3].map((d) => C.shiftRadius(d))).toEqual([4, 4, 9]);
+  });
+});
+
+describe("a new layout while the user is somewhere", () => {
+  const inner = { id: "inner", buttons: [] };
+  const outer = { id: "outer", buttons: [{ action: { kind: "folder", pages: [inner] } }] };
+  const first = { id: "one", buttons: [{ action: { kind: "folder", pages: [outer] } }] };
+  const second = { id: "two", buttons: [] };
+
+  it("stays on the same page even when it moved", () => {
+    expect(C.samePlace([second, first], "one", [], 0).index).toBe(1);
+    expect(C.samePlace([first, second], "gone", [], 1).index).toBe(1);
+  });
+
+  it("keeps the open folders that still exist", () => {
+    const place = C.samePlace([first, second], "one", ["outer", "inner"], 0);
+    expect(place.folders.map((f) => f.id)).toEqual(["outer", "inner"]);
+    expect(C.samePlace([first], "one", ["outer", "gone"], 0).folders).toHaveLength(1);
+    expect(C.samePlace([second], "two", ["outer"], 0).folders).toHaveLength(0);
   });
 });

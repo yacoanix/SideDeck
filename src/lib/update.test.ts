@@ -16,6 +16,7 @@ import {
   checkNow,
   downloadPercent,
   installNow,
+  setBeforeInstall,
   later,
   update,
   updateNotice,
@@ -50,6 +51,16 @@ describe("updates", () => {
     update.declined = false;
     update.installError = "";
     update.checkError = "";
+  });
+
+  it("does not install while something would be lost", async () => {
+    answer(() => "restarting");
+    setBeforeInstall(async () => false);
+    await installNow();
+    expect(invoke.mock.calls.map(([command]) => command)).not.toContain("install_update");
+    expect(update.phase).toBe("idle");
+    expect(update.installError).toBeTruthy();
+    setBeforeInstall(async () => true);
   });
 
   it("computes the download percentage", () => {

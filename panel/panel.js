@@ -636,21 +636,6 @@
     showFolder();
   });
 
-  function findPage(list, id) {
-    for (var i = 0; i < list.length; i++) {
-      if (list[i].id === id) return list[i];
-      var buttons = Array.isArray(list[i].buttons) ? list[i].buttons : [];
-      for (var k = 0; k < buttons.length; k++) {
-        var a = buttons[k].action;
-        if (a && a.kind === "folder" && Array.isArray(a.pages)) {
-          var hit = findPage(a.pages, id);
-          if (hit) return hit;
-        }
-      }
-    }
-    return null;
-  }
-
   function openPage(id) {
     autoPage.manual();
     var top = id in topDom ? topDom[id] : -1;
@@ -660,7 +645,7 @@
       go(top, true);
       return;
     }
-    var page = findPage(topPages, id);
+    var page = C.findPage(topPages, id);
     if (page) folders = [page];
     showFolder();
   }
@@ -750,6 +735,15 @@
     if (sig === layoutSig) return;
     layoutSig = sig;
     var list = Array.isArray(layout.pages) ? layout.pages : [];
+    // The PC sends a new layout on every edit: stay on the same page and folder.
+    var place = C.samePlace(
+      list,
+      topPages[index] ? topPages[index].id : "",
+      folders.map(function (f) {
+        return f.id;
+      }),
+      index,
+    );
     topPages = list;
     pruneImages(list);
     topDom = Object.create(null);
@@ -776,7 +770,9 @@
     }
     needFit = true;
     fitAll();
-    go(index, false);
+    folders = place.folders;
+    if (folders.length) showFolder();
+    go(place.index, false);
     autoPage.layout();
   }
 

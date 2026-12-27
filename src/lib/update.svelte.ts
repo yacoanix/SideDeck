@@ -10,6 +10,7 @@ import {
   type UpdateStatus,
 } from "#lib/api/update.ts";
 import { errorMessage } from "#lib/api/status.ts";
+import { t } from "#lib/i18n/index.ts";
 
 /** Element id of the update section in the settings. */
 export const UPDATE_SECTION_ID = "update-settings";
@@ -103,6 +104,14 @@ export async function checkNow(): Promise<void> {
   update.phase = "idle";
 }
 
+/** Runs before an install, which restarts the app: resolves to `false` when something would be
+ * lost, and the install does not start. */
+let beforeInstall: () => Promise<boolean> = async () => true;
+
+export function setBeforeInstall(hook: () => Promise<boolean>): void {
+  beforeInstall = hook;
+}
+
 export async function installNow(): Promise<void> {
   if (update.phase !== "idle" || isInstalling()) return;
   update.phase = "downloading";
@@ -110,6 +119,11 @@ export async function installNow(): Promise<void> {
   update.declined = false;
   update.installError = "";
   try {
+    if (!(await beforeInstall())) {
+      update.installError = t("update.unsaved");
+      update.phase = "idle";
+      return;
+    }
     const outcome = await installUpdate(({ downloaded, total }) => {
       if (update.phase !== "downloading") return;
       update.percent = downloadPercent(downloaded, total);
