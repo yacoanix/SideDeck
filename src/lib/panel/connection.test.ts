@@ -140,11 +140,11 @@ function open(options: { missing?: string[]; language?: string; browser?: boolea
     push,
     locks,
     sockets,
-    /** A new connection as the PC starts it: layout, then the lock state. */
+    /** A new connection as the PC starts it: the lock state, then the layout. */
     connect(locked = false, extra: Record<string, unknown> = {}) {
       socket().onopen?.();
-      push({ type: "layout", theme: "dark", pages: [], ...extra });
       push({ type: "power", screen: locked ? "off" : "on" });
+      push({ type: "layout", theme: "dark", pages: [], ...extra });
     },
     drop: () => socket().onclose?.({ code: 1006 }),
     tap: () => byId("off").emit("click"),
@@ -154,6 +154,22 @@ function open(options: { missing?: string[]; language?: string; browser?: boolea
     brightness: () => last("setBrightness")?.[1],
   };
 }
+
+describe("PC locked", () => {
+  it("stays black when the lock state arrives before the layout", () => {
+    const p = open();
+    p.sockets[0].onopen?.();
+    p.push({ type: "power", screen: "off" });
+    expect(p.screen()).toBe("black");
+    p.push({ type: "layout", theme: "dark", pages: [] });
+    expect(p.screen()).toBe("black");
+    expect(p.keep()).toEqual(["setScreenOn", false]);
+    expect(p.locks.held).toBe(0);
+    p.push({ type: "power", screen: "on" });
+    expect(p.screen()).toBe("panel");
+    expect(p.keep()).toEqual(["setScreenOn", true]);
+  });
+});
 
 describe("no connection", () => {
   it("shows a permanent message, not a black screen, and keeps the screen on", () => {

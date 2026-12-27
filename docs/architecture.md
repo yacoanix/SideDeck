@@ -431,8 +431,8 @@ output only decides yes or no.
 - **At the unlock**: a device that is awake with no lock screen is left alone. The panel comes back by itself
   there, and another app must not be covered.
 - No answer counts as "was a panel" and "needs opening", so a slow device is still brought back.
-- A lock, unlock and lock in quick succession keeps the reopening pending, and nothing is sent if the PC is
-  locked again by the time the commands would run. One device never has two openings at once.
+- A lock, unlock and lock in quick succession keeps the reopening pending, and the lock is checked before each
+  of the three commands, so none is sent once the PC is locked again. One device never has two openings at once.
 - A tablet switched off by hand during a lock that began with the panel on screen is woken too: it cannot be
   told apart from one that timed out.
 - Wi-Fi only devices are not woken.
@@ -498,9 +498,12 @@ editor appends to the first free cell and reorders with the arrows. Folders nest
 
 ## Lock detection
 
-Every 2 s the PC polls `OpenInputDesktop` + `GetUserObjectInformationW(UOI_NAME)` (no admin, no hidden window). While
-the input desktop is not `Default` (lock screen, secure desktop) the `power` message says `off` and the panel
-goes black and dims.
+Every second the PC runs two probes (no admin, no hidden window): the session lock flag
+(`WTSQuerySessionInformationW`, `WTSSessionInfoEx`) and the name of the input desktop (`OpenInputDesktop` +
+`GetUserObjectInformationW(UOI_NAME)`). It counts as locked when the flag says so (the clock/picture lock screen
+keeps the desktop as `Default`) or the desktop is not `Default` (credential prompt, UAC, screen saver); if the flag
+is unknown the desktop decides alone. While locked the `power` message says `off` and the panel goes black and
+dims. The first probe runs before anything listens, so starting with the PC locked never looks unlocked.
 
 ## Security model (summary)
 
@@ -525,8 +528,9 @@ The screensaver is optional and off by default, and only OLED/AMOLED screens get
 | Connection lost while locked | Black, as before; a tap shows the text | As locked; after the tap, as "No connection" |
 
 A tap while there is no connection starts the 10 minutes again, and reconnecting ends them. The lock state is sent
-right after every layout, so a connected and unlocked panel is never left dark; the Android app also forgets
-what a page asked of the screen whenever a page load starts or its native waiting screen appears.
+before the first layout of every connection, so a panel that reconnects while the PC is locked is not lit by it,
+and a connected and unlocked panel is never left dark. The Android app also forgets what a page asked of the
+screen whenever a page load starts or its native waiting screen appears.
 
 The panel tells the Android app what it wants through the bridge: `setScreenOn(false)` (let it sleep and dim,
 for the lock only), `setScreenOn(true)` and `setKeepAwake(false)` (let it sleep without dimming). An app without

@@ -453,13 +453,25 @@ async fn try_open(
         AppCheck::Missing => return Report::Finished,
         AppCheck::Unknown => return Report::Unanswered(opening),
     }
-    if *locked.borrow() {
+    if !send_steps(locked, |step| shell(adb, serial, step)).await {
         return Report::LockedAgain(opening);
     }
-    for step in OPEN_STEPS {
-        shell(adb, serial, step).await;
-    }
     Report::Finished
+}
+
+/// Sends [`OPEN_STEPS`] in order, looking at the lock before each one so a PC locked meanwhile
+/// does not get its device woken. Returns `false` if it stopped for that.
+async fn send_steps<F: Future>(
+    locked: &watch::Receiver<bool>,
+    mut send: impl FnMut(&'static [&'static str]) -> F,
+) -> bool {
+    for step in OPEN_STEPS {
+        if *locked.borrow() {
+            return false;
+        }
+        send(step).await;
+    }
+    true
 }
 
 /// Polls `adb devices` every three seconds and keeps the shared status up to date.
@@ -1144,6 +1156,57 @@ mod tests {
             connections.take_open(SERIAL, READY, now + APP_CHECK_RETRY),
             Some(Opening::Unlocked)
         );
+    }
+
+    /// Runs the opening steps with the PC locking once `lock_after` of them were sent.
+    async fn steps_sent(lock_after: usize) -> (bool, Vec<&'static [&'static str]>) {
+        let (tx, rx) = watch::channel(lock_after == 0);
+        let mut sent = Vec::new();
+        let done = send_steps(&rx, |step| {
+            sent.push(step);
+            if sent.len() == lock_after {
+                tx.send_replace(true);
+            }
+            std::future::ready(())
+        })
+        .await;
+        (done, sent)
+    }
+
+    #[tokio::test]
+    async fn the_lock_is_checked_before_every_opening_step() {
+        for lock_after in 0..OPEN_STEPS.len() {
+            let (done, sent) = steps_sent(lock_after).await;
+            assert!(!done);
+            assert_eq!(sent, OPEN_STEPS[..lock_after]);
+        }
+        // Locked only after the last step: nothing was left to hold back.
+        let (done, sent) = steps_sent(OPEN_STEPS.len()).await;
+        assert!(done);
+        assert_eq!(sent, OPEN_STEPS);
+    }
+
+    #[test]
+    fn an_opening_stopped_by_a_lock_is_retried_after_the_unlock() {
+        let now = Instant::now();
+        let mut connections = connected(now);
+        assert!(connections.take_open(SERIAL, READY, now).is_some());
+        // The task may report before the monitor has followed the lock.
+        connections.report(SERIAL, Report::LockedAgain(Opening::Connected), now);
+        assert!(connections.follow_lock(true).is_empty());
+        assert_eq!(connections.take_open(SERIAL, LOCKED, now), None);
+        assert_eq!(unlock(&mut connections, now), Some(Opening::Connected));
+    }
+
+    #[test]
+    fn a_pc_already_locked_at_start_opens_after_the_unlock() {
+        let now = Instant::now();
+        let mut connections = Connections::default();
+        connections.observe(&listing("device"), now);
+        // The first look of the monitor already finds the PC locked.
+        assert!(connections.follow_lock(true).is_empty());
+        assert_eq!(connections.take_open(SERIAL, LOCKED, now), None);
+        assert_eq!(unlock(&mut connections, now), Some(Opening::Connected));
     }
 
     #[test]

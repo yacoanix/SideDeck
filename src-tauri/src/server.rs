@@ -594,12 +594,14 @@ async fn client(
     let mut config_rx = state.config_tx.subscribe();
     let mut devices_rev = state.devices_rev.subscribe();
     let config = config_rx.borrow_and_update().clone();
-    if !send_json(&mut socket, &layout_message(&config)).await {
-        return;
-    }
+    // The lock state goes first, so a panel that (re)connects while the PC is locked never
+    // lights up.
     let mut power = state.locked.clone();
     let locked = *power.borrow_and_update();
     if !send_json(&mut socket, &power_message(locked)).await {
+        return;
+    }
+    if !send_json(&mut socket, &layout_message(&config)).await {
         return;
     }
     // After the layout, so the device knows the page the id names.
@@ -997,6 +999,16 @@ mod tests {
     }
 
     async fn start_with(executor: Arc<dyn Executor>) -> (u16, Arc<AppState>, [u8; 32]) {
+        let (lock_tx, lock_rx) = watch::channel(false);
+        // The server ends a client when a channel closes; keep the sender alive for the test.
+        std::mem::forget(lock_tx);
+        start_locked_by(executor, lock_rx).await
+    }
+
+    async fn start_locked_by(
+        executor: Arc<dyn Executor>,
+        lock_rx: watch::Receiver<bool>,
+    ) -> (u16, Arc<AppState>, [u8; 32]) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let dir = std::env::temp_dir().join(format!("sidedeck-test-server-{port}"));
@@ -1007,9 +1019,8 @@ mod tests {
             port,
             ..Config::default()
         };
-        let (lock_tx, lock_rx) = watch::channel(false);
-        // The server ends a client when a channel closes; keep the senders alive for the test.
-        std::mem::forget((tx, lock_tx));
+        // The server ends a client when a channel closes; keep the sender alive for the test.
+        std::mem::forget(tx);
         let state = AppState::new(
             dir,
             config,
@@ -1359,7 +1370,7 @@ mod tests {
 
         let mut ws = ws_hello(port, &token).await;
         let got = messages(&mut ws).await;
-        assert_eq!(got[0]["type"], "layout");
+        assert_eq!(got[1]["type"], "layout");
         assert_eq!(
             auto(got),
             [serde_json::json!({ "type": "autoPage", "id": "sensors" })]
@@ -1372,6 +1383,21 @@ mod tests {
         // The device cannot ask for a page: it is ignored like any unknown message.
         send_text(&mut ws, r#"{"type":"autoPage","id":"example"}"#).await;
         assert!(auto(messages(&mut ws).await).is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_lock_state_is_the_first_message_of_a_connection() {
+        let (lock_tx, lock_rx) = watch::channel(true);
+        let (port, state, _fp) = start_locked_by(Arc::new(Fake::default()), lock_rx).await;
+        let (_id, token) = lock(&state.devices).add("Tablet", 0).unwrap();
+
+        let mut ws = ws_hello(port, &token).await;
+        let got = messages(&mut ws).await;
+        assert_eq!(got[0], power_message(true));
+        assert_eq!(got[1]["type"], "layout");
+
+        lock_tx.send_replace(false);
+        assert_eq!(messages(&mut ws).await, [power_message(false)]);
     }
 
     #[tokio::test]
@@ -1392,8 +1418,8 @@ mod tests {
 
         let mut ws = ws_hello(port, &token).await;
         let got = messages(&mut ws).await;
-        assert_eq!(got[0]["type"], "layout");
-        assert_eq!(got[0]["pages"][0]["buttons"][0]["image"], first.as_str());
+        assert_eq!(got[1]["type"], "layout");
+        assert_eq!(got[1]["pages"][0]["buttons"][0]["image"], first.as_str());
         assert_eq!(images_in(&got), std::slice::from_ref(&first));
         let data = got.iter().find(|m| m["type"] == "image").unwrap()["data"]
             .as_str()
