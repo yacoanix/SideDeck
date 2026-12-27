@@ -26,8 +26,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // scripts/bump-version.mjs keeps versionCode and versionName in sync with the desktop app.
-        versionCode = 10004
-        versionName = "0.1.0-beta.4"
+        versionCode = 10005
+        versionName = "0.1.0-beta.5"
     }
 
     val releaseSigning = if (missingSigningVariables.isEmpty()) {
