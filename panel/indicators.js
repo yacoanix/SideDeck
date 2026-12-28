@@ -103,6 +103,7 @@
     var buf = [];
     var last = "";
     return {
+      buf: buf,
       push: function (ctx) {
         buf.push(ctx.v[e.sensor]);
         if (buf.length > GRAPH_POINTS) buf.shift();
@@ -395,6 +396,7 @@
       node: node,
       group: "",
       push: trace ? trace.push : undefined,
+      samples: trace ? trace.buf : undefined,
       /* Sizes the dial to its box: the needle turns about a point of its own layer. */
       measure: function () {
         return 0;
@@ -598,6 +600,7 @@
        * that sit in the same row of the grid share the smallest size so they look alike. */
       group: compact ? "r" + e.y + ":" + e.h : "",
       push: trace ? trace.push : undefined,
+      samples: trace ? trace.buf : undefined,
       measure: function () {
         if (stroke) {
           // A stroke figure is sized by its height; an inline unit takes its share of the width.
@@ -724,6 +727,7 @@
     var buf = [];
     return {
       node: node,
+      samples: buf,
       /* Keeps the history growing even while the page is not on screen. */
       push: function (ctx) {
         buf.push(ctx.v[e.sensor]);
@@ -847,10 +851,7 @@
     limits: buildLimits,
   };
 
-  /* Builds the widget of indicator `e` (a validated entry of a page's `indicators`). It is
-   * display-only: the returned object has `node`, `update(ctx)` and sometimes `fit()`/`push(ctx)`;
-   * `ctx` is `{ v: values by sensor id, max: real totals, snap: jump without rolling }`. */
-  function build(e, theme) {
+  function make(e, theme) {
     var look = F.themeName(theme);
     // "t" marks the widgets of the instrument themes for the rules they share.
     var node = html("div", "el " + e.style + (look === "dark" ? "" : " t"));
@@ -871,6 +872,16 @@
     if (e.style === "ring") return buildRing(e, node, look);
     if (!fixed) return { node: node, update: function () {} };
     return fixed(e, node, look);
+  }
+
+  /* Builds the widget of indicator `e` (a validated entry of a page's `indicators`). It is
+   * display-only: the returned object has `node`, `update(ctx)` and sometimes `fit()`/`push(ctx)`;
+   * `ctx` is `{ v: values by sensor id, max: real totals, snap: jump without rolling }`. */
+  function build(e, theme) {
+    var made = make(e, theme);
+    // What the history of a widget belongs to, to carry it over to the next layout.
+    made.key = e.id + "|" + e.sensor;
+    return made;
   }
 
   function channel(sensor) {

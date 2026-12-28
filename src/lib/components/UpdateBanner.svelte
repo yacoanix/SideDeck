@@ -2,26 +2,18 @@
   import { onMount } from "svelte";
   import { t } from "#lib/i18n/index.ts";
   import UpdateProgress from "#lib/components/UpdateProgress.svelte";
-  import {
-    installNow,
-    isInstalling,
-    later,
-    UPDATE_SECTION_ID,
-    update,
-    watchUpdates,
-  } from "#lib/update.svelte.ts";
+  import { installNow, isInstalling, later, update, watchUpdates } from "#lib/update.svelte.ts";
 
-  // In the settings the install button lives next to the check button: the banner only leads
-  // there, so that there are never two of them in view.
-  let { inSettings }: { inSettings: boolean } = $props();
+  // In the update section the install button lives next to the check button: the banner is not
+  // shown there, so that there are never two of them in view. Elsewhere in the settings it only
+  // leads to that section.
+  let {
+    inSettings,
+    inSection,
+    onshow,
+  }: { inSettings: boolean; inSection: boolean; onshow: () => void } = $props();
 
   onMount(watchUpdates);
-
-  function showSection() {
-    const section = document.getElementById(UPDATE_SECTION_ID);
-    section?.scrollIntoView({ block: "end" });
-    section?.focus({ preventScroll: true });
-  }
 
   const busy = $derived(isInstalling());
   const offered = $derived(
@@ -29,9 +21,8 @@
   );
 </script>
 
-{#if busy || offered}
-  <!-- In the settings their own live region announces the changes. -->
-  <div class="banner" role={inSettings ? undefined : "status"}>
+{#if (busy || offered) && !inSection}
+  <div class="banner" role="status">
     {#if busy}
       <UpdateProgress />
     {:else}
@@ -44,13 +35,14 @@
         {/if}
       {/if}
       <span class="actions">
-        {#if inSettings}
-          <button type="button" class="primary" onclick={showSection}>{t("update.show")}</button>
-        {:else}
+        {#if !inSettings}
           <button type="button" class="primary" onclick={() => void installNow()}>
             {t("update.install")}
           </button>
         {/if}
+        <button type="button" class:primary={inSettings} onclick={onshow}>
+          {t("update.show")}
+        </button>
         <button type="button" onclick={() => void later()}>{t("update.later")}</button>
       </span>
     {/if}
@@ -59,10 +51,6 @@
 
 <style>
   .banner {
-    /* Stays in sight however far the page is scrolled. */
-    position: sticky;
-    top: 0.5rem;
-    z-index: 10;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -71,10 +59,11 @@
     border-radius: 8px;
     background: var(--color-surface);
     padding: 0.5rem 1rem;
-    margin-bottom: 1rem;
+    margin-bottom: 0.8rem;
   }
   .actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.5rem;
     margin-left: auto;
   }

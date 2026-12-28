@@ -56,16 +56,24 @@ pub(crate) fn commit(state: &AppState, mut incoming: Config) -> Result<Config> {
     incoming.schema_version = config::SCHEMA_VERSION;
     let config = incoming.validated()?;
     config::save(&state.data_dir, &config)?;
-    // A kept copy of an unreadable config may still refer to images: collect nothing then.
-    if !config::has_corrupt_copy(&state.data_dir) {
-        let referenced = config.image_ids().into_iter().collect();
-        images::collect_garbage(&state.data_dir, &referenced, images::GC_MIN_AGE);
-    }
     state.sensors_cfg_tx.send_replace(config.sensors.clone());
     state
         .config_tx
         .send_replace(std::sync::Arc::new(config.clone()));
     Ok(config)
+}
+
+/// Deletes the stored pictures no button uses. Run once at startup, never after a save: the editor
+/// saves by itself and can undo, which may bring back a button and its picture at any time while
+/// the app runs.
+pub fn collect_images(state: &AppState) {
+    let _guard = lock(&state.save_lock);
+    // A kept copy of an unreadable config may still refer to images: collect nothing then.
+    if !config::has_corrupt_copy(&state.data_dir) {
+        let config = state.config();
+        let referenced = config.image_ids().into_iter().collect();
+        images::collect_garbage(&state.data_dir, &referenced, images::GC_MIN_AGE);
+    }
 }
 
 /// Turns the Wi-Fi mode and its UDP discovery on or off. Only these two switches change; the
@@ -223,11 +231,13 @@ mod tests {
     }
 
     #[test]
-    fn saving_collects_old_unreferenced_images() {
+    fn old_unreferenced_images_are_collected_at_startup_only() {
         let (state, dir) = state("editor-gc");
         let image = old_image(&dir, b"unused");
         save_config(&state, Config::default()).unwrap();
-        save_config(&state, Config::default()).unwrap();
+        // A save keeps them: undo may bring the button back.
+        assert!(image.exists());
+        collect_images(&state);
         assert!(!image.exists());
         assert!(corrupt_copies(&dir).is_empty());
         let _ = std::fs::remove_dir_all(dir);
@@ -241,6 +251,7 @@ mod tests {
         std::fs::write(dir.join("config.json"), broken).unwrap();
 
         save_config(&state, Config::default()).unwrap();
+        collect_images(&state);
         assert_eq!(corrupt_copies(&dir), [broken.to_vec()]);
         assert!(image.exists());
         save_config(&state, Config::default()).unwrap();
@@ -254,6 +265,30 @@ mod tests {
         let copies = corrupt_copies(&dir);
         assert_eq!(copies.len(), 2);
         assert!(copies.contains(&broken.to_vec()) && copies.contains(&b"not json".to_vec()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn every_theme_the_editor_offers_is_saved_and_reaches_the_panel() {
+        let (state, dir) = state("editor-themes");
+        let listed = include_str!("../../src/lib/api/config.ts")
+            .split_once("export const THEMES = [")
+            .and_then(|(_, rest)| rest.split_once(']'))
+            .unwrap()
+            .0;
+        let themes: Vec<&str> = listed.split('"').skip(1).step_by(2).collect();
+        assert!(
+            themes.contains(&"scope") && themes.contains(&"crt"),
+            "{themes:?}"
+        );
+        for theme in themes {
+            // As the editor sends it: the whole config as JSON.
+            let mut json = serde_json::to_value(get_config(&state)).unwrap();
+            json["theme"] = theme.into();
+            let saved = save_config(&state, serde_json::from_value(json).unwrap()).unwrap();
+            assert_eq!(layout_message(&saved)["theme"], theme);
+            assert_eq!(config::load_or_create(&dir).unwrap().theme, saved.theme);
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 

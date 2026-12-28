@@ -58,7 +58,7 @@
     <string name="wifi_forget">Olvidar este PC</string>
     <string name="wifi_forgotten">Emparejamiento Wi-Fi eliminado</string>
     <string name="wifi_title">Configurar Wi-Fi</string>
-    <string name="wifi_intro">Escanea el QR del editor de SideDeck en el PC (pestaña Dispositivos), o busca el PC y escribe el código. Para el Wi-Fi, activa el modo Wi-Fi en el editor (Ajustes); ambos dispositivos deben estar en la misma red, y Windows debe considerarla una red Privada.</string>
+    <string name="wifi_intro">Escanea el QR del editor de SideDeck en el PC (pestaña Dispositivos), o busca el PC y escribe el código. Para el Wi-Fi, activa Conectar por Wi-Fi en el editor (Ajustes, Conexión); ambos dispositivos deben estar en la misma red, y Windows debe considerarla una red Privada.</string>
     <string name="wifi_search">Buscar PC</string>
     <string name="wifi_searching">Buscando…</string>
     <string name="wifi_none_found">No se encontró ningún PC. Comprueba que el modo Wi-Fi está activado o escribe la dirección abajo.</string>
@@ -70,7 +70,7 @@
     <string name="wifi_checking">Comprobando el certificado del PC…</string>
     <string name="wifi_unreachable">No se pudo contactar con el PC por TLS. ¿Está activado el modo Wi-Fi y el firewall de Windows permite SideDeck en redes Privadas?</string>
     <string name="wifi_target">PC en %1$s:%2$d</string>
-    <string name="wifi_verify">Compara esta huella con la del editor de SideDeck (Ajustes, Modo Wi-Fi):</string>
+    <string name="wifi_verify">Compara esta huella con la del editor de SideDeck (Ajustes, Conexión, Detalles técnicos):</string>
     <string name="wifi_verify_warning">Si no coinciden, no continúes.</string>
     <string name="wifi_code_label">Código y etiqueta de emparejamiento (p. ej. 123456-K7QF)</string>
     <string name="wifi_name_label">Nombre del dispositivo</string>

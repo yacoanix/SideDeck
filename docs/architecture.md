@@ -122,8 +122,8 @@ A button may have an `image`: the id of a picture stored on the PC, drawn instea
   sides (and sent again if they come back). At most 256 distinct images; further buttons keep their text
   icon. The device cannot ask for an image. The panel checks the id and the base64 PNG before building a
   `data:` URI.
-- **Cleanup.** After a successful save in the editor, files that the config no longer refers to and are older
-  than 24 h are deleted (younger ones may belong to an unsaved draft).
+- **Cleanup.** At startup, files that the config no longer refers to and are older than 24 h are deleted. Never
+  after a save: the editor can undo, which may bring a button and its picture back.
 - **Unreadable config.** If `config.json` does not parse, the defaults are used and the file is left alone.
   Before a save replaces it, it is copied to `config.corrupt-<unix time>-<n>.json` (the save fails if the
   copy cannot be written). While any such copy exists no image is deleted; remove the copies to resume
@@ -510,6 +510,7 @@ wrappers):
 | `can_undo_import` / `undo_import`    | Whether the last import can be undone / undo it.                                     |
 | `get_status`, `new_pairing_code`     | Server/adb/sensor/Wi-Fi status and a fresh pairing code.                             |
 | `take_pairing_request`               | The tray asked for a code while the window was closed (read once).                   |
+| `close_editor`                       | The closing editor has stored everything: destroy its window.                        |
 
 `save_config` differs from loading: the loader silently drops what cannot work so the app always starts, while a
 save **refuses** the whole config and returns an `AppError` that lists every problem (button ids and reasons,
@@ -523,6 +524,14 @@ The live config is a `tokio::sync::watch` channel (`AppState::config_tx`). Each 
 and the panel redraws without reloading. `adbAutoReverse`/`adbAutoOpen` are read live too, and the sensor sampler follows the `sensors` settings
 (LibreHardwareMonitor and Afterburner toggles and the LHM port) through its own `watch` channel, applied on its next tick. Revoking a device
 bumps `devices_rev`, so its open connections close immediately with code 1008 (`revoked`).
+
+The editor has no Save button (`src/lib/editor/config-store.svelte.ts`). All writes of the config share one queue,
+and each is built when its turn comes. A settings change sends the stored config with only its own fields
+replaced. Page edits are saved after each gesture, or after a pause or on leaving a field while typing; what a
+button does is applied with "Done", Enter or on leaving its form, and an incomplete button stays in the editor
+only. Undo and redo keep snapshots of the pages for the session. On close, the window is hidden, told with the
+`editor-closing` event to store what is pending, and destroyed by `close_editor` (or after 3 s). The tray's
+Quit and the exit after launching an update do the same before the app exits.
 
 In the editor a page is a grid; a button's position is its index in the page's `buttons` (row by row), so the
 editor appends to the first free cell and reorders with the arrows. Folders nest up to three levels.
