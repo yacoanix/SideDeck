@@ -111,6 +111,8 @@
     <string name="both_paired">Emparejada por USB y Wi-Fi.</string>
     <string name="wake_switch">Encender al desbloquear el PC (Wi-Fi)</string>
     <string name="wake_hint">Si SideDeck se está viendo cuando esta pantalla se apaga, sigue escuchando al PC y la enciende después de que el PC se bloquee y se desbloquee. El bloqueo de deslizar se quita; un PIN o una contraseña se siguen pidiendo. Con batería se detiene a las 2 horas.</string>
+    <string name="power_switch">Ahorrar cuando no llega la carga</string>
+    <string name="power_hint" formatted="false">Algunos puertos USB del PC dan menos de lo que gasta la pantalla. Si la batería sigue bajando durante unos minutos estando enchufada, o funciona con batería por debajo del 30 %, el panel se redibuja como mucho 10 veces por segundo en lugar de 20. Se ve un poco menos fluido; los cambios de página y el brillo no cambian. Vuelve a la normalidad cuando la batería gana carga.</string>
     <string name="wake_channel">Espera del PC</string>
     <string name="wake_notification">Esperando a que desbloquees el PC</string>
     <string name="wake_permission">Para encender esta pantalla cuando desbloquees el PC, SideDeck necesita permiso para mostrar notificaciones. Solo muestra un aviso discreto mientras espera.</string>

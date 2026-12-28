@@ -72,8 +72,13 @@ in the repository. The release workflow sets them from repository secrets, see
   override only. See _Burn-in protection and screen brightness_ in `docs/architecture.md`. In a plain browser
   the bridge does not exist and the calls are skipped.
 - **Frame rate.** The window asks for 20 fps to save CPU. A touch lifts the cap before the page sees it, and
-  `setSmoothMotion` does the same while the panel changes page by itself; it returns 600 ms after the last finger
-  and slide ended (a slide never reported as finished is cut off after 2 s).
+  `setSmoothMotion` does the same while the panel changes page by itself; it returns (to 20 fps, or 10 while saving
+  power) 600 ms after the last finger and slide ended (a slide never reported as finished is cut off after 2 s).
+- **Power saving.** Switch _Save power when the charger cannot keep up_, on by default. Every 30 s while in front
+  the app reads the battery (`PowerSaver`): plugged in but losing charge for 5 minutes (current, or the level where
+  the device reports no current), or on battery at 30 % or less, the frame cap goes to 10 fps and the page is told
+  to draw in at most ten steps a second. It goes back after a gain of 2 points, with a clearly stronger charger, when
+  full, or at 35 % on battery. Brightness is never touched. Logs: `adb logcat -s SideDeckPower`.
 - **Waking on unlock (Wi-Fi).** When the screen goes off with the panel in front, `PanelWakeService` listens for
   the PC and turns the screen on after a lock and unlock; a swipe lock is removed, a PIN is left to Android. It shows
   a quiet "Waiting for you to unlock the PC" notification, needs notifications to be allowed, and on battery gives
