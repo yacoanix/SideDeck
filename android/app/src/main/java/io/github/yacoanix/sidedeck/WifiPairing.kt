@@ -58,6 +58,9 @@ object WifiPairing {
     private fun context(trust: PinTrust): SSLContext =
         SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), SecureRandom()) }
 
+    /** A TLS context that accepts exactly the certificate with this SHA-256 and no other. */
+    internal fun pinnedContext(fingerprint: ByteArray): SSLContext = context(PinTrust(fingerprint))
+
     /**
      * Connects once and returns the SHA-256 of the certificate the server presents, without sending anything.
      * The result is only shown to the user; nothing is trusted by it. Blocking.

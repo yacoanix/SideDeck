@@ -804,13 +804,14 @@
     retryTimer = setTimeout(connect, delay);
   }
 
-  function connect() {
+  // `quiet` keeps what is on screen while the connection comes back.
+  function connect(quiet) {
     var token = bridgeToken();
     if (!token) {
       showPairing();
       return;
     }
-    setMode("offline");
+    if (quiet !== true) setMode("offline");
     var scheme = location.protocol === "https:" ? "wss://" : "ws://";
     var ws = new WebSocket(scheme + location.host + "/ws");
     socket = ws;
@@ -838,6 +839,7 @@
         ack(msg);
       } else if (msg.type === "power") {
         asleep = msg.screen === "off";
+        bridge("setPcLocked", asleep);
         refresh();
       } else if (msg.type === "state") {
         setMic(msg.micMuted === true);
@@ -857,6 +859,25 @@
       scheduleReconnect();
     };
   }
+
+  // For the Android app: with the tablet's screen off it listens for the PC itself, so the
+  // page drops its connection (keeping what it shows) until the app is back.
+  var suspended = false;
+  window.SideDeckPanel = {
+    suspend: function () {
+      if (suspended) return;
+      suspended = true;
+      clearTimeout(retryTimer);
+      var ws = socket;
+      socket = null; // its close is expected: no reconnection
+      if (ws) ws.close();
+    },
+    resume: function () {
+      if (!suspended) return;
+      suspended = false;
+      if (want !== "pair") connect(true);
+    },
+  };
 
   go(0, false);
   connect();

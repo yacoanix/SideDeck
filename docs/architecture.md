@@ -9,7 +9,7 @@
   Must stay light (target: 2021 Cortex-A53 tablet, 3 GB RAM).
 - **Android app** (`android/`, Kotlin, no dependencies): thin fullscreen WebView locked to
   the pinned `https://localhost:<port>/` (USB via `adb reverse`) or the pinned `https://<pc>:<lanPort>/` (Wi-Fi); see `android/README.md`. The panel calls
-  `window.SideDeck.setScreenOn(bool)`, `setKeepAwake(bool)` and `setBrightness(percent)` (when present), see
+  `window.SideDeck.setScreenOn(bool)`, `setKeepAwake(bool)`, `setBrightness(percent)` and `setPcLocked(bool)` (when present), see
   _Burn-in protection and screen brightness_.
 
 ## Connection
@@ -48,6 +48,12 @@ JSON messages over the WebSocket:
 | PC -> dev | `{"type":"power","screen":"on"\|"off"}` off while the Windows session is locked     |
 | PC -> dev | `{"type":"state","micMuted":true}` only when the config has a `micMute` button      |
 | PC -> dev | `{"type":"autoPage","id":"<page-id>"}` or `"id":null`, see _Automatic pages_        |
+
+A `hello` may add `"only":"power"` (the Android app waiting with its screen off, see _Waking the tablet over
+Wi-Fi_). Such a connection gets the `power` message, at once and on every change, and a WebSocket ping every 25 s,
+and nothing else; whatever it sends is discarded, so it cannot press. It is closed like any other when the device
+is revoked or the listener stops, and after 90 s without a word (not even a pong). It takes one of the 8 client
+slots. A PC that predates it ignores the field and sends everything; the app reads only `power`.
 
 `theme` is `"dark"` (neutral dark, amber accent; default), `"sport"`, `"classic"` (dimmed, for the
 night), `"classicDay"`, `"aviation"`, `"hifi"`, `"racing"`, `"scope"` or `"crt"`, from `config.json`; any other value,
@@ -425,17 +431,42 @@ a panel when the lock began. Each question is answered with two read only comman
 (`mWakefulness`) and `dumpsys window` (`mCurrentFocus`, and `showing=` of `KeyguardServiceDelegate`), whose
 output only decides yes or no.
 
-- **As the lock begins** (at once, while the screen is still on): the device counts as a panel unless it clearly
-  is not awake, shows its lock screen or has another app in front. So a tablet that was off when a UAC prompt
-  appeared (which also counts as a lock) stays off.
-- **At the unlock**: a device that is awake with no lock screen is left alone. The panel comes back by itself
-  there, and another app must not be covered.
+- **As the lock begins**: the device counts as a panel when SideDeck is its top app (`mFocusedApp` of
+  `dumpsys window`), which stays true behind the lock screen and with the screen off. So a tablet that was already
+  off, by hand or by its timeout, is woken after the unlock, and one with another app (or the launcher) on top is
+  not. A device that does not name its top app counts unless it clearly is not awake, shows its lock screen or has
+  another window focused.
+- **At the unlock**: a device that is awake with no lock screen is left alone (the panel comes back by itself
+  there), and so is one with another app on top.
 - No answer counts as "was a panel" and "needs opening", so a slow device is still brought back.
+- A UAC prompt counts as a lock too, so closing one also wakes a tablet that was off with SideDeck on top.
 - A lock, unlock and lock in quick succession keeps the reopening pending, and the lock is checked before each
   of the three commands, so none is sent once the PC is locked again. One device never has two openings at once.
-- A tablet switched off by hand during a lock that began with the panel on screen is woken too: it cannot be
-  told apart from one that timed out.
-- Wi-Fi only devices are not woken.
+- Over Wi-Fi the PC cannot wake anything: the app does it itself, see below. With both a cable and Wi-Fi mode, both
+  may act; the second finds the panel already there.
+
+### Waking the tablet over Wi-Fi
+
+Only the app can turn its screen on without a cable. `PanelWakeService` (a foreground service of type
+`connectedDevice`) runs only when the screen went off (power key or timeout) with the panel of a Wi-Fi paired PC in
+front, and the switch _Wake up when the PC is unlocked_ (on by default) is on. Meanwhile the page drops its own
+connection (`window.SideDeckPanel.suspend()`/`resume()`, keeping what it shows) and the service opens a
+`"only":"power"` one with the same pinned certificate, token, `Host` and `Origin` as the panel.
+
+- **When it wakes.** On a change from locked to unlocked, once. What the panel last heard (`setPcLocked`) counts, and
+  a lock seen before the connection dropped still counts after reconnecting; a first or repeated "unlocked" never
+  wakes, and nothing wakes while the PC is locked.
+- **How.** A short `SCREEN_BRIGHT_WAKE_LOCK | ACQUIRE_CAUSES_WAKEUP`, plus, over a swipe lock only, the activity
+  (still on top under the lock screen) sets `turnScreenOn` and `showWhenLocked`, asks Android to remove the lock and
+  clears both again. With a PIN, pattern or password the screen is only lit: the panel is never shown over it. No
+  activity is started from the background, and there is no overlay, alarm or full-screen intent.
+- **Notifications must be allowed.** Samsung does not let an app without them light the screen with a wake lock, and
+  Android lets an activity turn the screen on only once per launch. The app explains this and asks the first time
+  the Wi-Fi panel is shown, and the settings screen warns while they are off.
+- **When it stops.** The panel is back in front, the user unlocks the tablet, the PC refuses the token, or, on
+  battery, after 2 hours (counted again from each time it is unplugged). On the charger it has no limit and holds a
+  Wi-Fi lock. It holds a partial wake lock while it runs and reconnects with a backoff of 1 s to 30 s.
+- With another app or the home screen in front when the screen goes off, it does not run.
 
 ## Tray and editor window
 

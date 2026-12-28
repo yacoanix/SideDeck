@@ -103,6 +103,16 @@ class Prefs(context: Context) {
             editor.apply()
         }
 
+    /** Wi-Fi: wake the screen when the PC is unlocked, if SideDeck was showing when it went off. */
+    var wakeOnUnlock: Boolean
+        get() = prefs.getBoolean(KEY_WAKE, true)
+        set(value) = prefs.edit().putBoolean(KEY_WAKE, value).apply()
+
+    /** The notification permission is asked for once; later it is the system settings' business. */
+    var notificationsAsked: Boolean
+        get() = prefs.getBoolean(KEY_NOTIFICATIONS_ASKED, false)
+        set(value) = prefs.edit().putBoolean(KEY_NOTIFICATIONS_ASKED, value).apply()
+
     /** True once the WebView storage of older versions (which kept the USB token) has been wiped. */
     var legacyWebDataCleared: Boolean
         get() = prefs.getBoolean(KEY_LEGACY_CLEARED, false)
@@ -148,6 +158,8 @@ class Prefs(context: Context) {
         private const val KEY_USB_TOKEN = "usb_token"
         private const val KEY_LEGACY_CLEARED = "legacy_web_data_cleared"
         private const val KEY_BRIGHTNESS = "panel_brightness"
+        private const val KEY_WAKE = "wake_on_unlock"
+        private const val KEY_NOTIFICATIONS_ASKED = "notifications_asked"
         private const val SLOT_WIFI = "wifi"
         private const val SLOT_USB = "usb"
 

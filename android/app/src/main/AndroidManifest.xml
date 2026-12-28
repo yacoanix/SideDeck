@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- TLS to the PC: on loopback (adb reverse) in USB mode, on its address in Wi-Fi mode (plus UDP discovery on the local network). -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -8,6 +9,18 @@
     <!-- Only to scan the pairing QR, asked when "Scan QR" is tapped. Without a camera or the permission,
          the code is typed instead, so nothing here is required. -->
     <uses-permission android:name="android.permission.CAMERA" />
+
+    <!-- Wake on unlock (Wi-Fi), see PanelWakeService: a foreground service of type connectedDevice (which
+         requires CHANGE_NETWORK_STATE or one of its siblings), wake locks, lighting the screen and, optionally,
+         showing the service's notification. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission
+        android:name="android.permission.TURN_SCREEN_ON"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
@@ -49,6 +62,11 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity-alias>
+
+        <service
+            android:name=".PanelWakeService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
 
         <activity
             android:name=".WifiSetupActivity"

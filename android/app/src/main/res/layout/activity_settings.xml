@@ -145,6 +145,33 @@
                 android:text="@string/wifi_forget" />
         </LinearLayout>
 
+        <Switch
+            android:id="@+id/wake_switch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/wake_switch"
+            tools:ignore="UseSwitchCompatOrMaterialXml"
+            xmlns:tools="http://schemas.android.com/tools" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/wake_hint"
+            android:textColor="#9AA0A6"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/wake_blocked"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
+            android:text="@string/wake_blocked"
+            android:textColor="#F9AB00"
+            android:textSize="13sp"
+            android:visibility="gone" />
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
