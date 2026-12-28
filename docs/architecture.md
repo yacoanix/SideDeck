@@ -439,7 +439,6 @@ output only decides yes or no.
 - **At the unlock**: a device that is awake with no lock screen is left alone (the panel comes back by itself
   there), and so is one with another app on top.
 - No answer counts as "was a panel" and "needs opening", so a slow device is still brought back.
-- A UAC prompt counts as a lock too, so closing one also wakes a tablet that was off with SideDeck on top.
 - A lock, unlock and lock in quick succession keeps the reopening pending, and the lock is checked before each
   of the three commands, so none is sent once the PC is locked again. One device never has two openings at once.
 - Over Wi-Fi the PC cannot wake anything: the app does it itself, see below. With both a cable and Wi-Fi mode, both
@@ -540,9 +539,10 @@ editor appends to the first free cell and reorders with the arrows. Folders nest
 
 Every second the PC runs two probes (no admin, no hidden window): the session lock flag
 (`WTSQuerySessionInformationW`, `WTSSessionInfoEx`) and the name of the input desktop (`OpenInputDesktop` +
-`GetUserObjectInformationW(UOI_NAME)`). It counts as locked when the flag says so (the clock/picture lock screen
-keeps the desktop as `Default`) or the desktop is not `Default` (credential prompt, UAC, screen saver); if the flag
-is unknown the desktop decides alone. While locked the `power` message says `off` and the panel goes black and
+`GetUserObjectInformationW(UOI_NAME)`). The flag alone decides whenever Windows gives it: it reads locked from the
+clock screen, through the password prompt, until the user signs in. Only when it is unknown does the desktop decide
+(anything but `Default` counts as locked). So a UAC prompt is not a lock, and **a screen saver that does not lock no
+longer blackens the panel**. While locked the `power` message says `off` and the panel goes black and
 dims. The first probe runs before anything listens, so starting with the PC locked never looks unlocked.
 
 ## Security model (summary)

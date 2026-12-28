@@ -126,6 +126,7 @@
         onchange={(e) => store.change("discovery", { discovery: e.currentTarget.checked })}
       />
     </SettingRow>
+    <p class="hint">{t("settings.wifi.wake")}</p>
   {/if}
 </div>
 
