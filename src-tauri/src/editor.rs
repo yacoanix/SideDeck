@@ -8,6 +8,8 @@ use crate::actions::keys;
 use crate::config::{self, Config};
 use crate::error::{AppError, Result};
 use crate::images;
+use crate::presence::{Connection, Transport};
+use crate::security::devices::typed_name;
 use crate::state::{AppState, lock};
 use serde::Serialize;
 
@@ -19,6 +21,9 @@ pub struct DeviceInfo {
     pub name: String,
     pub created_at: u64,
     pub last_seen: u64,
+    pub last_transport: Option<Transport>,
+    /// Set while the device is connected.
+    pub connection: Option<Connection>,
 }
 
 /// Outcome of checking a key combo.
@@ -100,6 +105,8 @@ pub fn list_devices(state: &AppState) -> Vec<DeviceInfo> {
             name: d.name.clone(),
             created_at: d.created_at,
             last_seen: d.last_seen,
+            last_transport: d.last_transport,
+            connection: state.presence.of(&d.id),
         })
         .collect()
 }
@@ -111,6 +118,18 @@ fn valid_device_id(id: &str) -> bool {
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
+/// Gives a paired device the name the user typed. Devices cannot do this.
+pub fn rename_device(state: &AppState, id: &str, name: &str) -> Result<()> {
+    if !valid_device_id(id) {
+        return Err(AppError::Input("invalid device id".into()));
+    }
+    let name = typed_name(name).ok_or_else(|| AppError::Input("invalid device name".into()))?;
+    if !lock(&state.devices).rename(id, name)? {
+        return Err(AppError::Input("the device is not paired".into()));
+    }
+    Ok(())
 }
 
 /// Revokes a device: its token stops working at once and its open connections are closed.

@@ -30,7 +30,7 @@ describe("i18n", () => {
 
   it("formats placeholders and keeps unknown ones", () => {
     expect(format("a {x} b {y}", { x: 1 })).toBe("a 1 b {y}");
-    expect(translate("en", "pairing.expires", { seconds: 90 })).toBe("Expires in 90 s");
-    expect(translate("es", "pairing.expires", { seconds: 90 })).toBe("Caduca en 90 s");
+    expect(translate("en", "pairing.expires", { time: "1:30" })).toBe("The code expires in 1:30");
+    expect(translate("es", "pairing.expires", { time: "1:30" })).toBe("El código caduca en 1:30");
   });
 });

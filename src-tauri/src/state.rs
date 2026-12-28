@@ -6,6 +6,7 @@ use crate::config::{Config, SensorsConfig};
 use crate::error::Result;
 use crate::lan::LanStatus;
 use crate::lan::tls::{self, TlsIdentity};
+use crate::presence::Presence;
 use crate::security::devices::DeviceStore;
 use crate::security::pairing::Pairing;
 use crate::sensors::Snapshot;
@@ -56,6 +57,8 @@ pub struct AppState {
     pub auto_page: watch::Sender<Option<String>>,
     pub pairing: Mutex<Pairing>,
     pub devices: Mutex<DeviceStore>,
+    /// Devices with a live connection, for the editor.
+    pub presence: Presence,
     pub sensors: watch::Receiver<Option<Arc<Snapshot>>>,
     pub runtime: Mutex<RuntimeStatus>,
     pub ws_slots: Arc<Semaphore>,
@@ -109,6 +112,7 @@ impl AppState {
             auto_page: watch::channel(None).0,
             pairing: Mutex::new(Pairing::default()),
             devices: Mutex::new(devices),
+            presence: Presence::default(),
             sensors,
             runtime: Mutex::new(RuntimeStatus::default()),
             ws_slots: Arc::new(Semaphore::new(MAX_WS_CLIENTS)),

@@ -150,7 +150,7 @@ pub fn set_lan(state: State<'_, Arc<AppState>>, enabled: bool, discovery: bool) 
     editor::set_lan(&state, enabled, discovery)
 }
 
-/// Paired devices (name and dates only).
+/// Paired devices: name, dates and how each is connected. Never token hashes.
 #[tauri::command]
 pub fn list_devices(state: State<'_, Arc<AppState>>) -> Vec<DeviceInfo> {
     editor::list_devices(&state)
@@ -160,6 +160,20 @@ pub fn list_devices(state: State<'_, Arc<AppState>>) -> Vec<DeviceInfo> {
 #[tauri::command]
 pub fn revoke_device(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
     editor::revoke_device(&state, &id)
+}
+
+/// Renames a paired device. Only the editor window may ask.
+#[tauri::command]
+pub fn rename_device(
+    window: tauri::WebviewWindow,
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    name: String,
+) -> Result<()> {
+    if window.label() != tray::EDITOR_LABEL {
+        return Err(AppError::Input("only the editor may rename devices".into()));
+    }
+    editor::rename_device(&state, &id, &name)
 }
 
 /// Names the key table accepts, for the combo builder.
