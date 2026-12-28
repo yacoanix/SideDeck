@@ -82,3 +82,21 @@ Options that change what is seen, **not applied** (one run each, on top of the c
 | Dark needle on a layer of its own (bitmap, as themed) | 126 at 57 fps | 151 at 58 fps |
 
 Not verified: the gain inside the app's own WebView at 20 fps.
+
+### Small moves in steps, and power saving
+
+A change of 16 device pixels (or digits) or less is now written in up to 16 steps instead of being
+animated on every frame. Measured on the tablet with a throwaway copy of the app (its own
+`applicationId`) against a mock PC, dark theme, one 60 s run each, percentage of one core for app plus
+WebView renderer and frames per second. **The system gave that copy a 60 fps override although its
+window asked for 20** (the installed app does get 20), so compare the columns with each other; the
+figures at 20 fps are not measured.
+
+| Recording                       | Before    | Steps     | Steps and power saving |
+| ------------------------------- | --------- | --------- | ---------------------- |
+| Quiet, clock readings jittering | 194 at 60 | 130 at 27 | 72 at 10               |
+| Quiet, steady clock readings    | 176 at 60 | 45 at 6   | 53 at 7                |
+| Gaming                          | 224 at 60 | 163 at 38 | 89 at 10               |
+
+Before measuring, check `adb logcat -b events` for a system app that keeps crashing and restarting:
+it costs far more than the panel and hides what a change gains.
