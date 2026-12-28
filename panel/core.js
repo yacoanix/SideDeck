@@ -13,6 +13,7 @@
     numFps: 30, // upper bound of the shared counter loop (the Android app renders at 20 fps)
     emaAlpha: 0.5, // data smoothing of numeric sensors (1 = off)
     ease: "linear", // "linear" or "ease-out", for the transitions and the rolling numbers
+    saving: false, // the app reports that the charger cannot keep up: fewer writes per second
   };
   /* The three animation modes the PC config offers ("animation" in the layout message). */
   var ANIMATIONS = {
@@ -303,6 +304,99 @@
     return length > 0 ? 1 / length : 0;
   }
 
+  /* ---- small changes in steps ------------------------------------------------------------ */
+
+  /* Every frame costs the tablet the same CPU however little it changes, and a continuous
+   * animation draws one per screen refresh for its whole second. A change of only a few device
+   * pixels (or digits) is instead written that many times, each one a visible step. Both lists
+   * are spaced so that the writes of different elements fall on the same instants. */
+  var STEPS = [1, 2, 4, 8, 16];
+  var SAVING_STEPS = [1, 2, 5, 10]; // power saving: at most ten frames a second
+  /* The writes for a change of `units` pixels or digits; 0 means "animate it continuously". */
+  function stepsFor(settings, units) {
+    if (!(settings.animMs > 0)) return 0;
+    if (!settings.saving && settings.ease !== "linear") return 0; // "smooth" keeps its curve
+    var list = settings.saving ? SAVING_STEPS : STEPS;
+    for (var i = 0; i < list.length; i++) if (units <= list[i] + 1e-6) return list[i];
+    return settings.saving ? list[list.length - 1] : 0;
+  }
+
+  var BATCH_MS = 30; // moves started this close together share their instants
+  var EARLY_MS = 4; // a timer that fires this much early still counts
+
+  /* Writes stepped changes on one shared timer, which only runs while a write is due. A job
+   * belongs to an `owner`; a new one replaces it. `later`, `cancel` and `clock` are injected so
+   * the tests can drive time by hand. */
+  function makeStepper(settings, later, cancel, clock) {
+    var jobs = [];
+    var timer = null;
+    var due = Infinity;
+    var batch = -1e9;
+
+    function when(job) {
+      return job.t0 + (job.k * job.dur) / job.n;
+    }
+    function progress(job) {
+      return easeOf(job.ease, job.k / job.n);
+    }
+    function stop(owner) {
+      for (var i = jobs.length - 1; i >= 0; i--) if (jobs[i].owner === owner) jobs.splice(i, 1);
+    }
+    function schedule() {
+      var next = Infinity;
+      for (var i = 0; i < jobs.length; i++) next = Math.min(next, when(jobs[i]));
+      if (next === due) return;
+      if (timer !== null) cancel(timer);
+      due = next;
+      timer = next === Infinity ? null : later(tick, Math.max(0, next - clock()));
+    }
+    function tick() {
+      timer = null;
+      due = Infinity;
+      var now = clock() + EARLY_MS;
+      for (var i = jobs.length - 1; i >= 0; i--) {
+        var job = jobs[i];
+        var k = job.k;
+        while (job.k < job.n && now >= when(job)) job.k++;
+        if (job.k !== k) job.run(progress(job));
+        if (job.k >= job.n) jobs.splice(i, 1);
+      }
+      schedule();
+    }
+
+    return {
+      /* Calls `run(progress)` `n` times over one animation, the first one right away. */
+      move: function (owner, n, run) {
+        stop(owner);
+        var now = clock();
+        if (now - batch > BATCH_MS) batch = now;
+        var job = {
+          owner: owner,
+          n: n,
+          k: 1,
+          t0: batch,
+          dur: settings.animMs,
+          ease: settings.ease,
+          run: run,
+        };
+        run(progress(job));
+        if (n > 1) jobs.push(job);
+        schedule();
+      },
+      stop: function (owner) {
+        stop(owner);
+        schedule();
+      },
+      clear: function () {
+        jobs.length = 0;
+        schedule();
+      },
+      pending: function () {
+        return jobs.length;
+      },
+    };
+  }
+
   /* ---- number formatting and rolling counters -------------------------------------------- */
 
   function fmt(v, dec) {
@@ -321,8 +415,9 @@
   /* The rolling numbers. A counter owns a text node (anything with `nodeValue`); the manager
    * owns ONE frame loop that runs only while counters are in flight and is capped at
    * `settings.numFps`. Text is written only when the shown string changes. `raf` and `clock`
-   * are injected so the tests can drive time by hand. */
-  function makeCounters(settings, raf, clock) {
+   * are injected so the tests can drive time by hand. With a `stepper`, a roll of only a few
+   * digits is written in steps on its timer instead. */
+  function makeCounters(settings, raf, clock, stepper) {
     var active = [];
     var pending = 0;
     var last = -1e9;
@@ -339,6 +434,22 @@
     function stop(c) {
       var at = active.indexOf(c);
       if (at >= 0) active.splice(at, 1);
+      if (stepper) stepper.stop(c);
+    }
+    /* Rolls `c` in steps if it moves few enough digits. */
+    function inSteps(c, v) {
+      if (!stepper || !isNum(c.cur)) return false;
+      var scale = Math.pow(10, c.dec);
+      var n = stepsFor(settings, Math.abs(Math.round(v * scale) - Math.round(c.cur * scale)) || 1);
+      if (!n) return false;
+      stop(c);
+      var from = c.cur;
+      c.to = v;
+      stepper.move(c, n, function (p) {
+        c.cur = from + (v - from) * p;
+        show(c);
+      });
+      return true;
     }
     function frame(t) {
       pending = 0;
@@ -397,15 +508,18 @@
           if (active.indexOf(c) < 0) show(c); // only the suffix may have changed
           return;
         }
+        if (inSteps(c, v)) return;
+        stop(c);
         c.from = c.cur;
         c.to = v;
         c.t0 = clock();
-        if (active.indexOf(c) < 0) active.push(c);
+        active.push(c);
         if (!pending) pending = raf(frame);
       },
       /* Forget every counter in flight (the layout was rebuilt). */
       clear: function () {
         active.length = 0;
+        if (stepper) stepper.clear();
       },
       inFlight: function () {
         return active.length;
@@ -663,6 +777,8 @@
     follow: follow,
     turnStep: turnStep,
     lengthStep: lengthStep,
+    stepsFor: stepsFor,
+    makeStepper: makeStepper,
     makeCounters: makeCounters,
     frac: frac,
     zoneOf: zoneOf,

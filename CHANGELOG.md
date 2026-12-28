@@ -3,6 +3,16 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the project uses [SemVer](https://semver.org/).
 
+## [0.1.0-beta.8] - 2026-12-28
+
+### Features
+
+- **editor**: Redesign the devices tab around device cards (#86)
+
+### Performance
+
+- **panel**: Draw fewer frames and save power when losing charge (#87)
+
 ## [0.1.0-beta.7] - 2026-12-28
 
 ### Features

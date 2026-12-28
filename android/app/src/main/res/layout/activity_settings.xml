@@ -172,6 +172,22 @@
             android:textSize="13sp"
             android:visibility="gone" />
 
+        <Switch
+            android:id="@+id/power_switch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="@string/power_switch"
+            tools:ignore="UseSwitchCompatOrMaterialXml"
+            xmlns:tools="http://schemas.android.com/tools" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/power_hint"
+            android:textColor="#9AA0A6"
+            android:textSize="13sp" />
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

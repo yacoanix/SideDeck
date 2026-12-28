@@ -119,7 +119,7 @@ app del PC se actualiza cuando se lo pides; para actualizar la de Android, insta
    de Google y añade su carpeta al `PATH` (no hace falta si ya tienes el SDK de Android); reinicia SideDeck.
 2. En la tablet, activa las Opciones de desarrollador y la **Depuración USB**.
 3. Conecta el cable y acepta la autorización de tu PC.
-4. En el editor, genera un código de emparejamiento y escanea el QR que aparece con él ("Escanear QR" en la
+4. En la pestaña **Dispositivos** del editor pulsa **Añadir dispositivo** y escanea el QR que aparece ("Escanear QR" en la
    app) o escribe el código en la tablet.
 
 Para que la tablet se encienda y abra SideDeck sola al conectarla, activa **Encender el dispositivo y abrir
@@ -134,8 +134,8 @@ que actives **Desactivar el tiempo límite de autorización de adb** en Opciones
 ### Wi-Fi
 
 No hacen falta Opciones de desarrollador. La red del PC debe estar configurada como **Privada** en
-Windows. Activa el modo Wi-Fi en el editor, genera un código de emparejamiento y escanea el QR que
-aparece con él ("Escanear QR" en la app) o escribe el código en la tablet. Al escribirlo, la tablet
+Windows. Activa el modo Wi-Fi en el editor, pulsa **Añadir dispositivo** en la pestaña **Dispositivos** y escanea el QR que
+aparece ("Escanear QR" en la app) o escribe el código en la tablet. Al escribirlo, la tablet
 comprueba la huella del certificado del PC antes de fiarse; compárala con la que muestra el editor.
 Un solo escaneo empareja USB y Wi-Fi cuando ambos funcionan en ese momento.
 

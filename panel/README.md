@@ -33,6 +33,12 @@ Frames are what costs CPU on the tablet (see "Render cost" in `docs/device-testi
   The pixel size is measured once per layout (`calibrate`, called from `fitAll`).
 - A number only rolls when its text changes, and the roll loop ends as soon as the text reads like
   the target.
+- A change of 16 pixels (or digits) or less is not animated on every frame: it is written in 1, 2,
+  4, 8 or 16 steps of about one pixel each, on one shared timer, so different elements change in the
+  same frames (`stepsFor` and `makeStepper` in `core.js`). Longer moves use the CSS transition or the
+  rolling loop. The "smooth" mode keeps its curve.
+- Power saving (`SideDeckPanel.setPowerSaving`, asked for by the Android app) writes every change in
+  at most ten steps a second. Page slides are not affected.
 - Cards clip with `clip-path`, not with `overflow: hidden`: a rounded clip around the animating
   bar tracks costs an extra GPU pass per card and frame. Check the GPU cost on the tablet before
   nesting rounded clips around anything that animates.

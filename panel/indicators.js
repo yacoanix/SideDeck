@@ -18,14 +18,27 @@
   var SHIFT_LIGHTS = 16;
 
   var S = C.STRINGS.en;
+  function now() {
+    return root.performance.now();
+  }
+  // Small changes of needles, bars and numbers are written in a few steps (see core.js).
+  var stepper = C.makeStepper(
+    C.SETTINGS,
+    function (f, ms) {
+      return root.setTimeout(f, ms);
+    },
+    function (id) {
+      root.clearTimeout(id);
+    },
+    now,
+  );
   var counters = C.makeCounters(
     C.SETTINGS,
     function (f) {
       return root.requestAnimationFrame(f);
     },
-    function () {
-      return root.performance.now();
-    },
+    now,
+    stepper,
   );
 
   /* ---- tiny DOM helpers --------------------------------------------------------------------- */
@@ -57,6 +70,44 @@
     var r = node.getBoundingClientRect();
     return { w: r.width * dpr, h: r.height * dpr, side: Math.min(r.width, r.height) * dpr };
   }
+  /* The pixels between two values when `step` is one of them; unknown counts as very many. */
+  function unitsOf(from, to, step) {
+    return from !== null && step > 0 ? Math.abs(to - from) / step : Infinity;
+  }
+  /* Takes the style `prop` of `node` to `to`, `units` device pixels away; `css` writes a value.
+   * A long way is left to the CSS transition; a short one is written pixel by pixel, so that no
+   * frame is drawn in between. `node._v` is what the node was last told to show. */
+  function glide(node, prop, css, to, units) {
+    var from = node._v;
+    var n = typeof from === "number" ? C.stepsFor(C.SETTINGS, units) : 0;
+    if (!n) {
+      stepper.stop(node);
+      node._v = to;
+      if (node._held) {
+        node._held = false;
+        node.style.transition = "";
+      }
+      node.style[prop] = css(to);
+      return;
+    }
+    if (!node._held) {
+      node._held = true;
+      node.style.transition = "none";
+    }
+    stepper.move(node, n, function (p) {
+      node._v = from + (to - from) * p;
+      node.style[prop] = css(node._v);
+    });
+  }
+  function rotate(deg) {
+    return "rotate(" + deg.toFixed(1) + "deg)";
+  }
+  function scaleY(share) {
+    return "scaleY(" + share.toFixed(3) + ")";
+  }
+  function dashOffset(share) {
+    return (100 - share * 100).toFixed(1);
+  }
   function suffix(unit) {
     return unit ? " " + unit : "";
   }
@@ -87,13 +138,18 @@
 
   /* Fills a bar track to `share` (0..1). The oscilloscope slides the fill in, so that the bright
    * edge of its beam keeps its thickness; every other theme stretches it. */
-  function fillTo(fill, look, vertical, share) {
-    if (look !== "scope") {
-      fill.style.transform = (vertical ? "scaleY(" : "scaleX(") + share.toFixed(3) + ")";
-      return;
-    }
-    var rest = ((1 - share) * 100).toFixed(1);
-    fill.style.transform = vertical ? "translateY(" + rest + "%)" : "translateX(-" + rest + "%)";
+  function fillTo(fill, look, vertical, share, units) {
+    glide(
+      fill,
+      "transform",
+      function (s) {
+        if (look !== "scope") return (vertical ? "scaleY(" : "scaleX(") + s.toFixed(3) + ")";
+        var rest = ((1 - s) * 100).toFixed(1);
+        return vertical ? "translateY(" + rest + "%)" : "translateX(-" + rest + "%)";
+      },
+      share,
+      units,
+    );
   }
 
   /* A minute of history of one sensor on a strip `w` x `h`, scaled to its own recent values (at
@@ -205,6 +261,7 @@
     }
     var nd = svg("g", { class: "nd" }, dial);
     nd.style.transform = "rotate(" + C.needleAngle(0) + "deg)";
+    nd._v = C.needleAngle(0);
     svg("polygon", { points: "90,95.1 " + (100 + r - 12) + ",100 90,104.9" }, nd);
     svg("circle", { class: "hub", cx: "100", cy: "100", r: "7" }, dial);
     var vt = svg("text", { class: "vt", x: "100", y: mode === "mini" ? "193" : "170" }, dial);
@@ -242,8 +299,8 @@
         var v = ctx.v[e.sensor];
         var angle = C.follow(lastAngle, C.needleAngle(C.frac(v, e.min, e.max)), angleStep);
         if (angle !== lastAngle) {
+          glide(nd, "transform", rotate, angle, unitsOf(lastAngle, angle, angleStep));
           lastAngle = angle;
-          nd.style.transform = "rotate(" + angle.toFixed(1) + "deg)";
         }
         counters.set(valueCounter, v, undefined, ctx.snap);
         setZone(vt, "vt", C.zoneOf(v, warnAt, redAt));
@@ -252,11 +309,11 @@
         var load = ctx.v[loadId];
         var lf = C.follow(lastLoad, C.frac(load, 0, 100), loadStep);
         if (lf !== lastLoad) {
+          var px = unitsOf(lastLoad, lf, loadStep);
           lastLoad = lf;
-          var off = (100 - lf * 100).toFixed(1);
-          if (sideFill) sideFill.style.transform = "scaleY(" + lf.toFixed(3) + ")";
-          if (arcFill) arcFill.style.strokeDashoffset = off;
-          if (miniFill) miniFill.style.strokeDashoffset = off;
+          if (sideFill) glide(sideFill, "transform", scaleY, lf, px);
+          if (arcFill) glide(arcFill, "strokeDashoffset", dashOffset, lf, px);
+          if (miniFill) glide(miniFill, "strokeDashoffset", dashOffset, lf, px);
         }
         if (sideCounter) counters.set(sideCounter, load, undefined, ctx.snap);
         if (miniCounter) counters.set(miniCounter, load, undefined, ctx.snap);
@@ -391,6 +448,7 @@
     var angleStep = 0;
     var loadStep = 0;
     turn.style.transform = "rotate(" + lastAngle.toFixed(1) + "deg)";
+    turn._v = lastAngle;
 
     return {
       node: node,
@@ -428,8 +486,8 @@
         var target = plan.angleAt(typeof v === "number" ? v : e.min);
         var angle = C.follow(lastAngle, target, angleStep);
         if (angle !== lastAngle) {
+          glide(turn, "transform", rotate, angle, unitsOf(lastAngle, angle, angleStep));
           lastAngle = angle;
-          turn.style.transform = "rotate(" + angle.toFixed(1) + "deg)";
         }
         counters.set(valueCounter, v, undefined, ctx.snap);
         setZone(valueNode, valueBase, C.zoneOf(v, e.warnFrom, e.redFrom));
@@ -442,8 +500,8 @@
         if (lightLoad) lightLoad(C.ledsLit(lf, lightCount));
         var scale = sideFill ? C.follow(lastScale, lf, loadStep) : lastScale;
         if (scale !== lastScale) {
+          fillTo(sideFill, theme, true, scale, unitsOf(lastScale, scale, loadStep));
           lastScale = scale;
-          fillTo(sideFill, theme, true, scale);
         }
         if (sideCounter) counters.set(sideCounter, load, undefined, ctx.snap);
         if (stripCounter) counters.set(stripCounter, load, undefined, ctx.snap);
@@ -513,8 +571,9 @@
         }
         var share = C.follow(lastShare, f, shareStep);
         if (share !== lastShare) {
+          var px = unitsOf(lastShare, share, shareStep);
+          glide(fill, "strokeDashoffset", dashOffset, share, px);
           lastShare = share;
-          fill.style.strokeDashoffset = (100 - share * 100).toFixed(1);
         }
         setZone(fill, "fl", zone);
       },
@@ -698,8 +757,8 @@
         var mx = maxOf(e, ctx);
         var scale = C.follow(lastScale, C.frac(v, e.min, mx), scaleStep);
         if (scale !== lastScale) {
+          fillTo(fill, theme, vertical, scale, unitsOf(lastScale, scale, scaleStep));
           lastScale = scale;
-          fillTo(fill, theme, vertical, scale);
         }
         setZone(fill, "", C.zoneOf(v, e.warnFrom, e.redFrom));
         if (mx !== lastMax) {
@@ -791,15 +850,11 @@
             sum += v;
             seen++;
           }
-          var pct = C.follow(
-            lastPct[i],
-            Math.round(C.frac(v, e.min, e.max) * 100),
-            100 * C.lengthStep(gridHeight / rows),
-          );
+          var step = 100 * C.lengthStep(gridHeight / rows);
+          var pct = C.follow(lastPct[i], Math.round(C.frac(v, e.min, e.max) * 100), step);
           if (pct !== lastPct[i]) {
+            fillTo(bars[i], theme, true, pct / 100, unitsOf(lastPct[i], pct, step));
             lastPct[i] = pct;
-            if (theme === "scope") fillTo(bars[i], theme, true, pct / 100);
-            else bars[i].style.transform = "scaleY(" + pct / 100 + ")";
           }
           var zone = C.zoneOf(v, e.warnFrom, e.redFrom);
           if (zone !== lastZone[i]) {
@@ -919,6 +974,10 @@
     build: build,
     fitAll: fitAll,
     counters: counters,
+    /* Power saving, asked for by the Android app: every change in steps, ten a second at most. */
+    setPowerSaving: function (on) {
+      C.SETTINGS.saving = on === true;
+    },
     setStrings: function (strings) {
       S = strings;
     },

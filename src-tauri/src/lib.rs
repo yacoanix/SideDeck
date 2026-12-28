@@ -14,6 +14,7 @@ pub mod error;
 pub mod images;
 pub mod lan;
 pub mod layout;
+pub mod presence;
 pub mod security;
 pub mod sensors;
 pub mod server;
@@ -91,6 +92,7 @@ pub fn run() {
             commands::set_lan,
             commands::list_devices,
             commands::revoke_device,
+            commands::rename_device,
             commands::key_names,
             commands::validate_keys,
             commands::sensor_catalog,

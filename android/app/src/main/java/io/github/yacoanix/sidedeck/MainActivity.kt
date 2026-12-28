@@ -6,17 +6,20 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.KeyguardManager
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.http.SslCertificate
 import android.net.http.SslError
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.util.Log
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -50,7 +53,18 @@ class MainActivity : Activity() {
 
     private lateinit var pairButton: View
 
-    /** Full display rate while a finger or a page is moving, [MAX_FRAME_RATE] the rest of the time. */
+    /** Draws less often when the charger cannot keep up (see [PowerSaver]); the setting can turn it off. */
+    private val saver = PowerSaver()
+    private var saving = false
+    private var boosted = false
+    private val checkPower = object : Runnable {
+        override fun run() {
+            updatePowerSaving()
+            handler.postDelayed(this, PowerSaver.SAMPLE_MS)
+        }
+    }
+
+    /** Full display rate while a finger or a page is moving, [frameRate] the rest of the time. */
     private val frameBoost = FrameBoost(
         object : FrameBoost.Timer {
             override fun schedule(task: Runnable, delayMs: Long) {
@@ -61,7 +75,10 @@ class MainActivity : Activity() {
                 handler.removeCallbacks(task)
             }
         },
-    ) { boosted -> applyFrameRate(if (boosted) FULL_FRAME_RATE else MAX_FRAME_RATE) }
+    ) { on ->
+        boosted = on
+        applyFrameRate(frameRate())
+    }
 
     /** What the WebView was last told to load: `usb:...`, `wifi:...` or `setup`. */
     private var loadedKey = ""
@@ -151,7 +168,7 @@ class MainActivity : Activity() {
         // The WebView costs roughly a fixed amount of CPU per rendered frame on weak SoCs, whatever the page draws.
         // Asking for a lower render rate makes the system throttle our vsync (also on 60 Hz-only displays).
         // This also limits the panel's own animation loop, whatever its cap. [frameBoost] lifts it while pages move.
-        applyFrameRate(MAX_FRAME_RATE)
+        applyFrameRate(frameRate())
 
         WebView.setWebContentsDebuggingEnabled(applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
         web.settings.apply {
@@ -196,7 +213,9 @@ class MainActivity : Activity() {
         hideSystemUi()
         handler.removeCallbacks(shift)
         handler.postDelayed(shift, applyShift())
-        panelScript("resume")
+        handler.removeCallbacks(checkPower)
+        checkPower.run() // also picks up a change of the setting
+        panelScript("resume()")
         if (waking) {
             dismissKeyguard()
         } else if (powerManager().isInteractive && !keyguardManager().isKeyguardLocked) {
@@ -211,6 +230,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         handler.removeCallbacks(shift)
+        handler.removeCallbacks(checkPower)
         handler.removeCallbacks(retry)
         handler.removeCallbacks(openSettings)
         frameBoost.reset()
@@ -228,7 +248,7 @@ class MainActivity : Activity() {
     override fun onStop() {
         super.onStop()
         if (PanelWakeService.isRunning) {
-            panelScript("suspend")
+            panelScript("suspend()")
             return
         }
         val listen = ListenPolicy.shouldStart(
@@ -238,7 +258,7 @@ class MainActivity : Activity() {
             leaving = isFinishing || isChangingConfigurations,
             sincePauseMs = SystemClock.elapsedRealtime() - pausedAt,
         )
-        if (listen && PanelWakeService.start(this, pcLocked)) panelScript("suspend")
+        if (listen && PanelWakeService.start(this, pcLocked)) panelScript("suspend()")
     }
 
     override fun onDestroy() {
@@ -259,10 +279,44 @@ class MainActivity : Activity() {
 
     private fun keyguardManager() = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
 
-    /** `window.SideDeckPanel.<call>()` on the panel page; nothing on a page (older PCs) that lacks it. */
+    /** `window.SideDeckPanel.<call>` on the panel page; nothing on a page (older PCs) that lacks the function. */
     private fun panelScript(call: String) {
         if (!isPanelUrl(android.net.Uri.parse(web.url ?: return))) return
-        web.evaluateJavascript("window.SideDeckPanel&&window.SideDeckPanel.$call()", null)
+        val name = call.substringBefore('(')
+        web.evaluateJavascript("window.SideDeckPanel&&window.SideDeckPanel.$name&&window.SideDeckPanel.$call", null)
+    }
+
+    private fun frameRate() = when {
+        boosted -> FULL_FRAME_RATE
+        saving -> SAVING_FRAME_RATE
+        else -> MAX_FRAME_RATE
+    }
+
+    /** Reads the battery and, when the answer changes, tells the window and the page. Never the brightness. */
+    private fun updatePowerSaving() {
+        val on = saver.add(readBattery() ?: return) && prefs.powerSaving
+        if (on == saving) return
+        saving = on
+        Log.i("SideDeckPower", "power saving ${if (on) "on" else "off"}")
+        applyFrameRate(frameRate())
+        panelScript("setPowerSaving($on)")
+    }
+
+    private fun readBattery(): BatteryReading? {
+        // The last battery broadcast is sticky: no receiver stays registered.
+        val state = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return null
+        val level = state.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = state.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+        if (level < 0 || scale <= 0) return null
+        val current = (getSystemService(BATTERY_SERVICE) as BatteryManager)
+            .getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+        return BatteryReading(
+            timeMs = SystemClock.elapsedRealtime(),
+            plugged = state.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0),
+            percent = level * 100 / scale,
+            full = state.getIntExtra(BatteryManager.EXTRA_STATUS, -1) == BatteryManager.BATTERY_STATUS_FULL,
+            currentRaw = current.takeIf { it != Int.MIN_VALUE },
+        )
     }
 
     /**
@@ -561,6 +615,7 @@ class MainActivity : Activity() {
             if (!PanelOrigin.shouldShowPanel(page.target != null, failed, url)) return
             retryDelay = RETRY_MIN_MS
             showPanel()
+            if (saving) panelScript("setPowerSaving(true)")
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -659,6 +714,7 @@ class MainActivity : Activity() {
     private companion object {
         const val KEY_SETUP = "setup"
         const val MAX_FRAME_RATE = 20f
+        const val SAVING_FRAME_RATE = 10f
         const val FULL_FRAME_RATE = 0f
         const val RETRY_MIN_MS = 1_000L
         const val RETRY_MAX_MS = 15_000L

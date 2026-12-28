@@ -10,7 +10,8 @@
 - **Android app** (`android/`, Kotlin, no dependencies): thin fullscreen WebView locked to
   the pinned `https://localhost:<port>/` (USB via `adb reverse`) or the pinned `https://<pc>:<lanPort>/` (Wi-Fi); see `android/README.md`. The panel calls
   `window.SideDeck.setScreenOn(bool)`, `setKeepAwake(bool)`, `setBrightness(percent)` and `setPcLocked(bool)` (when present), see
-  _Burn-in protection and screen brightness_.
+  _Burn-in protection and screen brightness_. In the other direction the app calls
+  `window.SideDeckPanel.setPowerSaving(bool)` when the charger cannot keep up (see `android/README.md`).
 
 ## Connection
 
@@ -200,7 +201,7 @@ base64url(HMAC-SHA256(key = code, msg = fingerprint))` (vector in `cert_proof_kn
   lockout); the editor removes the QR when the countdown ends.
   _What it does not protect against:_ anyone who can see the screen can photograph the QR (or read the digits) and,
   if they are on the same Private network, race the user to redeem it; the user's own pairing then fails as
-  "expired or used", and the unknown entry in the Devices tab must be revoked. A QR made by someone else leads the
+  "expired or used", and the unknown entry in the Devices tab must be removed. A QR made by someone else leads the
   tablet to their PC: they get the presses and choose what the panel shows, nothing on the user's PC. Shared test
   vectors: `src-tauri/src/testdata/qr-pairing-v2.json`.
 
@@ -467,6 +468,14 @@ connection (`window.SideDeckPanel.suspend()`/`resume()`, keeping what it shows) 
   Wi-Fi lock. It holds a partial wake lock while it runs and reconnects with a backoff of 1 s to 30 s.
 - With another app or the home screen in front when the screen goes off, it does not run.
 
+## Who is connected
+
+`presence.rs` keeps one entry per authenticated WebSocket (device id, listener, full or power-only), added after
+the `hello` and removed when the connection ends, which also stores `lastSeen` and `lastTransport` in
+`devices.json`. Only the editor reads it: the Devices tab shows a device as connected, asleep and waiting for the
+PC, or last seen. A peer that vanished without closing stays listed until its socket fails. A device's name is
+set once, from the pairing request, and afterwards only by the user on the PC.
+
 ## Tray and editor window
 
 SideDeck lives in the system tray (`tray.rs`). The icon is `tray-dark.ico` on a light taskbar and
@@ -498,7 +507,8 @@ wrappers):
 | `dismiss_update`                     | "Later": hides the offer.                                                            |
 | `install_update`                     | Downloads, verifies and installs it (see Updater).                                   |
 | `save_config(config)`                | Strict validation, atomic write, live push to the panels. Returns the stored config. |
-| `list_devices` / `revoke_device(id)` | Paired devices (id, name, dates; never the hash) / revoke and disconnect one.        |
+| `list_devices` / `revoke_device(id)` | Paired devices and how each is connected (never the hash) / remove one.              |
+| `rename_device(id, name)`            | Renames one on the PC; refused when empty, too long or with invisible characters.    |
 | `key_names` / `validate_keys(combo)` | Key names of the executor's table / `{valid, invalid[]}` for a combo.                |
 | `set_lan(enabled, discovery)`        | Wi-Fi mode and discovery switches; applied at once, kept by `save_config`.           |
 | `get_autostart` / `set_autostart`    | Read or toggle the `HKCU\...\Run` entry (the tray checkbox follows).                 |
