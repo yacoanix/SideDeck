@@ -3,6 +3,14 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the project uses [SemVer](https://semver.org/).
 
+## [0.1.0-beta.7] - 2026-12-28
+
+### Features
+
+- **theme**: Use the icon green as the app accent (#81)
+- **editor**: Autosave everything and split settings in sections (#82)
+- **android**: Wake the tablet over wi-fi after the unlock (#83)
+
 ## [0.1.0-beta.6] - 2026-12-27
 
 ### Bug Fixes
