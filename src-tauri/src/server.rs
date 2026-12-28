@@ -22,6 +22,7 @@ use crate::assets;
 use crate::config::Config;
 use crate::images;
 use crate::lan::tls::TlsIdentity;
+use crate::presence::{self, Transport};
 use crate::security::cert_proof;
 use crate::security::devices::clean_name;
 use crate::security::pairing::PairError;
@@ -353,9 +354,9 @@ async fn ws_upgrade(
 ) -> Response {
     // The upgraded socket lives in its own task, outside the listener's connection set, so it
     // has to watch the listener's token itself. The loopback listener never stops.
-    let cancel = match scope {
-        Scope::Lan(lan) => lan.cancel,
-        Scope::Loopback { .. } => CancellationToken::new(),
+    let (cancel, transport) = match scope {
+        Scope::Lan(lan) => (lan.cancel, Transport::Wifi),
+        Scope::Loopback { .. } => (CancellationToken::new(), Transport::Usb),
     };
     if cancel.is_cancelled() {
         return error_response(StatusCode::SERVICE_UNAVAILABLE, "stopped");
@@ -365,7 +366,7 @@ async fn ws_upgrade(
     };
     ws.max_message_size(MAX_BODY)
         .max_frame_size(MAX_BODY)
-        .on_upgrade(move |socket| client(state, socket, permit, cancel))
+        .on_upgrade(move |socket| client(state, socket, permit, cancel, transport))
 }
 
 #[derive(Deserialize)]
@@ -670,6 +671,7 @@ async fn client(
     mut socket: WebSocket,
     _permit: OwnedSemaphorePermit,
     cancel: CancellationToken,
+    transport: Transport,
 ) {
     let auth = tokio::select! {
         auth = authenticate(&state, &mut socket) => auth,
@@ -686,6 +688,7 @@ async fn client(
         send_close(&mut socket, CLOSE_POLICY, "unauthorized").await;
         return;
     };
+    let _presence = presence::Guard::new(&state, &device_id, transport, power_only);
     if power_only {
         power_client(&state, socket, &device_id, &cancel).await;
         return;
@@ -898,6 +901,7 @@ mod tests {
     use super::*;
     use crate::config::Config;
     use crate::lan::testutil::{connect, https};
+    use crate::presence::Activity;
     use crate::security::devices::DeviceStore;
     use crate::sensors::Snapshot;
     use crate::state::MAX_WS_CLIENTS;
@@ -1500,6 +1504,30 @@ mod tests {
         // Silent from here on: dropped, and its client slot is free again.
         tokio::time::sleep(SILENCE_LIMIT * 3).await;
         assert_eq!(state.ws_slots.available_permits(), MAX_WS_CLIENTS);
+    }
+
+    #[tokio::test]
+    async fn connected_devices_are_listed_until_they_leave() {
+        let (port, state, _fp) = start().await;
+        let (id, token) = lock(&state.devices).add("Tablet", 0).unwrap();
+        let connection = || state.presence.of(&id);
+        let waiting = format!(r#"{{"type":"hello","token":"{token}","only":"power"}}"#);
+        let mut resting = ws_hello_with(port, &waiting).await;
+        next_frame(&mut resting).await;
+        assert_eq!(connection().unwrap().activity, Activity::Resting);
+        let mut panel = ws_hello(port, &token).await;
+        next_frame(&mut panel).await;
+        assert_eq!(connection().unwrap().activity, Activity::Connected);
+        assert_eq!(connection().unwrap().transport, Transport::Usb);
+        drop((panel, resting));
+        let started = Instant::now();
+        while connection().is_some() {
+            assert!(started.elapsed() < Duration::from_secs(5), "still listed");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let devices = lock(&state.devices);
+        assert_eq!(devices.list()[0].last_transport, Some(Transport::Usb));
+        assert!(devices.list()[0].last_seen > 0);
     }
 
     /// The JSON messages that arrive until the socket is quiet, closed or says Close.

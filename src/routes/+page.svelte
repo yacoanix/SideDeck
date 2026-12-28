@@ -11,11 +11,9 @@
     takePairingRequest,
   } from "#lib/api/config.ts";
   import { errorMessage } from "#lib/api/status.ts";
-  import DevicesPanel from "#lib/components/DevicesPanel.svelte";
+  import DevicesView from "#lib/components/devices/DevicesView.svelte";
   import PagesEditor from "#lib/components/PagesEditor.svelte";
-  import PairingPanel from "#lib/components/PairingPanel.svelte";
   import SettingsPanel, { type Section } from "#lib/components/SettingsPanel.svelte";
-  import StatusPanel from "#lib/components/StatusPanel.svelte";
   import UpdateBanner from "#lib/components/UpdateBanner.svelte";
   import { ConfigStore } from "#lib/editor/config-store.svelte.ts";
   import { EDITOR_ENV, type EditorEnv } from "#lib/editor/env.ts";
@@ -33,7 +31,7 @@
   let keyNames = $state<string[]>([]);
   let loadError = $state("");
   let catalog = $state<SensorInfo[]>([]);
-  let pairingRequest = $state(0);
+  let pairingWanted = $state(false);
   let topHeight = $state(0);
 
   setContext<EditorEnv>(EDITOR_ENV, {
@@ -79,7 +77,13 @@
 
   function showPairing() {
     go("devices");
-    pairingRequest += 1;
+    pairingWanted = true;
+  }
+
+  function showConnection() {
+    go("settings");
+    section = "connection";
+    window.scrollTo(0, 0);
   }
 
   async function showUpdate() {
@@ -198,9 +202,11 @@
     {#if tab === "layout"}
       <PagesEditor bind:pages={store.pages} depth={0} {linkTargets} {keyNames} />
     {:else if tab === "devices"}
-      <PairingPanel request={pairingRequest} />
-      <DevicesPanel />
-      <StatusPanel />
+      <DevicesView
+        usbWanted={store.view!.adbAutoReverse}
+        bind:wanted={pairingWanted}
+        onconnection={showConnection}
+      />
     {:else}
       <SettingsPanel {store} bind:section onreplaced={load} />
     {/if}

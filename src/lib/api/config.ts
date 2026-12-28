@@ -199,11 +199,18 @@ export interface Config {
   schemaVersion: number;
 }
 
+/** The listener a device connects through: the cable or the network. */
+export type Transport = "usb" | "wifi";
+
 export interface DeviceInfo {
   id: string;
   name: string;
   createdAt: number;
   lastSeen: number;
+  /** Of its latest connection; null until it has connected. */
+  lastTransport: Transport | null;
+  /** Null while it is not connected. "resting" is the screen-off wait for the PC unlock. */
+  connection: { activity: "connected" | "resting"; transport: Transport } | null;
 }
 
 export interface KeyCheck {
@@ -228,6 +235,11 @@ export function setLan(enabled: boolean, discovery: boolean): Promise<Config> {
 
 export function listDevices(): Promise<DeviceInfo[]> {
   return invoke<DeviceInfo[]>("list_devices");
+}
+
+/** Renames a paired device on the PC. */
+export function renameDevice(id: string, name: string): Promise<void> {
+  return invoke("rename_device", { id, name });
 }
 
 /** Revokes a paired device; resolves to whether it existed. */

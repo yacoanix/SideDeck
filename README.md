@@ -112,7 +112,7 @@ updates itself when you ask it to; to update the Android app, install the newer 
    and add its folder to `PATH` (not needed if you already have the Android SDK), then restart SideDeck.
 2. On the tablet, enable Developer options and turn on **USB debugging**.
 3. Connect the cable and accept the authorization prompt for your PC.
-4. In the editor, generate a pairing code, then scan the QR shown with it ("Scan QR" in the app) or type the
+4. In the editor's **Devices** tab press **Add device**, then scan the QR shown with it ("Scan QR" in the app) or type the
    code on the tablet.
 
 To have the tablet turn on and open SideDeck by itself when it is connected, turn on **Turn on the device and
@@ -126,7 +126,7 @@ your own PC. Android also revokes these authorizations after about 7 days unless
 ### Wi-Fi
 
 No Developer options needed. The PC's network must be set to **Private** in Windows. Turn on Wi-Fi mode in the
-editor, generate a pairing code, then scan the QR shown with it ("Scan QR" in the app) or type the
+editor, press **Add device** in the **Devices** tab, then scan the QR it shows ("Scan QR" in the app) or type the
 code on the tablet. When typing it, the tablet checks the certificate
 fingerprint of the PC before trusting it; compare it with the one shown in the editor. One scan pairs
 both USB and Wi-Fi when both work at that moment.

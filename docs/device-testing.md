@@ -6,7 +6,7 @@ not contain it. It adds no endpoint and writes no file.
 
 ## Getting a pairing code
 
-- Every code generated from the editor's Devices tab is also printed to stdout:
+- Every code shown by **Add device** in the editor's Devices tab is also printed to stdout:
 
   ```
   [dev] pairing code (editor): 123456-K7QF (expires in 120s)

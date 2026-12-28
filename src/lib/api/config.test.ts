@@ -10,6 +10,7 @@ import {
   keyNames,
   listDevices,
   pickPath,
+  renameDevice,
   revokeDevice,
   saveConfig,
   setAutostart,
@@ -48,6 +49,8 @@ describe("config api", () => {
     expect(invoke).toHaveBeenLastCalledWith("save_config", { config });
     await listDevices();
     expect(invoke).toHaveBeenLastCalledWith("list_devices");
+    await renameDevice("abc", "Sofa");
+    expect(invoke).toHaveBeenLastCalledWith("rename_device", { id: "abc", name: "Sofa" });
     await revokeDevice("abc");
     expect(invoke).toHaveBeenLastCalledWith("revoke_device", { id: "abc" });
     await keyNames();

@@ -2,6 +2,7 @@
 
 use super::{ct_eq, hash_token, new_token, random_bytes};
 use crate::error::Result;
+use crate::presence::Transport;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
@@ -23,8 +24,11 @@ pub struct Device {
     pub token_hash: String,
     /// Pairing time.
     pub created_at: u64,
-    /// Last successful authentication.
+    /// Last time it was connected.
     pub last_seen: u64,
+    /// The listener of its latest connection; unknown until it has connected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_transport: Option<Transport>,
 }
 
 /// File-backed list of paired devices.
@@ -34,10 +38,31 @@ pub struct DeviceStore {
     devices: Vec<Device>,
 }
 
+/// Characters that draw nothing or reorder the text around them.
+fn invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}'
+    )
+}
+
+/// A name typed by the user on the PC: trimmed, and refused (never altered) when it is empty,
+/// too long or has control or invisible characters.
+pub fn typed_name(raw: &str) -> Option<String> {
+    let name = raw.trim();
+    let usable = !name.is_empty()
+        && name.chars().count() <= MAX_NAME_CHARS
+        && !name.chars().any(|c| c.is_control() || invisible(c));
+    usable.then(|| name.to_owned())
+}
+
 /// Normalizes a device-supplied name: drops control characters, trims, bounds the length.
 /// Returns `None` when nothing usable is left.
 pub fn clean_name(raw: &str) -> Option<String> {
-    let cleaned: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control() && !invisible(*c))
+        .collect();
     let name: String = cleaned.trim().chars().take(MAX_NAME_CHARS).collect();
     let name = name.trim().to_owned();
     (!name.is_empty()).then_some(name)
@@ -70,6 +95,7 @@ impl DeviceStore {
             token_hash: hash_token(&token),
             created_at: now,
             last_seen: now,
+            last_transport: None,
         });
         self.save()?;
         Ok((id, token))
@@ -92,6 +118,32 @@ impl DeviceStore {
             let _ = self.save();
         }
         Some(self.devices[i].id.clone())
+    }
+
+    /// Records a connection, or its end. A failed write is ignored: it is only information.
+    pub fn seen(&mut self, id: &str, transport: Transport, now: u64) {
+        let Some(device) = self.devices.iter_mut().find(|d| d.id == id) else {
+            return;
+        };
+        if device.last_seen == now && device.last_transport == Some(transport) {
+            return;
+        }
+        device.last_seen = now;
+        device.last_transport = Some(transport);
+        let _ = self.save();
+    }
+
+    /// Changes the name shown on the PC. Returns whether the device exists.
+    pub fn rename(&mut self, id: &str, name: String) -> Result<bool> {
+        let Some(i) = self.devices.iter().position(|d| d.id == id) else {
+            return Ok(false);
+        };
+        let previous = std::mem::replace(&mut self.devices[i].name, name);
+        if let Err(e) = self.save() {
+            self.devices[i].name = previous;
+            return Err(e);
+        }
+        Ok(true)
     }
 
     /// Whether a device id is still paired.
@@ -176,6 +228,51 @@ mod tests {
         assert_eq!(store.authenticate(&token, 200), None);
         assert!(!store.revoke(&id).unwrap());
         cleanup(&path);
+    }
+
+    #[test]
+    fn rename_and_connections_survive_a_reload() {
+        let path = temp_path("devices-rename");
+        let mut store = DeviceStore::open(path.clone()).unwrap();
+        let (id, token) = store.add("SM-T220", 100).unwrap();
+        assert_eq!(store.list()[0].last_transport, None);
+        assert!(store.rename(&id, "Sofa".into()).unwrap());
+        assert!(!store.rename("missing", "Sofa".into()).unwrap());
+        store.seen(&id, Transport::Wifi, 500);
+        let mut reopened = DeviceStore::open(path.clone()).unwrap();
+        assert_eq!(reopened.list()[0].name, "Sofa");
+        assert_eq!(reopened.list()[0].last_seen, 500);
+        assert_eq!(reopened.list()[0].last_transport, Some(Transport::Wifi));
+        assert_eq!(reopened.authenticate(&token, 501), Some(id));
+        cleanup(&path);
+    }
+
+    #[test]
+    fn a_file_without_the_transport_still_opens() {
+        let path = temp_path("devices-old");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let old = r#"[{"id":"a","name":"Tablet","tokenHash":"00","createdAt":1,"lastSeen":2}]"#;
+        std::fs::write(&path, old).unwrap();
+        let store = DeviceStore::open(path.clone()).unwrap();
+        assert_eq!(store.list()[0].last_transport, None);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn typed_names_are_refused_rather_than_altered() {
+        assert_eq!(
+            typed_name("  Salon tablet  "),
+            Some("Salon tablet".to_owned())
+        );
+        assert_eq!(
+            typed_name("Ni\u{f1}o \u{1F4F1}"),
+            Some("Ni\u{f1}o \u{1F4F1}".to_owned())
+        );
+        for bad in ["", "   ", "a\nb", "a\u{0}", "a\u{202E}b", "\u{200B}"] {
+            assert_eq!(typed_name(bad), None, "{bad:?}");
+        }
+        assert!(typed_name(&"x".repeat(MAX_NAME_CHARS)).is_some());
+        assert_eq!(typed_name(&"x".repeat(MAX_NAME_CHARS + 1)), None);
     }
 
     #[test]
