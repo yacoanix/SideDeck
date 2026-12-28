@@ -111,4 +111,10 @@
     <string name="scan_checking">Looking for the PC…</string>
     <string name="scan_unreachable">Could not reach the PC. Check the cable and that SideDeck is open on the PC, or that both are on the same network.</string>
     <string name="both_paired">Paired over USB and Wi-Fi.</string>
+    <string name="wake_switch">Wake up when the PC is unlocked (Wi-Fi)</string>
+    <string name="wake_hint">If SideDeck is showing when this screen goes off, it keeps listening to the PC and turns the screen on after the PC is locked and unlocked. A swipe lock is removed; a PIN or password is still asked. On battery it stops after 2 hours.</string>
+    <string name="wake_channel">Waiting for the PC</string>
+    <string name="wake_notification">Waiting for you to unlock the PC</string>
+    <string name="wake_permission">To turn this screen on when you unlock the PC, SideDeck needs to be allowed to show notifications. It only shows one quiet notice while it waits.</string>
+    <string name="wake_blocked">Notifications are off for SideDeck, so this screen may not turn on. Tap here to allow them.</string>
 </resources>

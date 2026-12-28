@@ -112,6 +112,9 @@ function open() {
       send(data: string) {
         sent.push(data);
       }
+      close() {
+        this.readyState = 3;
+      }
     },
     SideDeck: { getToken: () => "token" },
     location: { protocol: "https:", host: "localhost:47130" },
@@ -188,7 +191,14 @@ function open() {
     advance(400);
   };
   const presses = () => sent.filter((s) => s.includes('"press"')).length;
-  return { push, reading, points, name, keys, tap, down, move, up, advance, presses };
+  /** The Android app taking over the connection with its screen off, and giving it back. */
+  const app = () => sandbox.SideDeckPanel as { suspend(): void; resume(): void };
+  const reconnect = () => {
+    app().suspend();
+    app().resume();
+    socket.onopen?.();
+  };
+  return { push, reading, points, name, keys, tap, down, move, up, advance, presses, reconnect };
 }
 
 describe("a new layout", () => {
@@ -242,5 +252,33 @@ describe("a new layout", () => {
     panel.advance(1000);
     panel.tap(1);
     expect(panel.presses()).toBe(1);
+  });
+});
+
+describe("a connection given back by the Android app", () => {
+  it("keeps the graph history, with the same layout or one edited meanwhile", () => {
+    const panel = open();
+    for (let i = 0; i < 5; i++) panel.reading();
+    panel.reconnect();
+    panel.push(layout("one"));
+    panel.reading();
+    expect(panel.points()).toBe(6);
+    panel.reconnect();
+    panel.push(layout("two"));
+    expect(panel.name()).toBe("two");
+    panel.reading();
+    expect(panel.points()).toBe(7);
+  });
+
+  it("applies a layout that was held back by a finger before the screen went off", () => {
+    const panel = open();
+    panel.down();
+    panel.move(400);
+    panel.push(layout("two"));
+    panel.reconnect();
+    panel.push(layout("three"));
+    panel.up();
+    panel.advance(400);
+    expect(panel.name()).toBe("three");
   });
 });

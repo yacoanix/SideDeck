@@ -516,6 +516,8 @@ export const es: Record<MessageKey, string> = {
   "settings.wifi.starting": "Arrancando…",
   "settings.wifi.failed": "El Wi-Fi no funciona: {message}",
   "settings.wifi.discovery.hint": "Así no tienes que escribir su dirección.",
+  "settings.wifi.wake":
+    "Encender la tablet al desbloquear el PC se activa en los ajustes de la app SideDeck de la tablet.",
   "settings.details": "Detalles técnicos",
   "settings.sensors.advanced": "Avanzado: otros programas",
   "settings.sensors.lhm.hint": "Temperatura y consumo de la CPU desde este programa.",

@@ -1,10 +1,13 @@
 package io.github.yacoanix.sidedeck
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.KeyguardManager
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.http.SslCertificate
 import android.net.http.SslError
@@ -12,6 +15,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -75,6 +80,19 @@ class MainActivity : Activity() {
     /** The panel asked the device to sleep (PC locked): the backlight is dimmed meanwhile. */
     private var panelAsleep = false
     private var resumed = false
+
+    /** The last lock state the panel reported, kept across a lost connection. */
+    private var pcLocked = false
+
+    /** This page reports the lock itself, so the screen flags (older PCs) no longer say anything about it. */
+    private var panelReportsLock = false
+
+    private var pausedAt = 0L
+
+    /** The screen is being woken after an unlock: the activity is allowed over a swipe lock meanwhile. */
+    private var waking = false
+    private val wake = Runnable { wakeForUnlock() }
+    private val endWake = Runnable { finishWaking() }
 
     private var failed = false
     private var retryDelay = RETRY_MIN_MS
@@ -168,6 +186,7 @@ class MainActivity : Activity() {
         }
         loadPanel()
         askOledOnFirstRun()
+        PanelWakeService.onUnlocked = wake
     }
 
     override fun onResume() {
@@ -177,6 +196,12 @@ class MainActivity : Activity() {
         hideSystemUi()
         handler.removeCallbacks(shift)
         handler.postDelayed(shift, applyShift())
+        panelScript("resume")
+        if (waking) {
+            dismissKeyguard()
+        } else if (powerManager().isInteractive && !keyguardManager().isKeyguardLocked) {
+            PanelWakeService.stop() // the user (or the system) brought the panel back: nothing to wait for
+        }
         if (loadedKey != desiredKey()) {
             loadPanel() // the mode, port or pairing changed in the settings
         } else if (failed) {
@@ -192,10 +217,33 @@ class MainActivity : Activity() {
         retryPending = false
         resumed = false
         applyBrightness()
+        pausedAt = SystemClock.elapsedRealtime()
         super.onPause()
     }
 
+    /**
+     * The screen went off with the panel in front: in Wi-Fi mode only the app can turn it on again, so it
+     * starts listening for the PC and the page drops its own connection. See [PanelWakeService].
+     */
+    override fun onStop() {
+        super.onStop()
+        if (PanelWakeService.isRunning) {
+            panelScript("suspend")
+            return
+        }
+        val listen = ListenPolicy.shouldStart(
+            enabled = prefs.wakeOnUnlock,
+            wifiTarget = target?.usb == false,
+            interactive = powerManager().isInteractive,
+            leaving = isFinishing || isChangingConfigurations,
+            sincePauseMs = SystemClock.elapsedRealtime() - pausedAt,
+        )
+        if (listen && PanelWakeService.start(this, pcLocked)) panelScript("suspend")
+    }
+
     override fun onDestroy() {
+        PanelWakeService.onUnlocked = null
+        PanelWakeService.stop() // without this activity there is nothing to bring to the front
         handler.removeCallbacksAndMessages(null)
         web.removeJavascriptInterface("SideDeck")
         web.destroy()
@@ -205,6 +253,69 @@ class MainActivity : Activity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) hideSystemUi()
+    }
+
+    private fun powerManager() = getSystemService(POWER_SERVICE) as PowerManager
+
+    private fun keyguardManager() = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+
+    /** `window.SideDeckPanel.<call>()` on the panel page; nothing on a page (older PCs) that lacks it. */
+    private fun panelScript(call: String) {
+        if (!isPanelUrl(android.net.Uri.parse(web.url ?: return))) return
+        web.evaluateJavascript("window.SideDeckPanel&&window.SideDeckPanel.$call()", null)
+    }
+
+    /**
+     * The PC was unlocked while the screen was off; the service is lighting it. A swipe lock is removed; a
+     * PIN, pattern or password is left to Android: the panel is never shown over it.
+     */
+    private fun wakeForUnlock() {
+        if (isDestroyed || keyguardManager().isKeyguardSecure) return
+        if (!keyguardManager().isKeyguardLocked) return
+        waking = true
+        allowOverKeyguard(true)
+        handler.removeCallbacks(endWake)
+        handler.postDelayed(endWake, WAKE_TIMEOUT_MS)
+        if (resumed) dismissKeyguard()
+    }
+
+    /** Needs the activity to be visible: called once resumed. */
+    private fun dismissKeyguard() {
+        keyguardManager().requestDismissKeyguard(
+            this,
+            object : KeyguardManager.KeyguardDismissCallback() {
+                override fun onDismissSucceeded() {
+                    finishWaking()
+                    PanelWakeService.stop()
+                }
+
+                override fun onDismissError() = finishWaking()
+
+                override fun onDismissCancelled() = finishWaking()
+            },
+        )
+    }
+
+    private fun finishWaking() {
+        if (!waking) return
+        waking = false
+        handler.removeCallbacks(endWake)
+        allowOverKeyguard(false)
+    }
+
+    /** Only ever on while waking over a swipe lock. */
+    @Suppress("DEPRECATION")
+    private fun allowOverKeyguard(allow: Boolean) {
+        if (Build.VERSION.SDK_INT >= 27) {
+            // In this order: showing over the keyguard is what makes the system look, and it lights the
+            // screen only if the activity already asks for it.
+            setTurnScreenOn(allow)
+            setShowWhenLocked(allow)
+        } else {
+            val flags = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            if (allow) window.addFlags(flags) else window.clearFlags(flags)
+        }
     }
 
     @Deprecated("Back opens the settings: the panel is the whole UI")
@@ -329,6 +440,26 @@ class MainActivity : Activity() {
         web.visibility = View.VISIBLE
         waiting.visibility = View.GONE
         applyBrightness()
+        askForNotificationsOnce()
+    }
+
+    /**
+     * Waking the tablet over Wi-Fi needs notifications to be allowed (some systems, Samsung's among them, do
+     * not let an app without them light the screen), so it is explained and asked for the first time the
+     * Wi-Fi panel is shown. Later it is the business of the settings screen.
+     */
+    private fun askForNotificationsOnce() {
+        if (Build.VERSION.SDK_INT < 33 || target?.usb != false) return
+        if (!prefs.wakeOnUnlock || prefs.notificationsAsked || prefs.oled == null) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        prefs.notificationsAsked = true
+        AlertDialog.Builder(this)
+            .setTitle(R.string.wake_switch)
+            .setMessage(R.string.wake_permission)
+            .setPositiveButton(R.string.ok) { _, _ ->
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
+            }
+            .show()
     }
 
     private fun retryNow() {
@@ -400,6 +531,7 @@ class MainActivity : Activity() {
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             failed = false
             page = PageState(page.target, url)
+            panelReportsLock = false
             forgetPageScreenState() // also covers a reload started by the page itself
         }
 
@@ -477,7 +609,17 @@ class MainActivity : Activity() {
 
         /** True keeps the screen on; false lets it sleep and dims it (the PC is locked). */
         @JavascriptInterface
-        fun setScreenOn(on: Boolean) = onPanel { setScreen(keepOn = on, asleep = !on) }
+        fun setScreenOn(on: Boolean) = onPanel {
+            if (!panelReportsLock) pcLocked = !on
+            setScreen(keepOn = on, asleep = !on)
+        }
+
+        /** The PC said whether it is locked. */
+        @JavascriptInterface
+        fun setPcLocked(locked: Boolean) = onPanel {
+            panelReportsLock = true
+            pcLocked = locked
+        }
 
         /** Keeps the screen on or lets the device's timeout decide, without dimming (no PC for a long time). */
         @JavascriptInterface
@@ -521,5 +663,6 @@ class MainActivity : Activity() {
         const val RETRY_MIN_MS = 1_000L
         const val RETRY_MAX_MS = 15_000L
         const val LONG_PRESS_MS = 2_000L
+        const val WAKE_TIMEOUT_MS = 8_000L
     }
 }

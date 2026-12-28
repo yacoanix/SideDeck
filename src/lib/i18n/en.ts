@@ -507,6 +507,8 @@ export const en = {
   "settings.wifi.starting": "Starting…",
   "settings.wifi.failed": "Wi-Fi is not working: {message}",
   "settings.wifi.discovery.hint": "So you do not have to type its address.",
+  "settings.wifi.wake":
+    "Turning the tablet on when you unlock the PC is set in the SideDeck app on the tablet.",
   "settings.details": "Technical details",
   "settings.sensors.advanced": "Advanced: other programs",
   "settings.sensors.lhm.hint": "CPU temperature and power from this program.",

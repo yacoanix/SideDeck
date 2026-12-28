@@ -109,4 +109,10 @@
     <string name="scan_checking">Buscando el PC…</string>
     <string name="scan_unreachable">No se pudo contactar con el PC. Revisa el cable y que SideDeck esté abierto en el PC, o que ambos estén en la misma red.</string>
     <string name="both_paired">Emparejada por USB y Wi-Fi.</string>
+    <string name="wake_switch">Encender al desbloquear el PC (Wi-Fi)</string>
+    <string name="wake_hint">Si SideDeck se está viendo cuando esta pantalla se apaga, sigue escuchando al PC y la enciende después de que el PC se bloquee y se desbloquee. El bloqueo de deslizar se quita; un PIN o una contraseña se siguen pidiendo. Con batería se detiene a las 2 horas.</string>
+    <string name="wake_channel">Espera del PC</string>
+    <string name="wake_notification">Esperando a que desbloquees el PC</string>
+    <string name="wake_permission">Para encender esta pantalla cuando desbloquees el PC, SideDeck necesita permiso para mostrar notificaciones. Solo muestra un aviso discreto mientras espera.</string>
+    <string name="wake_blocked">Las notificaciones de SideDeck están desactivadas, así que puede que esta pantalla no se encienda. Toca aquí para permitirlas.</string>
 </resources>

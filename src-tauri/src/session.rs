@@ -2,10 +2,12 @@
 //!
 //! Every second two cheap probes run, neither needing admin rights or a hidden window:
 //!
-//! - the session lock flag (`WTSQuerySessionInformationW`, `WTSSessionInfoEx`), which covers the
-//!   clock/picture lock screen: that one leaves the input desktop as `Default`;
-//! - the name of the input desktop (`OpenInputDesktop`), which covers the secure desktop (UAC,
-//!   screen saver) and stands alone when the flag cannot be read.
+//! - the session lock flag (`WTSQuerySessionInformationW`, `WTSSessionInfoEx`), which alone decides
+//!   whenever Windows gives it: it says locked from the clock screen until the user signs in;
+//! - the name of the input desktop (`OpenInputDesktop`), only when the flag is unknown.
+//!
+//! So a UAC prompt, which takes over the input desktop without locking the session, is not a lock,
+//! and neither is a screen saver that does not lock.
 
 use std::time::Duration;
 use tokio::sync::watch;
@@ -16,7 +18,7 @@ const POLL: Duration = Duration::from_secs(1);
 /// Name of the interactive desktop of an unlocked session.
 const USER_DESKTOP: &str = "Default";
 
-/// Whether the input desktop name means the screen should be off. `None` (the desktop cannot
+/// Whether the input desktop name alone means the session is locked. `None` (the desktop cannot
 /// be opened or named) happens on the secure desktop and counts as locked.
 pub fn desktop_is_locked(name: Option<&str>) -> bool {
     name.is_none_or(|n| !n.eq_ignore_ascii_case(USER_DESKTOP))
@@ -33,10 +35,10 @@ fn lock_from_flags(flags: i32) -> Option<bool> {
     }
 }
 
-/// Whether the screen should be off: the session says it is locked, or the input desktop is not
-/// the user's. An unknown session state (`None`) leaves the desktop to decide alone.
+/// Whether the screen should be off: what the session says when it says anything, else (`None`)
+/// what the input desktop suggests.
 pub fn is_locked(session: Option<bool>, desktop: Option<&str>) -> bool {
-    session == Some(true) || desktop_is_locked(desktop)
+    session.unwrap_or_else(|| desktop_is_locked(desktop))
 }
 
 /// Publishes a probe result and reports whether the value changed.
@@ -150,17 +152,23 @@ mod tests {
     }
 
     #[test]
-    fn a_locked_session_on_the_default_desktop_is_locked() {
-        // The clock/picture lock screen.
-        assert!(is_locked(Some(true), Some("Default")));
+    fn a_locked_session_is_locked_on_any_desktop() {
+        // The clock/picture lock screen keeps `Default`; the password prompt does not.
+        for desktop in [Some("Default"), Some("Winlogon"), None] {
+            assert!(is_locked(Some(true), desktop), "{desktop:?}");
+        }
     }
 
     #[test]
-    fn either_probe_can_say_locked() {
-        assert!(!is_locked(Some(false), Some("Default")));
-        assert!(is_locked(Some(false), Some("Winlogon")));
-        assert!(is_locked(Some(false), None));
-        assert!(is_locked(Some(true), Some("Winlogon")));
+    fn a_uac_prompt_or_screen_saver_in_an_unlocked_session_is_not_a_lock() {
+        for desktop in [
+            None,
+            Some("Winlogon"),
+            Some("Screen-saver"),
+            Some("Default"),
+        ] {
+            assert!(!is_locked(Some(false), desktop), "{desktop:?}");
+        }
     }
 
     #[test]
