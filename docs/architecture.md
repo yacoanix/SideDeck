@@ -10,7 +10,8 @@
 - **Android app** (`android/`, Kotlin, no dependencies): thin fullscreen WebView locked to
   the pinned `https://localhost:<port>/` (USB via `adb reverse`) or the pinned `https://<pc>:<lanPort>/` (Wi-Fi); see `android/README.md`. The panel calls
   `window.SideDeck.setScreenOn(bool)`, `setKeepAwake(bool)`, `setBrightness(percent)` and `setPcLocked(bool)` (when present), see
-  _Burn-in protection and screen brightness_.
+  _Burn-in protection and screen brightness_. In the other direction the app calls
+  `window.SideDeckPanel.setPowerSaving(bool)` when the charger cannot keep up (see `android/README.md`).
 
 ## Connection
 

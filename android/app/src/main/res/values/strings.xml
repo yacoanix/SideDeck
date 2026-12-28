@@ -113,6 +113,8 @@
     <string name="both_paired">Paired over USB and Wi-Fi.</string>
     <string name="wake_switch">Wake up when the PC is unlocked (Wi-Fi)</string>
     <string name="wake_hint">If SideDeck is showing when this screen goes off, it keeps listening to the PC and turns the screen on after the PC is locked and unlocked. A swipe lock is removed; a PIN or password is still asked. On battery it stops after 2 hours.</string>
+    <string name="power_switch">Save power when the charger cannot keep up</string>
+    <string name="power_hint" formatted="false">Some PC USB ports give less than the screen uses. If the battery keeps going down for a few minutes while plugged in, or it runs on battery below 30%, the panel redraws up to 10 times a second instead of 20. It looks a little less smooth; page changes and brightness stay the same. It goes back when the battery gains charge.</string>
     <string name="wake_channel">Waiting for the PC</string>
     <string name="wake_notification">Waiting for you to unlock the PC</string>
     <string name="wake_permission">To turn this screen on when you unlock the PC, SideDeck needs to be allowed to show notifications. It only shows one quiet notice while it waits.</string>

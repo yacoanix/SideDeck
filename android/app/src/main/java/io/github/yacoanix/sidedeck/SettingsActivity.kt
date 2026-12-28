@@ -53,6 +53,10 @@ class SettingsActivity : Activity() {
             )
         }
 
+        val power = findViewById<Switch>(R.id.power_switch)
+        power.isChecked = prefs.powerSaving
+        power.setOnCheckedChangeListener { _, checked -> prefs.powerSaving = checked }
+
         val warning = findViewById<TextView>(R.id.oled_warning)
         val group = findViewById<RadioGroup>(R.id.oled_group)
         group.check(
