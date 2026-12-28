@@ -955,6 +955,7 @@
   // page drops its connection (keeping what it shows) until the app is back.
   var suspended = false;
   window.SideDeckPanel = {
+    setPowerSaving: SDInd.setPowerSaving,
     suspend: function () {
       if (suspended) return;
       suspended = true;
