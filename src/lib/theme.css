@@ -1,12 +1,13 @@
+/* The editor's colours follow the app icon: its green on its near-black, amber for warnings. */
 :root,
 [data-theme="dark"] {
   --color-bg: #0b0f0d;
-  --color-surface: #121916;
-  --color-border: #22302a;
-  --color-text: #d8f5e4;
-  --color-muted: #7d9a8a;
-  --color-accent: #ff9f1a;
-  --color-warn: #ffb347;
+  --color-surface: #141817;
+  --color-border: #2a302d;
+  --color-text: #e4e8e6;
+  --color-muted: #919b96;
+  --color-accent: #39ff88;
+  --color-warn: #ffb000;
   --color-danger: #ff6b6b;
   /* A QR is read by a camera: dark on light, whatever the theme. */
   --color-qr-light: #ffffff;

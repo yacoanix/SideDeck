@@ -14,8 +14,20 @@
   import { t } from "#lib/i18n/index.ts";
   import ImportActions from "./ImportActions.svelte";
 
-  /** `dirty`: the editor holds unsaved changes. `onreplaced`: the PC's config was replaced. */
-  let { dirty, onreplaced }: { dirty: boolean; onreplaced: () => Promise<void> } = $props();
+  /** `dirty`: the editor holds changes the PC does not have. `flush`: sends what is waiting.
+   * `onreplaced`: the PC's config was replaced. `exclusive`: runs a replacement without other
+   * writes of the config in between. */
+  let {
+    dirty,
+    flush,
+    onreplaced,
+    exclusive,
+  }: {
+    dirty: boolean;
+    flush: () => Promise<void>;
+    onreplaced: () => Promise<void>;
+    exclusive: (task: () => Promise<void>) => Promise<void>;
+  } = $props();
 
   type Refused = Extract<ImportChoice, { status: "refused" }>;
 
@@ -48,6 +60,8 @@
 
   const save = () =>
     run(async () => {
+      await flush();
+      if (dirty) return;
       if (await exportBackup()) notice = t("backup.exported");
     });
 
@@ -64,16 +78,24 @@
       if (!preview || dirty) return;
       const { id } = preview;
       preview = null;
-      await applyImport(id);
-      await onreplaced();
+      await flush();
+      if (dirty) return;
+      await exclusive(async () => {
+        await applyImport(id);
+        await onreplaced();
+      });
       notice = t("backup.imported");
     });
 
   const undo = () =>
     run(async () => {
       if (dirty) return;
-      await undoImport();
-      await onreplaced();
+      await flush();
+      if (dirty) return;
+      await exclusive(async () => {
+        await undoImport();
+        await onreplaced();
+      });
       notice = t("backup.undone");
     });
 
@@ -94,8 +116,7 @@
   });
 </script>
 
-<fieldset>
-  <legend>{t("backup.title")}</legend>
+<div class="card">
   <p class="muted">{t("backup.hint")}</p>
   <p class="warn">{t("backup.warning")}</p>
   {#if dirty}<p class="warn">{t("backup.dirty")}</p>{/if}
@@ -136,18 +157,11 @@
       </div>
     </div>
   {/if}
-</fieldset>
+</div>
 
 <style>
-  fieldset {
-    border: 1px solid var(--color-border);
-    border-radius: 8px;
-    margin: 0 0 1rem;
-    min-width: 0;
-  }
-  legend {
-    color: var(--color-accent);
-    padding: 0 0.4rem;
+  .card {
+    padding-bottom: 1rem;
   }
   .row {
     display: flex;

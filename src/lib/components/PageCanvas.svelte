@@ -22,6 +22,7 @@
     theme,
     selected,
     draft = null,
+    flagged = [],
     onselect,
     onarrange,
     onadd,
@@ -33,6 +34,8 @@
     selected: string | null;
     /** Cell of a button that is being created. */
     draft?: { x: number; y: number } | null;
+    /** Elements that miss something. */
+    flagged?: string[];
     onselect: (id: string | null) => void;
     onarrange: (id: string, result: Arrangement) => void;
     onadd: (cell: { x: number; y: number }) => void;
@@ -308,7 +311,9 @@
           class:bad={drag?.result.kind === "blocked" && press?.id === item.id}
           style:grid-column={area(rect).column}
           style:grid-row={area(rect).row}
-          aria-label={describe(item, rect)}
+          aria-label={flagged.includes(item.id)
+            ? `${describe(item, rect)}. ${t("canvas.unfinished")}`
+            : describe(item, rect)}
           aria-pressed={selected === item.id}
           onclick={(e) => click(e, item.id)}
           onkeydown={(e) => key(e, item)}
@@ -316,7 +321,9 @@
           onpointermove={move}
           onpointerup={end}
           onpointercancel={cancel}
-        ></button>
+        >
+          {#if flagged.includes(item.id)}<span class="flag" aria-hidden="true">!</span>{/if}
+        </button>
         {#if selected === item.id}
           <!-- Pointer shortcut only: the keyboard resizes with Shift+arrows on the element. -->
           <span
@@ -430,6 +437,17 @@
   button.free:focus-visible {
     outline: calc(2px / var(--s)) dashed var(--color-text);
     outline-offset: calc(1px / var(--s));
+  }
+  .flag {
+    display: inline-grid;
+    place-items: center;
+    width: calc(20px / var(--s));
+    height: calc(20px / var(--s));
+    border-radius: 50%;
+    background: var(--color-warn);
+    color: var(--color-bg);
+    font-size: calc(14px / var(--s));
+    font-weight: 700;
   }
   .handle {
     z-index: 2;

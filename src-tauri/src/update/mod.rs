@@ -215,8 +215,9 @@ async fn install(app: &AppHandle, progress: Channel<Progress>) -> Result<Install
     drop(guard);
     publish(app);
     if matches!(outcome, Ok(InstallOutcome::Restarting)) {
-        // The installer replaces our files: leave so they are not locked.
-        app.exit(0);
+        // The installer replaces our files: leave so they are not locked. Edits made while it
+        // downloaded are stored first.
+        crate::tray::quit(app);
     }
     outcome
 }

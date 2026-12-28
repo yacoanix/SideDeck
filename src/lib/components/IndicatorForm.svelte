@@ -10,12 +10,15 @@
     SensorInfo,
     SensorKind,
   } from "#lib/api/config.ts";
+  import { getContext } from "svelte";
+  import { EDITOR_ENV, type EditorEnv } from "#lib/editor/env.ts";
   import {
     INDICATOR_LIMITS,
     INDICATOR_STYLES,
     LOAD_MODES,
     SENSOR_GROUPS,
     SWATCHES,
+    THEME_ACCENTS,
     type IndicatorField,
     findSensor,
     indicatorIssues,
@@ -49,6 +52,8 @@
     onduplicate: () => void;
     onremove: () => void;
   } = $props();
+
+  const env = getContext<EditorEnv>(EDITOR_ENV);
 
   // Holds the edited values only while they are invalid.
   let pending = $state<Indicator | null>(null);
@@ -236,7 +241,8 @@
     <div class="swatches">
       <button
         type="button"
-        class="swatch theme"
+        class="swatch"
+        style:background={THEME_ACCENTS[env.theme]}
         aria-label={t("indicator.color.theme")}
         title={t("indicator.color.theme")}
         aria-pressed={shown.color == null}
@@ -475,9 +481,6 @@
     height: 1.7rem;
     padding: 0;
     border: 2px solid var(--color-border);
-  }
-  button.swatch.theme {
-    background: var(--color-accent);
   }
   button.swatch[aria-pressed="true"] {
     border-color: var(--color-text);

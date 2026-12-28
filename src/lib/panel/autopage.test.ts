@@ -386,6 +386,7 @@ describe("panel automatic switching", () => {
     const p = panel();
     p.nav(1);
     p.want("obs");
+    p.flush(); // the slide ends: a layout waits for that
     p.layout([PAGES[2], PAGES[0], PAGES[1]]);
     expect(p.at()).toBe(0);
     p.layout([PAGES[0], PAGES[1]]);

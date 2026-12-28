@@ -293,11 +293,13 @@
   }
 
   // The slide is over: drop the layer and draw what arrived meanwhile.
+  // (A layout that arrived during it is applied too.)
   function settle() {
     if (!endSlide()) return;
     track.style.willChange = "";
     track.style.transform = "translate(" + -index * 100 + "%,0)";
     drawHeld();
+    applyWaiting();
   }
 
   function go(i, animate) {
@@ -464,6 +466,7 @@
       label: label,
       text: label.textContent,
       at: at,
+      theme: theme,
       timer: setTimeout(disarm, CONFIRM_MS),
     };
     label.textContent = S.confirm;
@@ -523,6 +526,8 @@
     lb.className = "lb";
     lb.textContent = b.label;
     el.appendChild(lb);
+    el.lb = lb;
+    el.button = b;
     if (C.isImageId(b.image)) {
       el.setAttribute("data-img", b.image);
       if (images[b.image]) addImage(el, images[b.image]);
@@ -636,21 +641,6 @@
     showFolder();
   });
 
-  function findPage(list, id) {
-    for (var i = 0; i < list.length; i++) {
-      if (list[i].id === id) return list[i];
-      var buttons = Array.isArray(list[i].buttons) ? list[i].buttons : [];
-      for (var k = 0; k < buttons.length; k++) {
-        var a = buttons[k].action;
-        if (a && a.kind === "folder" && Array.isArray(a.pages)) {
-          var hit = findPage(a.pages, id);
-          if (hit) return hit;
-        }
-      }
-    }
-    return null;
-  }
-
   function openPage(id) {
     autoPage.manual();
     var top = id in topDom ? topDom[id] : -1;
@@ -660,7 +650,7 @@
       go(top, true);
       return;
     }
-    var page = findPage(topPages, id);
+    var page = C.findPage(topPages, id);
     if (page) folders = [page];
     showFolder();
   }
@@ -679,15 +669,17 @@
   var shielded = false;
   var shieldTimer = 0;
 
+  function shield() {
+    shielded = true;
+    clearTimeout(shieldTimer);
+    shieldTimer = setTimeout(function () {
+      shielded = false;
+    }, SHIELD_MS);
+  }
+
   function moveTo(i, stack) {
     var redraw = folders.length || stack.length;
-    if (armed && (redraw || i !== index)) {
-      shielded = true;
-      clearTimeout(shieldTimer);
-      shieldTimer = setTimeout(function () {
-        shielded = false;
-      }, SHIELD_MS);
-    }
+    if (armed && (redraw || i !== index)) shield();
     folders = stack.slice();
     if (redraw) showFolder();
     go(i, mode === "live" && i !== index);
@@ -725,6 +717,7 @@
     clearTimeout(settleTimer);
     settleTimer = setTimeout(function () {
       touching = false;
+      applyWaiting();
       autoPage.apply();
     }, TOUCH_SETTLE_MS);
   }
@@ -735,6 +728,10 @@
   // the PC app was updated while this page stayed open: reload to get the new files.
   var loadedBuild = "";
 
+  /* The PC sends a new layout after every edit. It waits for a finger on the screen or a page in
+   * motion: replacing what is under them would break the gesture. Only the latest one is kept. */
+  var waiting = null;
+
   function applyLayout(layout, raw) {
     if (typeof layout.build === "string" && layout.build) {
       if (loadedBuild && loadedBuild !== layout.build) {
@@ -743,6 +740,82 @@
       }
       loadedBuild = layout.build;
     }
+    waiting = { layout: layout, raw: raw };
+    applyWaiting();
+  }
+
+  function applyWaiting() {
+    if (!waiting || (pages.length && (touching || sliding))) return;
+    var next = waiting;
+    waiting = null;
+    showLayout(next.layout, next.raw);
+  }
+
+  // Sparkline histories of the widgets that are built, by indicator and sensor.
+  function histories() {
+    var kept = Object.create(null);
+    var lists = pageInds.concat([folderInds]);
+    for (var i = 0; i < lists.length; i++) {
+      for (var k = 0; k < lists[i].length; k++) {
+        var ind = lists[i][k];
+        if (ind.samples && ind.samples.length) kept[ind.key] = ind.samples;
+      }
+    }
+    return kept;
+  }
+  // Gives the new widgets the history of the ones they replace; the rest is dropped.
+  function restore(list, kept) {
+    for (var i = 0; i < list.length; i++) {
+      var samples = list[i].samples;
+      var old = samples && kept[list[i].key];
+      if (!old) continue;
+      samples.length = 0;
+      Array.prototype.push.apply(samples, old);
+    }
+  }
+
+  // The page and folders on screen, to tell whether a button is still where it was.
+  function whereAmI() {
+    return [topPages[index] ? topPages[index].id : ""]
+      .concat(
+        folders.map(function (f) {
+          return f.id;
+        }),
+      )
+      .join("/");
+  }
+
+  // Takes the pending confirmation aside, so that rebuilding does not end it.
+  function holdArmed() {
+    if (!armed) return null;
+    var held = armed;
+    armed = null;
+    held.where = whereAmI();
+    held.button = JSON.stringify(held.el.button);
+    return held;
+  }
+  // It goes on only on the very same button, unchanged, in the same place and look. Otherwise
+  // the second tap may be on its way: it must not press whatever is under the finger now.
+  function resumeArmed(held) {
+    if (!held) return;
+    var el = keyEls[held.el.button.id];
+    held.el.classList.remove("armed");
+    held.label.textContent = held.text;
+    var same = el && held.theme === theme && whereAmI() === held.where;
+    if (same && JSON.stringify(el.button) === held.button) {
+      held.el = el;
+      held.label = el.lb;
+      held.text = el.lb.textContent;
+      held.label.textContent = S.confirm;
+      el.classList.add("armed");
+      armed = held;
+      return;
+    }
+    clearTimeout(held.timer);
+    shield();
+  }
+
+  function showLayout(layout, raw) {
     SDInd.setAnimation(layout.animation);
     theme = window.SDFaces.themeName(layout.theme);
     document.documentElement.setAttribute("data-theme", theme);
@@ -750,6 +823,17 @@
     if (sig === layoutSig) return;
     layoutSig = sig;
     var list = Array.isArray(layout.pages) ? layout.pages : [];
+    // The PC sends a new layout on every edit: stay on the same page and folder.
+    var place = C.samePlace(
+      list,
+      topPages[index] ? topPages[index].id : "",
+      folders.map(function (f) {
+        return f.id;
+      }),
+      index,
+    );
+    var held = holdArmed();
+    var kept = histories();
     topPages = list;
     pruneImages(list);
     topDom = Object.create(null);
@@ -768,6 +852,7 @@
       var grid = document.createElement("section");
       grid.className = "page deck";
       var made = buildGrid(page, grid);
+      restore(made, kept);
       for (var m = 0; m < made.length; m++) if (made[m].push) graphs.push(made[m]);
       track.appendChild(grid);
       pages.push(grid);
@@ -776,7 +861,13 @@
     }
     needFit = true;
     fitAll();
-    go(index, false);
+    folders = place.folders;
+    if (folders.length) {
+      showFolder();
+      restore(folderInds, kept);
+    }
+    go(place.index, false);
+    resumeArmed(held);
     autoPage.layout();
   }
 
@@ -804,13 +895,14 @@
     retryTimer = setTimeout(connect, delay);
   }
 
-  function connect() {
+  // `quiet` keeps what is on screen while the connection comes back.
+  function connect(quiet) {
     var token = bridgeToken();
     if (!token) {
       showPairing();
       return;
     }
-    setMode("offline");
+    if (quiet !== true) setMode("offline");
     var scheme = location.protocol === "https:" ? "wss://" : "ws://";
     var ws = new WebSocket(scheme + location.host + "/ws");
     socket = ws;
@@ -838,6 +930,7 @@
         ack(msg);
       } else if (msg.type === "power") {
         asleep = msg.screen === "off";
+        bridge("setPcLocked", asleep);
         refresh();
       } else if (msg.type === "state") {
         setMic(msg.micMuted === true);
@@ -857,6 +950,25 @@
       scheduleReconnect();
     };
   }
+
+  // For the Android app: with the tablet's screen off it listens for the PC itself, so the
+  // page drops its connection (keeping what it shows) until the app is back.
+  var suspended = false;
+  window.SideDeckPanel = {
+    suspend: function () {
+      if (suspended) return;
+      suspended = true;
+      clearTimeout(retryTimer);
+      var ws = socket;
+      socket = null; // its close is expected: no reconnection
+      if (ws) ws.close();
+    },
+    resume: function () {
+      if (!suspended) return;
+      suspended = false;
+      if (want !== "pair") connect(true);
+    },
+  };
 
   go(0, false);
   connect();

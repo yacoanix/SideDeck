@@ -7,6 +7,8 @@
 //! * `POST /api/pair`: exchanges a pairing code for a device token.
 //! * `GET /ws`: authenticated sensor stream. The first message must be
 //!   `{"type":"hello","token":"..."}` within five seconds; the token never travels in the URL.
+//!   With `"only":"power"` in it the connection gets nothing but the PC lock state and cannot
+//!   press anything (the tablet waiting, screen off, for the PC to be unlocked).
 //!
 //! Every request must carry a `Host` of `localhost:<port>` or `127.0.0.1:<port>` and, when it
 //! has an `Origin` (browsers always send one on WebSocket upgrades and cross-site POSTs), an
@@ -57,6 +59,19 @@ const PRESS_GAP: Duration = Duration::from_millis(150);
 const CLOSE_POLICY: u16 = 1008;
 /// WebSocket close code "going away", used when the listener stops.
 const CLOSE_GOING_AWAY: u16 = 1001;
+/// How often a power-only connection is pinged, as it may have nothing else to send for hours.
+const PING_EVERY: Duration = if cfg!(test) {
+    Duration::from_millis(100)
+} else {
+    Duration::from_secs(25)
+};
+/// A power-only connection that sent nothing (not even a pong) for this long is dropped, so a
+/// tablet that left the network does not keep a client slot.
+const SILENCE_LIMIT: Duration = if cfg!(test) {
+    Duration::from_millis(600)
+} else {
+    Duration::from_secs(90)
+};
 /// Longest a Close frame may take to send before the socket is dropped anyway.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -358,10 +373,19 @@ struct Hello {
     #[serde(rename = "type")]
     kind: String,
     token: String,
+    /// What to be told. Absent (or unknown) is everything.
+    #[serde(default)]
+    only: Option<String>,
 }
 
-/// Waits for the hello message and returns the id of the authenticated device.
-async fn authenticate(state: &AppState, socket: &mut WebSocket) -> Option<String> {
+/// An authenticated connection.
+struct Session {
+    device_id: String,
+    power_only: bool,
+}
+
+/// Waits for the hello message and returns who authenticated.
+async fn authenticate(state: &AppState, socket: &mut WebSocket) -> Option<Session> {
     let first = tokio::time::timeout(HELLO_TIMEOUT, async {
         loop {
             match socket.recv().await {
@@ -377,7 +401,11 @@ async fn authenticate(state: &AppState, socket: &mut WebSocket) -> Option<String
     if hello.kind != "hello" {
         return None;
     }
-    lock(&state.devices).authenticate(&hello.token, unix_now())
+    let device_id = lock(&state.devices).authenticate(&hello.token, unix_now())?;
+    Some(Session {
+        device_id,
+        power_only: hello.only.as_deref() == Some("power"),
+    })
 }
 
 async fn send_json(socket: &mut WebSocket, value: &serde_json::Value) -> bool {
@@ -573,6 +601,70 @@ async fn close_going_away(socket: &mut WebSocket) {
     send_close(socket, CLOSE_GOING_AWAY, "stopped").await;
 }
 
+/// The `"only":"power"` connection: the lock state and pings, nothing else. Whatever the device
+/// sends is discarded, so it cannot press buttons.
+async fn power_client(
+    state: &AppState,
+    mut socket: WebSocket,
+    device_id: &str,
+    cancel: &CancellationToken,
+) {
+    let mut devices_rev = state.devices_rev.subscribe();
+    let mut power = state.locked.clone();
+    let locked = *power.borrow_and_update();
+    if !send_json(&mut socket, &power_message(locked)).await {
+        return;
+    }
+    let mut ping = tokio::time::interval(PING_EVERY);
+    let mut heard = Instant::now();
+    loop {
+        tokio::select! {
+            () = cancel.cancelled() => {
+                close_going_away(&mut socket).await;
+                return;
+            }
+            changed = power.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                let locked = *power.borrow_and_update();
+                if !lock(&state.devices).contains(device_id) {
+                    close_revoked(&mut socket).await;
+                    return;
+                }
+                if !send_json(&mut socket, &power_message(locked)).await {
+                    return;
+                }
+            }
+            changed = devices_rev.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                if !lock(&state.devices).contains(device_id) {
+                    close_revoked(&mut socket).await;
+                    return;
+                }
+            }
+            _ = ping.tick() => {
+                if !lock(&state.devices).contains(device_id) {
+                    close_revoked(&mut socket).await;
+                    return;
+                }
+                if heard.elapsed() > SILENCE_LIMIT {
+                    return;
+                }
+                if socket.send(Message::Ping(Vec::new().into())).await.is_err() {
+                    return;
+                }
+            }
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return,
+                Some(Ok(_)) => heard = Instant::now(),
+            },
+        }
+    }
+}
+
 async fn client(
     state: Arc<AppState>,
     mut socket: WebSocket,
@@ -586,10 +678,18 @@ async fn client(
             return;
         }
     };
-    let Some(device_id) = auth else {
+    let Some(Session {
+        device_id,
+        power_only,
+    }) = auth
+    else {
         send_close(&mut socket, CLOSE_POLICY, "unauthorized").await;
         return;
     };
+    if power_only {
+        power_client(&state, socket, &device_id, &cancel).await;
+        return;
+    }
 
     let mut config_rx = state.config_tx.subscribe();
     let mut devices_rev = state.devices_rev.subscribe();
@@ -800,6 +900,7 @@ mod tests {
     use crate::lan::testutil::{connect, https};
     use crate::security::devices::DeviceStore;
     use crate::sensors::Snapshot;
+    use crate::state::MAX_WS_CLIENTS;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
     use tokio::sync::watch;
@@ -1301,6 +1402,10 @@ mod tests {
 
     /// Upgrades and says hello without reading anything past the HTTP response head.
     async fn ws_hello(port: u16, token: &str) -> TlsStream<TcpStream> {
+        ws_hello_with(port, &format!(r#"{{"type":"hello","token":"{token}"}}"#)).await
+    }
+
+    async fn ws_hello_with(port: u16, hello: &str) -> TlsStream<TcpStream> {
         let (mut stream, _fp) = connect(port).await;
         let request = format!(
             "GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\n\
@@ -1313,12 +1418,88 @@ mod tests {
             head.push(stream.read_u8().await.unwrap());
         }
         assert!(head.starts_with(b"HTTP/1.1 101"));
+        send_text(&mut stream, hello).await;
+        stream
+    }
+
+    /// A power-only connection with its paired device's id.
+    async fn power_only(port: u16, state: &AppState) -> (TlsStream<TcpStream>, String) {
+        let (id, token) = lock(&state.devices).add("Tablet", 0).unwrap();
+        let hello = format!(r#"{{"type":"hello","token":"{token}","only":"power"}}"#);
+        (ws_hello_with(port, &hello).await, id)
+    }
+
+    /// The next frame that is not a ping.
+    async fn next_frame(stream: &mut TlsStream<TcpStream>) -> (u8, Vec<u8>) {
+        loop {
+            let frame = tokio::time::timeout(Duration::from_secs(5), read_frame(stream))
+                .await
+                .unwrap();
+            if frame.0 != 0x9 {
+                return frame;
+            }
+        }
+    }
+
+    async fn pong(stream: &mut TlsStream<TcpStream>) {
+        stream.write_all(&[0x8a, 0x80, 0, 0, 0, 0]).await.unwrap();
+    }
+
+    fn screen(frame: &(u8, Vec<u8>)) -> String {
+        let message: serde_json::Value = serde_json::from_slice(&frame.1).unwrap();
+        assert_eq!(message["type"], "power", "{message}");
+        message["screen"].as_str().unwrap().to_owned()
+    }
+
+    #[tokio::test]
+    async fn a_power_only_connection_gets_the_lock_state_and_nothing_else() {
+        let (lock_tx, lock_rx) = watch::channel(false);
+        let fake = Arc::new(Fake::default());
+        let (port, state, _fp) = start_locked_by(fake.clone(), lock_rx).await;
+        let (mut stream, _id) = power_only(port, &state).await;
+        assert_eq!(screen(&next_frame(&mut stream).await), "on");
+        // A press of a real button is discarded: no ack, nothing executed.
+        let button = state.config().pages[1].buttons[0].id.clone();
         send_text(
             &mut stream,
-            &format!(r#"{{"type":"hello","token":"{token}"}}"#),
+            &format!(r#"{{"type":"press","id":"{button}"}}"#),
         )
         .await;
-        stream
+        lock_tx.send_replace(true);
+        assert_eq!(screen(&next_frame(&mut stream).await), "off");
+        lock_tx.send_replace(false);
+        assert_eq!(screen(&next_frame(&mut stream).await), "on");
+        assert!(calls(&fake).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_power_only_connection_of_a_revoked_device_is_closed() {
+        let (port, state, _fp) = start().await;
+        let (mut stream, id) = power_only(port, &state).await;
+        assert_eq!(screen(&next_frame(&mut stream).await), "on");
+        lock(&state.devices).revoke(&id).unwrap();
+        let (opcode, payload) = next_frame(&mut stream).await;
+        assert_eq!(opcode, 0x8);
+        assert_eq!(u16::from_be_bytes([payload[0], payload[1]]), CLOSE_POLICY);
+    }
+
+    #[tokio::test]
+    async fn a_power_only_connection_lasts_while_it_answers_the_pings() {
+        let (port, state, _fp) = start().await;
+        let (mut stream, _id) = power_only(port, &state).await;
+        let started = Instant::now();
+        while started.elapsed() < SILENCE_LIMIT * 2 {
+            let (opcode, _) = tokio::time::timeout(Duration::from_secs(5), read_frame(&mut stream))
+                .await
+                .unwrap();
+            if opcode == 0x9 {
+                pong(&mut stream).await;
+            }
+        }
+        assert_eq!(state.ws_slots.available_permits(), MAX_WS_CLIENTS - 1);
+        // Silent from here on: dropped, and its client slot is free again.
+        tokio::time::sleep(SILENCE_LIMIT * 3).await;
+        assert_eq!(state.ws_slots.available_permits(), MAX_WS_CLIENTS);
     }
 
     /// The JSON messages that arrive until the socket is quiet, closed or says Close.

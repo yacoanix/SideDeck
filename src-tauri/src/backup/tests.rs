@@ -628,5 +628,8 @@ fn a_picture_shared_by_two_buttons_survives_deleting_one() {
     assert!(path.exists());
     config.pages[0].buttons.clear();
     editor::save_config(&state, config).unwrap();
+    // Kept while the app runs, so that undo can bring the button back.
+    assert!(path.exists());
+    editor::collect_images(&state);
     assert!(!path.exists());
 }

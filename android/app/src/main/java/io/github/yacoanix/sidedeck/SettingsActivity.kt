@@ -1,9 +1,12 @@
 package io.github.yacoanix.sidedeck
 
+import android.Manifest
 import android.app.Activity
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
@@ -37,6 +40,18 @@ class SettingsActivity : Activity() {
         }
 
         setUpConnection()
+        val wake = findViewById<Switch>(R.id.wake_switch)
+        wake.isChecked = prefs.wakeOnUnlock
+        wake.setOnCheckedChangeListener { _, checked ->
+            prefs.wakeOnUnlock = checked
+            if (checked) askForNotifications()
+            showNotificationsWarning()
+        }
+        findViewById<View>(R.id.wake_blocked).setOnClickListener {
+            startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName),
+            )
+        }
 
         val warning = findViewById<TextView>(R.id.oled_warning)
         val group = findViewById<RadioGroup>(R.id.oled_group)
@@ -109,6 +124,24 @@ class SettingsActivity : Activity() {
         }
     }
 
+    /** For the quiet notice of the waiting service; it works without it. */
+    private fun askForNotifications() {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        prefs.notificationsAsked = true
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
+    }
+
+    private fun showNotificationsWarning() {
+        val blocked = prefs.wakeOnUnlock && !getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+        findViewById<View>(R.id.wake_blocked).visibility = if (blocked) View.VISIBLE else View.GONE
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        showNotificationsWarning()
+    }
+
     private fun showWifiStatus() {
         val usb = prefs.usb
         findViewById<TextView>(R.id.usb_status).text = if (usb == null) {
@@ -131,6 +164,7 @@ class SettingsActivity : Activity() {
         // A scanned pairing may have changed the port.
         findViewById<EditText>(R.id.port).setText(prefs.port.toString())
         showWifiStatus()
+        showNotificationsWarning()
         // A pairing just completed in the setup screen may have switched the mode.
         findViewById<RadioGroup>(R.id.mode_group)
             .check(if (prefs.mode == Prefs.MODE_WIFI) R.id.mode_wifi else R.id.mode_usb)

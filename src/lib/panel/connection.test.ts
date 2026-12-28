@@ -59,7 +59,7 @@ function open(options: { missing?: string[]; language?: string; browser?: boolea
   const sockets: Socket[] = [];
   const calls: [string, unknown][] = [];
   const locks = { held: 0 };
-  const methods = ["setScreenOn", "setKeepAwake", "setBrightness"];
+  const methods = ["setScreenOn", "setKeepAwake", "setBrightness", "setPcLocked"];
   const bridge: Record<string, unknown> = { getToken: () => "token" };
   for (const name of methods) {
     if (!options.missing?.includes(name)) {
@@ -74,6 +74,9 @@ function open(options: { missing?: string[]; language?: string; browser?: boolea
         sockets.push(this as Socket);
       }
       send() {}
+      close() {
+        this.readyState = 3;
+      }
     },
     SideDeck: bridge,
     location: { protocol: "https:", host: "localhost:47130" },
@@ -138,6 +141,9 @@ function open(options: { missing?: string[]; language?: string; browser?: boolea
   return {
     advance,
     push,
+    calls,
+    /** What the Android app calls around its own waiting. */
+    app: () => sandbox.SideDeckPanel as { suspend(): void; resume(): void },
     locks,
     sockets,
     /** A new connection as the PC starts it: the lock state, then the layout. */
@@ -324,5 +330,40 @@ describe("brightness", () => {
     const p = open({ browser: true });
     expect(() => p.connect(false, { brightness: 40 })).not.toThrow();
     expect(p.screen()).toBe("panel");
+  });
+});
+
+describe("the Android app waiting with the screen off", () => {
+  it("is told the lock state the PC reported", () => {
+    const p = open();
+    p.connect(true);
+    p.push({ type: "power", screen: "on" });
+    expect(p.calls.filter(([name]) => name === "setPcLocked").map(([, v]) => v)).toEqual([
+      true,
+      false,
+    ]);
+  });
+
+  it("drops the connection without reconnecting and keeps what is shown", () => {
+    const p = open();
+    p.connect();
+    p.app().suspend();
+    p.sockets[0].onclose?.({ code: 1005 });
+    p.advance(10 * MINUTE);
+    expect(p.sockets).toHaveLength(1);
+    expect(p.screen()).toBe("panel");
+
+    p.app().resume();
+    expect(p.sockets).toHaveLength(2);
+    expect(p.screen()).toBe("panel");
+    p.connect();
+    expect(p.screen()).toBe("panel");
+  });
+
+  it("does nothing on a resume that was not suspended", () => {
+    const p = open();
+    p.connect();
+    p.app().resume();
+    expect(p.sockets).toHaveLength(1);
   });
 });

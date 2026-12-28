@@ -278,6 +278,17 @@ export async function onAutostartChanged(handler: (enabled: boolean) => void): P
   return listen<boolean>("autostart-changed", (event) => handler(event.payload));
 }
 
+/** Runs `handler` when the window is about to close: it waits for [`closeEditor`], a few seconds
+ * at most. Returns the unsubscribe function. */
+export function onEditorClosing(handler: () => void): Promise<() => void> {
+  return listen("editor-closing", handler);
+}
+
+/** Closes the window, once nothing is left to save. */
+export function closeEditor(): Promise<void> {
+  return invoke("close_editor");
+}
+
 /** Executable names of the programs that have a window open on the PC. */
 export function listPrograms(): Promise<string[]> {
   return invoke<string[]>("list_programs");

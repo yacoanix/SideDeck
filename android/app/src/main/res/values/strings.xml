@@ -60,7 +60,7 @@
     <string name="wifi_forget">Forget this PC</string>
     <string name="wifi_forgotten">Wi-Fi pairing removed</string>
     <string name="wifi_title">Set up Wi-Fi</string>
-    <string name="wifi_intro">Scan the QR in the SideDeck editor on the PC (Devices tab), or search for the PC and type the code. For Wi-Fi, turn on Wi-Fi mode in the editor (Settings); both devices must be on the same network, and Windows must call it a Private network.</string>
+    <string name="wifi_intro">Scan the QR in the SideDeck editor on the PC (Devices tab), or search for the PC and type the code. For Wi-Fi, turn on Connect over Wi-Fi in the editor (Settings, Connection); both devices must be on the same network, and Windows must call it a Private network.</string>
     <string name="wifi_search">Search PC</string>
     <string name="wifi_searching">Searching…</string>
     <string name="wifi_none_found">No PC found. Check that Wi-Fi mode is on, or enter the address below.</string>
@@ -72,7 +72,7 @@
     <string name="wifi_checking">Checking the PC’s certificate…</string>
     <string name="wifi_unreachable">Could not reach the PC over TLS. Is Wi-Fi mode on, and does the Windows firewall allow SideDeck on Private networks?</string>
     <string name="wifi_target">PC at %1$s:%2$d</string>
-    <string name="wifi_verify">Compare this fingerprint with the one in the SideDeck editor (Settings, Wi-Fi mode):</string>
+    <string name="wifi_verify">Compare this fingerprint with the one in the SideDeck editor (Settings, Connection, Technical details):</string>
     <string name="wifi_verify_warning">If they differ, do not continue.</string>
     <string name="wifi_code_label">Pairing code and tag (e.g. 123456-K7QF)</string>
     <string name="wifi_name_label">Device name</string>
@@ -111,4 +111,10 @@
     <string name="scan_checking">Looking for the PC…</string>
     <string name="scan_unreachable">Could not reach the PC. Check the cable and that SideDeck is open on the PC, or that both are on the same network.</string>
     <string name="both_paired">Paired over USB and Wi-Fi.</string>
+    <string name="wake_switch">Wake up when the PC is unlocked (Wi-Fi)</string>
+    <string name="wake_hint">If SideDeck is showing when this screen goes off, it keeps listening to the PC and turns the screen on after the PC is locked and unlocked. A swipe lock is removed; a PIN or password is still asked. On battery it stops after 2 hours.</string>
+    <string name="wake_channel">Waiting for the PC</string>
+    <string name="wake_notification">Waiting for you to unlock the PC</string>
+    <string name="wake_permission">To turn this screen on when you unlock the PC, SideDeck needs to be allowed to show notifications. It only shows one quiet notice while it waits.</string>
+    <string name="wake_blocked">Notifications are off for SideDeck, so this screen may not turn on. Tap here to allow them.</string>
 </resources>
