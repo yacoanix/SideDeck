@@ -8,8 +8,9 @@
 //! and asked to dismiss its lock screen. A PIN, pattern or password is never typed or worked around: Android
 //! only shows its own prompt, and SideDeck is there once the user unlocks.
 //!
-//! The same is done after the PC is unlocked, for the devices that were showing the panel when
-//! it locked: by then Android has usually gone to sleep behind its lock screen.
+//! The same is done after the PC is unlocked, for the devices that had the app as their top app
+//! when it locked, whether their screen was on or already off: by then Android is usually asleep
+//! behind its lock screen. A device with another app on top is left alone.
 
 use crate::state::{AdbDevice, AppState, lock};
 use std::collections::{HashMap, HashSet};
@@ -170,19 +171,27 @@ struct Screen {
     lock_screen: Option<bool>,
     /// The SideDeck app has the focus.
     in_front: Option<bool>,
+    /// The SideDeck app is the top app, also underneath the lock screen or with the screen off.
+    on_top: Option<bool>,
 }
 
 impl Screen {
-    /// Whether the device was being used as a panel. Asked as the PC locks. Only a clear "no"
-    /// counts as one, so a device that does not answer is still brought back.
+    /// Whether the device is a panel to bring back. Asked as the PC locks. The top app decides
+    /// when the device names it, so one that was already asleep counts too. Otherwise only a
+    /// clear "no" about the screen counts as one, so a device that does not answer is still
+    /// brought back.
     fn shows_the_panel(self) -> bool {
-        self.awake != Some(false) && self.lock_screen != Some(true) && self.in_front != Some(false)
+        self.on_top.unwrap_or(
+            self.awake != Some(false)
+                && self.lock_screen != Some(true)
+                && self.in_front != Some(false),
+        )
     }
 
     /// Whether to stay out of the way after the unlock: the device is awake with no lock screen,
-    /// so the panel comes back by itself, and another app must not be covered.
+    /// so the panel comes back by itself, or another app is on top and must not be covered.
     fn is_in_use(self) -> bool {
-        self.awake == Some(true) && self.lock_screen == Some(false)
+        self.on_top == Some(false) || (self.awake == Some(true) && self.lock_screen == Some(false))
     }
 }
 
@@ -199,24 +208,30 @@ fn read_screen(power: &str, window: &str) -> Screen {
         .skip_while(|l| *l != "KeyguardServiceDelegate")
         .find_map(|l| l.strip_prefix("showing="))
         .and_then(|value| value.parse().ok());
-    // One line per display; `null` says nothing.
-    let mut focused = window
-        .lines()
-        .filter_map(|l| l.trim().strip_prefix("mCurrentFocus=Window{"))
-        .peekable();
-    let in_front = focused.peek().is_some().then(|| {
-        focused.any(|w| {
-            w.split_whitespace().any(|part| {
-                part.strip_prefix(APP_PACKAGE)
-                    .is_some_and(|rest| rest.starts_with('/'))
-            })
-        })
-    });
     Screen {
         awake,
         lock_screen,
-        in_front,
+        in_front: names_the_app(window, "mCurrentFocus=", "Window{"),
+        // The focused app stays while the keyguard holds the focused window.
+        on_top: names_the_app(window, "mFocusedApp=", "ActivityRecord{"),
     }
+}
+
+/// Whether a `key` line naming a `record` names the SideDeck app. There is one line per display;
+/// `None` when no line names anything (`null`, absent or an unknown format).
+fn names_the_app(dump: &str, key: &str, record: &str) -> Option<bool> {
+    let mut named = dump
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix(key))
+        .filter(|value| value.contains(record))
+        .peekable();
+    named.peek()?;
+    Some(named.any(|value| {
+        value.split_whitespace().any(|part| {
+            part.strip_prefix(APP_PACKAGE)
+                .is_some_and(|rest| rest.starts_with('/'))
+        })
+    }))
 }
 
 /// What has to be true to open the panel on a device.
@@ -956,7 +971,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tablet_that_was_off_when_a_uac_prompt_appeared_stays_off() {
+    fn a_tablet_that_was_off_and_names_no_top_app_stays_off() {
         let now = Instant::now();
         let mut connections = opened(now);
         lock_with(
@@ -1005,6 +1020,57 @@ mod tests {
         assert!(!read_screen(AWAKE, &window(lookalike, false)).shows_the_panel());
     }
 
+    /// A sleeping or locked device: the focused window is the lock screen (or nothing) while the
+    /// focused app is still the one underneath. Lines in the format of Android 14's dump.
+    fn covered(app: &str) -> String {
+        format!(
+            "  mCurrentFocus=Window{{5e6f u0 NotificationShade}}\r\n  \
+             mFocusedApp=ActivityRecord{{78873f5 u0 {app} t34}}\r\n    \
+             KeyguardServiceDelegate\r\n      showing=true\r\n"
+        )
+    }
+
+    const OUR_ACTIVITY: &str = "io.github.yacoanix.sidedeck/.MainActivity";
+
+    #[test]
+    fn a_tablet_already_off_with_the_panel_underneath_is_woken_after_the_unlock() {
+        let now = Instant::now();
+        let mut connections = opened(now);
+        let off = read_screen(ASLEEP, &covered(OUR_ACTIVITY));
+        assert_eq!(off.on_top, Some(true));
+        assert!(!off.is_in_use());
+        lock_with(&mut connections, off, now);
+        assert_eq!(unlock(&mut connections, now), Some(Opening::Unlocked));
+    }
+
+    #[test]
+    fn a_tablet_with_another_app_underneath_is_left_alone() {
+        for app in [
+            "com.sec.android.app.launcher/.activities.LauncherActivity",
+            "io.github.yacoanix.sidedeck.debug/x.Main",
+        ] {
+            let now = Instant::now();
+            let off = read_screen(ASLEEP, &covered(app));
+            assert_eq!(off.on_top, Some(false), "{app}");
+            assert!(off.is_in_use(), "{app}");
+            let mut connections = opened(now);
+            lock_with(&mut connections, off, now);
+            assert_eq!(unlock(&mut connections, now), None, "{app}");
+        }
+    }
+
+    #[test]
+    fn an_unnamed_or_unknown_top_app_falls_back_to_the_screen() {
+        for line in ["mFocusedApp=null", "mFocusedApp=SomethingElse{1}"] {
+            let screen = read_screen(ASLEEP, line);
+            assert_eq!(screen.on_top, None, "{line}");
+            assert!(!screen.shows_the_panel(), "{line}");
+        }
+        // A second display with nothing on it does not hide the app on the first.
+        let two = format!("  mFocusedApp=null\n{}", covered(OUR_ACTIVITY));
+        assert_eq!(read_screen(ASLEEP, &two).on_top, Some(true));
+    }
+
     #[test]
     fn reads_the_screen_of_a_device() {
         assert_eq!(
@@ -1013,6 +1079,7 @@ mod tests {
                 awake: Some(true),
                 lock_screen: Some(false),
                 in_front: Some(true),
+                on_top: None,
             }
         );
         // `showing=` of anything but the lock screen is ignored.
